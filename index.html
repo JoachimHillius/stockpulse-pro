@@ -510,6 +510,9 @@ select option{background:var(--bg2);}
 .earn-form-collapsed .earn-form-hint { display:block; }
 .tos-quote { font-weight:400; color:#fff; }
 .tos-bid   { color:rgba(255,255,255,0.62); }
+/* STEP 100: every button lights up the moment it is pressed */
+button{transition:transform .07s ease, filter .07s ease, box-shadow .07s ease;}
+button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95);filter:brightness(1.45);box-shadow:0 0 0 2px rgba(0,212,255,.75), 0 0 10px rgba(0,212,255,.55) !important;}
 </style>
 </head>
 <body>
@@ -3912,7 +3915,15 @@ function _wlSectorSelectOpen() {
 document.addEventListener('focusout', e => {
   if (e.target?.classList?.contains('wl-sec-sel') && _wlRenderPending) setTimeout(() => { if (!_wlSectorSelectOpen() && _wlRenderPending) renderWatchlist(); }, 0);
 });
-function renderWatchlist() {
+// STEP 100: press flash on any button (capture phase, before the button's own handler runs)
+document.addEventListener('pointerdown', ev => { const b = ev.target && ev.target.closest && ev.target.closest('button'); if (!b || b.disabled) return;
+  b.classList.add('sp-press'); clearTimeout(b._spT); b._spT = setTimeout(() => b.classList.remove('sp-press'), 250); }, true);
+let _wlStale = true;
+function renderWatchlist(force) {
+  // STEP 100: only while the Watchlist page is open (or forced when it opens) — with ~2,800 tickers one render blocks the
+  // browser for ~1 s, and the 5-second timer used to do that on every page (slow / doubled clicks in the Journal).
+  if (!force && (document.hidden || !document.getElementById('page-watchlist')?.classList.contains('active'))) { _wlStale = true; return; }
+  _wlStale = false;
   // Live quotes re-render every ~15s; rebuilding the rows would close a sector dropdown the user has open.
   if (_wlSectorSelectOpen()) { _wlRenderPending = true; return; }
   _wlRenderPending = false;
@@ -5913,6 +5924,7 @@ function goPage(name,btn){
   if(name==='watchlist'||name==='momentum'||name==='scanners'){
     setTimeout(()=>{ if(Date.now()-_priceLiveLoadedAt>30000) loadPriceLive(); },50);
   }
+  if(name==='watchlist'&&_wlStale) setTimeout(()=>renderWatchlist(true),0);   // STEP 100: built when you open it
   if(name==='flowpredict'){
     setTimeout(initFlowPredictor,50);
   }
@@ -18662,6 +18674,8 @@ async function jrSaveDay(field, val) {
 }
 
 function jrNewCard(kind) {
+  if (Date.now() - (JR._newAt || 0) < 700) return;   // STEP 100: a second click right after the first adds nothing
+  JR._newAt = Date.now();
   const k = 'n' + (++JR.seq);
   JR.edit[k] = { _k: k, _dirty: true, id: null, d: JR.d, _origD: JR.d, kind, symbol: '', rules: {}, session: 'reg', opt_type: kind === 'option' ? 'call' : null,
     setup: kind === 'option' ? 'scalp' : null, stop_used: kind === 'penny' ? '10' : '20', plan_stop_pct: kind === 'penny' ? 10 : 20 };
@@ -19301,6 +19315,8 @@ async function jrTradeToPlan(t, buys, wasNew) {
 }
 async function jrDeleteCard(k) {
   const e = JR.edit[k]; if (!e) return;
+  if (Date.now() - (JR._delAt || 0) < 600) return;   // STEP 100: a repeated click never removes a second card
+  JR._delAt = Date.now();
   if (e.scalp) {
     const ids = (e.rounds || []).map(r => r.id).filter(Boolean).concat(e._delIds || []);
     if (!ids.length) { delete JR.edit[k]; jrRender(); return; }
