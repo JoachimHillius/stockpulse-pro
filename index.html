@@ -18349,8 +18349,8 @@ function _rsFlipToTracked(symbol, section) {
 // Tables: jr_days, jr_trades, jr_risk, jr_audit, jr_symbols · ticker search: rpc jr_symbol_search
 const JR = { tab: 'today', d: null, days: {}, trades: [], risk: [], audit: {}, month: null, filter: 'both', sel: null, edit: {}, seq: 0, loaded: false };
 const JR_RULES = {
-  penny: [['plan', 'Plan written before entry'], ['stop_pre', 'Pre-market / after-hours: mental stop honored (no stop orders then)'],
-          ['stop_reg', 'Regular session: hard stop order placed'], ['size', 'Position size within my limit'],
+  penny: [['plan', 'Plan, stop and target written before entry'], ['stop_pre', 'Pre-market / after-hours: mental stop honored (no stop orders then)'],
+          ['stop_reg', 'Regular session: hard stop order placed'], ['size', 'Shares sized to my daily $ risk (⅓ of the daily max loss per trade at the stop)'],
           ['trail', 'Moved my stop up as the price went up'], ['nochase', 'No chase · dilution checked']],
   option: [['market', 'SPY / VIX / trend checked first'], ['plan', 'Plan written before entry'], ['stoporder', 'Stop order placed right after the fill'],
            ['twoloss', '2-losses-in-a-row rule kept'], ['dailymax', 'Daily max loss kept'],
@@ -18359,6 +18359,9 @@ const JR_RULES = {
 };
 // unchecked = fail; the rest = warning. Penny: one of the two stop rows must be ticked (pre/after-hours mental stop OR regular-session hard stop).
 const JR_HARD = { penny: ['size'], option: ['stoporder', 'twoloss', 'dailymax', 'expiry'] };
+// rules that can be marked N/A (STEP 97) — e.g. pre-market: no hard stop order; stored as rules[k] = 'na' and counted as kept
+const JR_NA = { penny: ['stop_reg', 'size', 'trail'], option: [] };
+const jrNaBox = (on, onchange) => `<label class="jr-na" title="Not applicable for this trade (e.g. pre-market: no hard stop orders) — counts as kept" onclick="event.stopPropagation()" style="display:inline-flex;align-items:center;gap:3px;margin-left:8px;font-size:10.5px;color:${on ? 'var(--amber)' : 'var(--text3)'};white-space:nowrap;cursor:pointer;"><input type="checkbox" ${on ? 'checked' : ''} onchange="${onchange}">N/A</label>`;
 const JR_TOL = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09, 0.10];
 const JR_STOP_PCT = { penny: [5, 10, 15, 20], option: [10, 15, 20, 25] };
 const JR_TGT_PCT = [10, 20, 25, 30, 40, 50, 70, 100];
@@ -18386,7 +18389,7 @@ function jrSizeCheck(t) {
   return { ok: q <= mx, why: `${q} ${q <= mx ? '≤' : '>'} ${mx} shares · loss at a 15% stop $${loss} vs $${per} limit` };
 }
 function jrSizeRuleHtml(sc, i) {
-  return `<input type="checkbox" disabled ${sc && sc.ok ? 'checked' : ''}>${i + 1} Position size within my limit<div style="flex-basis:100%;padding-left:22px;" class="${!sc ? '' : sc.ok ? 'jr-pos' : 'jr-neg'}">${sc ? `<b>auto ${sc.ok ? '✓ kept' : '✗ broken'}</b> · ${sc.why}` : '<span style="color:var(--text3);">auto — fill in shares and entry</span>'}</div>`;
+  return `<input type="checkbox" disabled ${sc && sc.ok ? 'checked' : ''}>${i + 1} Shares sized to my daily $ risk (⅓ of the daily max loss per trade at the stop)<div style="flex-basis:100%;padding-left:22px;" class="${!sc ? '' : sc.ok ? 'jr-pos' : 'jr-neg'}">${sc ? `<b>auto ${sc.ok ? '✓ kept' : '✗ broken'}</b> · ${sc.why}` : '<span style="color:var(--text3);">auto — fill in shares and entry</span>'}</div>`;
 }
 function jrExpiryCheck(t) {
   if (t.kind !== 'option' || !t.expiry || !t.d) return null;
@@ -18409,7 +18412,7 @@ function jrAutoResult(t) {
   const r = { ...(t.rules || {}) }, list = JR_RULES[t.kind];
   const ec = jrExpiryCheck(t); if (ec) r.expiry = ec.ok;   // worked out from the dates when possible
   if (t.stop_used === 'gt15' || t.stop_used === 'none') return 'fail';
-  const sc = jrSizeCheck(t); if (sc) r.size = sc.ok;
+  const sc = jrSizeCheck(t); if (sc && r.size !== 'na') r.size = sc.ok;
   if (JR_HARD[t.kind].some(k => !r[k])) return 'fail';
   if (t.kind === 'penny' && !(r.stop_pre || r.stop_reg || r.stop)) return 'fail';   // r.stop = older trades (one stop row)
   if (list.some(([k]) => !r[k] && !(t.kind === 'penny' && (k === 'stop_pre' || k === 'stop_reg')))) return 'warning';
@@ -18942,11 +18945,14 @@ function jrCardHtml(k, n) {
   const PX = ['entry', 'exit', 'stock_entry', 'plan_target', 'plan_entry', 'plan_stop'];
   const f = (field, label, type = 'number', ph = '', extra = '') => `<div class="jr-f" ${extra}><label>${label}</label><input type="${type}" ${type === 'number' ? 'step="any"' : ''} value="${jrEsc(PX.includes(field) ? jrPx2(e[field]) : (e[field] ?? ''))}" placeholder="${ph}" oninput="jrSet('${k}','${field}',this.value)"${PX.includes(field) ? ` onblur="jrPxBlur(this,'${k}','${field}')"` : ''}></div>`;
   const ec = jrExpiryCheck({ ...e, exit: jrNum(e.exit) });
-  const rules = JR_RULES[e.kind].map(([rk, l], i) => rk === 'size' && e.kind === 'penny'
-    ? `<label class="jr-chk" id="jr-sz-${k}" title="Checked by the app from shares, entry and your daily penny limit" style="flex-wrap:wrap;">${jrSizeRuleHtml(jrSizeCheck(jrCardVals(e)), i)}</label>`
+  const naOk = rk => (JR_NA[e.kind] || []).includes(rk), na = rk => naOk(rk) ? jrNaBox(e.rules[rk] === 'na', `jrRule('${k}','${rk}',this.checked?'na':false)`) : '';
+  const rules = JR_RULES[e.kind].map(([rk, l], i) => rk === 'size' && e.kind === 'penny' && e.rules.size === 'na'
+    ? `<label class="jr-chk"><input type="checkbox" disabled>${i + 1} ${l} <b style="color:var(--amber);margin-left:4px;">N/A</b>${na(rk)}</label>`
+    : rk === 'size' && e.kind === 'penny'
+    ? `<label class="jr-chk" id="jr-sz-${k}" title="Checked by the app from shares, entry and your daily penny limit" style="flex-wrap:wrap;">${jrSizeRuleHtml(jrSizeCheck(jrCardVals(e)), i)}</label>${na(rk)}`
     : rk === 'expiry' && ec
     ? `<label class="jr-chk" title="Worked out from the entry date, exit date and expiration" style="flex-wrap:wrap;"><input type="checkbox" disabled ${ec.ok ? 'checked' : ''}>${i + 1} ${l}<div style="flex-basis:100%;padding-left:22px;" class="${ec.ok ? 'jr-pos' : 'jr-neg'}"><b>auto ${ec.ok ? '✓ kept' : '✗ broken'}</b> · ${ec.why}</div></label>`
-    : `<label class="jr-chk"><input type="checkbox" ${e.rules[rk] ? 'checked' : ''} onchange="jrRule('${k}','${rk}',this.checked)">${i + 1} ${l}</label>`).join('');
+    : `<label class="jr-chk"><input type="checkbox" ${e.rules[rk] === true ? 'checked' : ''} onchange="jrRule('${k}','${rk}',this.checked)">${i + 1} ${l}${na(rk)}</label>`).join('');
   const tolF = `<div class="jr-f" style="flex:none;min-width:150px;"><label>Planned entry ±</label>${jrPick(k, 'plan_tol', JR_TOL, o => o === '' ? '$' : '± $' + Number(o).toFixed(2))}<div class="jr-auto" id="jr-pe-${k}" style="margin-top:3px;"></div></div>`;
   const stopF = `<div class="jr-f" style="flex:none;min-width:150px;"><label>Stop (% or $ below ${P ? 'entry' : 'premium in'})</label>${jrPick(k, 'plan_stop_pct', JR_STOP_PCT[e.kind], o => o === '' ? '%' : o + '%', [], 'plan_stop_usd')}<div class="jr-auto" id="jr-ps-${k}" style="margin-top:3px;"></div></div>`;
   const sym = `<div class="jr-f" style="min-width:110px;"><label>Ticker</label><input id="jr-sym-${k}" type="text" autocomplete="off" value="${jrEsc(e.symbol)}" placeholder="type A…"
@@ -19058,7 +19064,11 @@ function jrSet(k, field, val, rerender) {
   if (rerender) jrRender(); else jrRefreshCard(k);
   jrMarkDirty(k);
 }
-function jrRule(k, rk, on) { const e = JR.edit[k]; e.rules[rk] = !!on; e._dirty = true; jrRefreshCard(k); jrMarkDirty(k); }
+function jrRule(k, rk, on) {
+  const e = JR.edit[k]; e.rules[rk] = on === 'na' ? 'na' : !!on; e._dirty = true;
+  if ((JR_NA[e.kind] || []).includes(rk)) jrRender(); else jrRefreshCard(k);   // ✓ and N/A exclude each other → redraw both boxes
+  jrMarkDirty(k);
+}
 function jrMarkDirty(k) { const st = document.getElementById('jr-st-' + k); if (st) { st.textContent = 'unsaved changes'; st.style.color = 'var(--amber)'; } jrSaveAllBtn(); }
 function jrSaveAllBtn() { const b = document.getElementById('jr-saveall'); if (b) b.style.display = Object.values(JR.edit).some(e => e._dirty && !e._deleted) ? '' : 'none'; }
 // Planned levels from the actual entry: zone = entry ± tolerance, stop = entry − stop %, option target = entry + target %.
@@ -19137,7 +19147,7 @@ function jrRefreshCard(k) {
       ? `target ${px(tg)}${gain != null ? ` · <span class="${gain >= 0 ? 'jr-pos' : 'jr-neg'}">${gain >= 0 ? '+' : '−'}$${Math.abs(gain).toLocaleString('en-US')}</span>` : ''}${e._u_plan_target_pct && lv.targetPct != null ? ` (+${lv.targetPct}%)` : ''}`
       : e._u_plan_target_pct && jrNum(e.plan_target_usd) != null ? (e.kind === 'option' ? 'enter contracts + premium' : 'enter shares + entry') : '—';
   }
-  const szEl = document.getElementById('jr-sz-' + k); if (szEl) szEl.innerHTML = jrSizeRuleHtml(jrSizeCheck(v), JR_RULES.penny.findIndex(([rk]) => rk === 'size'));
+  const szEl = document.getElementById('jr-sz-' + k); if (szEl && e.rules.size !== 'na') szEl.innerHTML = jrSizeRuleHtml(jrSizeCheck(v), JR_RULES.penny.findIndex(([rk]) => rk === 'size'));
   const se = document.getElementById('jr-size-' + k);
   if (se) {
     const px = v.entry ?? jrNum(e.plan_entry);
@@ -19149,7 +19159,7 @@ function jrRefreshCard(k) {
   if (re && e.id && !e._dirty && e.result) { re.innerHTML = `<span class="jr-tag ${e.result}">${e.result.toUpperCase()}</span>${e._ovr || (e.rules || {})._ovr ? ' <span style="color:var(--text3);">(set by hand)</span>' : ''} <span style="color:var(--text3);font-size:11px;">saved</span>`; return; }
   if (re && e.id && !e._dirty && !e.result) { re.innerHTML = '<span class="jr-tag none">NOT REVIEWED</span> <span style="color:var(--text3);font-size:11px;">tick the rules you kept, then Save</span>'; return; }
   if (re) {
-    const ecx = jrExpiryCheck({ ...e, exit: jrNum(e.exit) }), scx = jrSizeCheck(v), rr = { ...e.rules, ...(ecx ? { expiry: ecx.ok } : {}), ...(scx ? { size: scx.ok } : {}) }, stopOk = rr.stop_pre || rr.stop_reg || rr.stop;
+    const ecx = jrExpiryCheck({ ...e, exit: jrNum(e.exit) }), scx = jrSizeCheck(v), rr = { ...e.rules, ...(ecx ? { expiry: ecx.ok } : {}), ...(scx && e.rules.size !== 'na' ? { size: scx.ok } : {}) }, stopOk = rr.stop_pre || rr.stop_reg || rr.stop;
     const miss = JR_RULES[e.kind].map(([rk], i) => !rr[rk] && !(e.kind === 'penny' && (rk === 'stop_pre' || rk === 'stop_reg') && stopOk) ? i + 1 : null).filter(Boolean);
     const why = [miss.length ? `rule${miss.length > 1 ? 's' : ''} ${miss.join(', ')} not kept` : '', e.stop_used === 'gt15' ? 'past 15% stop' : e.stop_used === 'none' ? 'no stop' : (e.stop_used === '15' || (e.stop_used === '25' && e.setup !== 'power')) ? `${e.stop_used}% stop` : ''].filter(Boolean).join(' · ');
     re.innerHTML = `<span class="jr-tag ${v.res}">${v.res.toUpperCase()}</span>${e._ovr ? ' <span style="color:var(--text3);">(set by hand)</span>' : ''} <span style="color:var(--text3);font-size:11px;">${why}</span>`;
@@ -20080,8 +20090,8 @@ function jrPlanAddMenu(kind, btn) {   // + plan: pick a ticker from today's watc
 function jrPlanRulesRow(p) {
   const kind = p.kind === 'penny' ? 'penny' : 'option', list = JR_RULES[kind], r = p.rules || {}, hard = JR_HARD[kind];
   const done = list.filter(([k]) => r[k]).length, hardMiss = hard.filter(k => !r[k]).length;
-  const items = list.map(([k, l], i) => `<label class="jr-chk" style="align-items:flex-start;margin:3px 0;"><input type="checkbox" ${r[k] ? 'checked' : ''} onchange="jrPlanRule(${p.id},'${k}',this.checked)" style="margin-top:1px;">
-      <span><b style="color:var(--text);">${i + 1}</b> ${l}${hard.includes(k) ? ' <b style="color:var(--red);" title="Hard rule — unchecked on the trade = FAIL">★</b>' : ''}</span></label>`).join('');
+  const items = list.map(([k, l], i) => `<label class="jr-chk" style="align-items:flex-start;margin:3px 0;"><input type="checkbox" ${r[k] === true ? 'checked' : ''} onchange="jrPlanRule(${p.id},'${k}',this.checked)" style="margin-top:1px;">
+      <span><b style="color:var(--text);">${i + 1}</b> ${l}${hard.includes(k) ? ' <b style="color:var(--red);" title="Hard rule — unchecked on the trade = FAIL">★</b>' : ''}${(JR_NA[kind] || []).includes(k) ? jrNaBox(r[k] === 'na', `jrPlanRule(${p.id},'${k}',this.checked?'na':false)`) : ''}</span></label>`).join('');
   return `<tr><td></td><td colspan="11" style="padding:2px 0 10px;white-space:normal;">
     <details ${jrPlanFolded(p.id) ? '' : 'open'} ontoggle="jrPlanFold(${p.id},this.open)" style="border:1px solid var(--border2);border-radius:7px;padding:6px 10px;background:rgba(0,212,255,.03);">
       <summary style="cursor:pointer;font-size:11px;letter-spacing:.5px;color:var(--text2);user-select:none;">
@@ -20089,11 +20099,11 @@ function jrPlanRulesRow(p) {
         <b style="color:${done === list.length ? 'var(--green)' : 'var(--text)'};">${done} / ${list.length} checked</b>${hardMiss ? ` · <span style="color:var(--red);">${hardMiss} hard rule${hardMiss === 1 ? '' : 's'} (★) open</span>` : ''}
         <span style="color:var(--text3);"> — click to fold / unfold</span></summary>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:0 18px;margin-top:6px;">${items}</div>
-      ${kind === 'penny' ? '<div style="font-size:10.5px;color:var(--text3);margin-top:4px;">Stop: tick 2 for pre-market / after-hours (mental stop) or 3 for the regular session (hard stop order) — one of the two.</div>' : ''}</details></td></tr>`;
+      ${kind === 'penny' ? '<div style="font-size:10.5px;color:var(--text3);margin-top:4px;">Stop: tick 2 for pre-market / after-hours (mental stop) or 3 for the regular session (hard stop order) — one of the two. <b>N/A</b> on 3, 4 and 5 = not applicable for this trade (e.g. pre-market: no hard stop orders) — counts as kept.</div>' : ''}</details></td></tr>`;
 }
 async function jrPlanRule(id, k, on) {
   const p = (JR.plans || []).find(x => x.id === id); if (!p) return;
-  p.rules = { ...(p.rules || {}), [k]: !!on }; if (!on) delete p.rules[k];
+  p.rules = { ...(p.rules || {}), [k]: on === 'na' ? 'na' : !!on }; if (!on) delete p.rules[k];
   jrRender();
   const supa = await getSupabaseAsync();
   const { error } = await supa.from('jr_plans').update({ rules: p.rules, updated_at: new Date().toISOString() }).eq('id', id);
@@ -20702,7 +20712,7 @@ async function jrPdf(scope) {
     const tr = ts.slice().sort((a, b) => a.d > b.d ? -1 : a.d < b.d ? 1 : b.id - a.id).map(t => [jrFmtD(t.d), t.symbol, typ(t), t.qty ?? '', t.entry ?? '', t.exit ?? 'OPEN', t.exit_date && t.exit_date !== t.d ? jrFmtD(t.exit_date) : '', t.pnl == null ? 'OPEN' : pm(t.pnl), stopL[t.stop_used] || '', (t.result || 'not reviewed').toUpperCase(), (t.notes || '').replace(/^sheet row \d+( · )?/, '')]);
     if (scope === 'day') {   // printable day sheet: what's filled in + empty lines to fill in by hand
       const blank = n => Array.from({ length: n }, () => Array(11).fill(''));
-      const rulesTxt = t => { const r = t.rules || {}; return JR_RULES[t.kind].map(([k], i) => (r[k] || (k === 'expiry' && jrExpiryCheck(t)?.ok) ? '[x]' : '[ ]') + (i + 1)).join(' '); };
+      const rulesTxt = t => { const r = t.rules || {}; return JR_RULES[t.kind].map(([k], i) => (r[k] === 'na' ? '[NA]' : r[k] || (k === 'expiry' && jrExpiryCheck(t)?.ok) ? '[x]' : '[ ]') + (i + 1)).join(' '); };
       for (const [kind, label] of [['penny', 'Penny stocks'], ['option', 'Options']]) {
         const P = kind === 'penny', rows = ts.filter(t => t.kind === kind).sort((a, b) => a.id - b.id).map(t => [t.symbol,
           P ? ({ pre: 'Pre', reg: 'Regular', post: 'After' }[t.session] || '') : `${t.strike || ''}${t.opt_type === 'put' ? ' P' : t.opt_type === 'call' ? ' C' : ''}${t.expiry ? ' · ' + jrShowMD(t.expiry) : ''}`,
