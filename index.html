@@ -19182,9 +19182,57 @@ function jrRefreshCard(k) {
     re.innerHTML = `<span class="jr-tag ${v.res}">${v.res.toUpperCase()}</span>${e._ovr ? ' <span style="color:var(--text3);">(set by hand)</span>' : ''} <span style="color:var(--text3);font-size:11px;">${why}</span>`;
   }
 }
+// STEP 99: anything missing → a small pop-up lists it with a box to fill in right there, then Save again
+function jrMissing(e, v, quick) {
+  const n = jrNum, P = e.kind === 'penny', m = [];
+  if (!String(e.symbol || '').trim()) m.push({ f: 'symbol', l: 'Ticker', t: 'text', ph: 'e.g. NVDA' });
+  if (e.scalp) {
+    const rs = e.rounds || [], used = rs.filter(r => n(r.qty) || n(r.entry) != null || n(r.exit) != null);
+    (used.length ? used : rs.slice(0, 1)).forEach(r => { const i = rs.indexOf(r);
+      if (!n(r.qty)) m.push({ round: i, f: 'qty', l: `Round ${i + 1} · contracts`, t: 'number', ph: '0' });
+      if (n(r.entry) == null) m.push({ round: i, f: 'entry', l: `Round ${i + 1} · premium in`, t: 'number', ph: '0.00' }); });
+  } else {
+    if (!n(v.qty)) m.push({ f: 'qty', l: P ? 'Shares' : 'Contracts', t: 'number', ph: '0' });
+    if (v.entry == null) m.push({ f: 'entry', l: P ? 'Entry price' : 'Premium in', t: 'number', ph: '0.00' });
+  }
+  if (!P && e.opt_type !== 'spread' && !String(e.strike || '').trim()) m.push({ f: 'strike', l: 'Strike', t: 'text', ph: '182.5' });
+  if (!P && !e.expiry) m.push({ f: 'expiry', l: 'Expiration', t: 'date' });
+  if (!quick && v.res === 'fail' && !String(e.notes || '').trim()) m.push({ f: 'notes', l: 'Notes — it is a FAIL: what happened and why?', t: 'textarea' });
+  return m;
+}
+function jrMissPop(k, m) {
+  const e = JR.edit[k]; document.getElementById('jr-miss')?.remove();
+  const w = document.createElement('div'); w.id = 'jr-miss';
+  w.style.cssText = 'position:fixed;inset:0;z-index:9850;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;';
+  w.onclick = ev => { if (ev.target === w) w.remove(); };
+  const inp = (x, i) => x.t === 'textarea'
+    ? `<textarea id="jr-miss-${i}" rows="3" style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:6px 8px;border-radius:4px;font-family:inherit;"></textarea>`
+    : `<input id="jr-miss-${i}" type="${x.t}" ${x.t === 'number' ? 'step="any" min="0"' : ''} placeholder="${x.ph || ''}" style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:6px 8px;border-radius:4px;font-family:inherit;${x.t === 'date' ? 'color-scheme:dark;' : ''}${x.f === 'symbol' ? 'text-transform:uppercase;font-weight:700;' : ''}" onkeydown="if(event.key==='Enter')jrMissSave('${k}')">`;
+  w.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--amber);border-radius:10px;padding:16px 18px;width:min(420px,94vw);">
+    <div style="font-weight:700;color:var(--amber);letter-spacing:.5px;margin-bottom:4px;">⚠ MISSING ${e.symbol ? '· ' + jrEsc(String(e.symbol).toUpperCase()) : ''}</div>
+    <div style="font-size:11.5px;color:var(--text2);margin-bottom:10px;">Fill ${m.length === 1 ? 'this' : 'these'} in to save the trade:</div>
+    ${m.map((x, i) => `<div style="margin-bottom:8px;"><label style="display:block;font-size:10.5px;letter-spacing:.5px;color:var(--text3);margin-bottom:3px;">${x.l.toUpperCase()}</label>${inp(x, i)}</div>`).join('')}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+      <button class="jr-btn" onclick="document.getElementById('jr-miss').remove()">Cancel</button>
+      <button class="jr-btn g" onclick="jrMissSave('${k}')">Save</button></div></div>`;
+  w._m = m; document.body.appendChild(w);
+  setTimeout(() => document.getElementById('jr-miss-0')?.focus(), 30);
+}
+function jrMissSave(k) {
+  const w = document.getElementById('jr-miss'), e = JR.edit[k]; if (!w || !e) return;
+  w._m.forEach((x, i) => {
+    const val = (document.getElementById('jr-miss-' + i)?.value || '').trim(); if (!val) return;
+    if (x.round != null) jrRound(k, x.round, x.f, val);
+    else if (x.f === 'expiry') { e.expiry = val; e._bad_expiry = false; e._r_expiry = jrShowMDY(val); e._dirty = true; }
+    else if (x.f === 'symbol') jrSet(k, 'symbol', val.toUpperCase());
+    else jrSet(k, x.f, val);
+  });
+  w.remove(); jrRender(); jrSaveCard(k);
+}
 async function jrSaveCard(k) {
   const e = JR.edit[k]; if (!e) return;
   const v = jrCardVals(e);
+  { const miss = jrMissing(e, v, !e._open && !e._ovr && !Object.values(e.rules || {}).some(Boolean)); if (miss.length) { jrMissPop(k, miss); return false; } }
   const sym = String(e.symbol || '').trim().toUpperCase();
   if (!sym) { showToast('Journal', 'Ticker is required', 'error'); return false; }
   const bad = ['d', 'exit_date', 'expiry'].find(fl => e['_bad_' + fl]);
@@ -19209,7 +19257,7 @@ function jrTradeRow(e, v, sym, quick) {
     plan_target_pct: e.plan_target_pct !== 'run' ? (e._u_plan_target_pct ? lv.targetPct : n(e.plan_target_pct)) : null, target_run: e.kind === 'option' && (e.plan_target_pct === 'run' || !!e.target_run),
     plan_target: lv.target ?? (e.kind === 'penny' && n(e.plan_target_pct) == null && !e._u_plan_target_pct ? n(e.plan_target) : null),
     broker: e.broker || null, stop_used: e.stop_used || null, opt_type: e.opt_type || null, expiry: e.expiry || null, strike: e.strike ? String(e.strike) : null, stock_entry: n(e.stock_entry),
-    setup: e.setup || null, rules: { ...e.rules, ...(ecs ? { expiry: ecs.ok } : {}), ...(jrSizeCheck(v) ? { size: jrSizeCheck(v).ok } : {}), ...(e._ovr ? { _ovr: e._ovr } : {}) }, result: quick ? null : v.res, notes: String(e.notes || '').trim() || null,
+    setup: e.setup || null, rules: { ...e.rules, ...(ecs ? { expiry: ecs.ok } : {}), ...(jrSizeCheck(v) && (e.rules || {}).size !== 'na' ? { size: jrSizeCheck(v).ok } : {}), ...(e._ovr ? { _ovr: e._ovr } : {}) }, result: quick ? null : v.res, notes: String(e.notes || '').trim() || null,
     buys: v.buys.length > 1 ? v.buys : null, scalp_group: null, updated_at: new Date().toISOString() };
 }
 async function jrSaveCardDone(k, e, v, sym, wasNew, q) {
