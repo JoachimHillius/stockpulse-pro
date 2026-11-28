@@ -18361,7 +18361,8 @@ const JR_RULES = {
 const JR_HARD = { penny: ['size'], option: ['stoporder', 'twoloss', 'dailymax', 'expiry'] };
 // rules that can be marked N/A (STEP 97) — e.g. pre-market: no hard stop order; stored as rules[k] = 'na' and counted as kept
 const JR_NA = { penny: ['stop_reg', 'size', 'trail'], option: [] };
-const jrNaBox = (on, onchange) => `<label class="jr-na" title="Not applicable for this trade (e.g. pre-market: no hard stop orders) — counts as kept" onclick="event.stopPropagation()" style="display:inline-flex;align-items:center;gap:3px;margin-left:8px;font-size:10.5px;color:${on ? 'var(--amber)' : 'var(--text3)'};white-space:nowrap;cursor:pointer;"><input type="checkbox" ${on ? 'checked' : ''} onchange="${onchange}">N/A</label>`;
+const jrNaBox = (on, onchange) => `<label class="jr-nab" title="N/A — not applicable for this trade (e.g. pre-market: no hard stop orders) — counts as kept"><input type="checkbox" ${on ? 'checked' : ''} onchange="${onchange}"><span>N/A</span></label>`;
+const JR_NA_SP = '<span class="jr-nab-sp"></span>';
 const JR_TOL = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09, 0.10];
 const JR_STOP_PCT = { penny: [5, 10, 15, 20], option: [10, 15, 20, 25] };
 const JR_TGT_PCT = [10, 20, 25, 30, 40, 50, 70, 100];
@@ -18388,8 +18389,8 @@ function jrSizeCheck(t) {
   const per = Math.round(jrRiskFor(t.d).penny_limit / 3), mx = Math.floor(per / (en * 0.15)), loss = Math.round(q * en * 0.15);
   return { ok: q <= mx, why: `${q} ${q <= mx ? '≤' : '>'} ${mx} shares · loss at a 15% stop $${loss} vs $${per} limit` };
 }
-function jrSizeRuleHtml(sc, i) {
-  return `<input type="checkbox" disabled ${sc && sc.ok ? 'checked' : ''}>${i + 1} Shares sized to my daily $ risk (⅓ of the daily max loss per trade at the stop)<div style="flex-basis:100%;padding-left:22px;" class="${!sc ? '' : sc.ok ? 'jr-pos' : 'jr-neg'}">${sc ? `<b>auto ${sc.ok ? '✓ kept' : '✗ broken'}</b> · ${sc.why}` : '<span style="color:var(--text3);">auto — fill in shares and entry</span>'}</div>`;
+function jrSizeRuleHtml(sc, i, naHtml = '') {
+  return `<input type="checkbox" disabled ${sc && sc.ok ? 'checked' : ''}>${naHtml}${i + 1} Shares sized to my daily $ risk (⅓ of the daily max loss per trade at the stop)<div style="flex-basis:100%;padding-left:22px;" class="${!sc ? '' : sc.ok ? 'jr-pos' : 'jr-neg'}">${sc ? `<b>auto ${sc.ok ? '✓ kept' : '✗ broken'}</b> · ${sc.why}` : '<span style="color:var(--text3);">auto — fill in shares and entry</span>'}</div>`;
 }
 function jrExpiryCheck(t) {
   if (t.kind !== 'option' || !t.expiry || !t.d) return null;
@@ -18455,6 +18456,11 @@ function jrCss() {
 .jr-pos{color:var(--green);} .jr-neg{color:var(--red);} .jr-amb{color:var(--amber);}
 .jr-chk{display:flex;align-items:center;gap:7px;margin:4px 0;cursor:pointer;font-size:12px;color:var(--text2);}
 .jr-chk input{width:15px;height:15px;accent-color:var(--green);}
+.jr-chk > label{display:inline-flex;align-items:center;cursor:pointer;flex:none;}
+.jr-nab{display:inline-flex !important;align-items:center;gap:3px;width:46px;flex:none;font-size:10.5px;color:var(--text3);cursor:pointer;}
+.jr-nab input{accent-color:var(--amber) !important;}
+.jr-nab input:checked + span{color:var(--amber);font-weight:700;}
+.jr-nab-sp{display:inline-block;width:46px;flex:none;}
 .jr-tag{font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:3px;letter-spacing:.4px;}
 .jr-tag.clean{background:rgba(0,229,176,.15);color:var(--green);} .jr-tag.warning{background:rgba(255,176,32,.15);color:var(--amber);}
 .jr-tag.fail{background:rgba(255,61,90,.15);color:var(--red);} .jr-tag.cut{background:rgba(190,230,60,.16);color:#c8e65a;} .jr-tag.none{background:var(--bg3);color:var(--text3);}
@@ -18955,14 +18961,15 @@ function jrCardHtml(k, n) {
   const PX = ['entry', 'exit', 'stock_entry', 'plan_target', 'plan_entry', 'plan_stop'];
   const f = (field, label, type = 'number', ph = '', extra = '') => `<div class="jr-f" ${extra}><label>${label}</label><input type="${type}" ${type === 'number' ? 'step="any"' : ''} value="${jrEsc(PX.includes(field) ? jrPx2(e[field]) : (e[field] ?? ''))}" placeholder="${ph}" oninput="jrSet('${k}','${field}',this.value)"${PX.includes(field) ? ` onblur="jrPxBlur(this,'${k}','${field}')"` : ''}></div>`;
   const ec = jrExpiryCheck({ ...e, exit: jrNum(e.exit) });
-  const naOk = rk => (JR_NA[e.kind] || []).includes(rk), na = rk => naOk(rk) ? jrNaBox(e.rules[rk] === 'na', `jrRule('${k}','${rk}',this.checked?'na':false)`) : '';
+  const naOk = rk => (JR_NA[e.kind] || []).includes(rk), anyNa = (JR_NA[e.kind] || []).length > 0;
+  const na = rk => naOk(rk) ? jrNaBox(e.rules[rk] === 'na', `jrRule('${k}','${rk}',this.checked?'na':false)`) : anyNa ? JR_NA_SP : '';   // ✓ | N/A | rule
   const rules = JR_RULES[e.kind].map(([rk, l], i) => rk === 'size' && e.kind === 'penny' && e.rules.size === 'na'
-    ? `<label class="jr-chk"><input type="checkbox" disabled>${i + 1} ${l} <b style="color:var(--amber);margin-left:4px;">N/A</b>${na(rk)}</label>`
+    ? `<div class="jr-chk"><label><input type="checkbox" disabled></label>${na(rk)}<span>${i + 1} ${l}</span></div>`
     : rk === 'size' && e.kind === 'penny'
-    ? `<label class="jr-chk" id="jr-sz-${k}" title="Checked by the app from shares, entry and your daily penny limit" style="flex-wrap:wrap;">${jrSizeRuleHtml(jrSizeCheck(jrCardVals(e)), i)}</label>${na(rk)}`
+    ? `<div class="jr-chk" id="jr-sz-${k}" title="Checked by the app from shares, entry and your daily penny limit" style="flex-wrap:wrap;">${jrSizeRuleHtml(jrSizeCheck(jrCardVals(e)), i, na(rk))}</div>`
     : rk === 'expiry' && ec
     ? `<label class="jr-chk" title="Worked out from the entry date, exit date and expiration" style="flex-wrap:wrap;"><input type="checkbox" disabled ${ec.ok ? 'checked' : ''}>${i + 1} ${l}<div style="flex-basis:100%;padding-left:22px;" class="${ec.ok ? 'jr-pos' : 'jr-neg'}"><b>auto ${ec.ok ? '✓ kept' : '✗ broken'}</b> · ${ec.why}</div></label>`
-    : `<label class="jr-chk"><input type="checkbox" ${e.rules[rk] === true ? 'checked' : ''} onchange="jrRule('${k}','${rk}',this.checked)">${i + 1} ${l}${na(rk)}</label>`).join('');
+    : `<div class="jr-chk"><label><input type="checkbox" ${e.rules[rk] === true ? 'checked' : ''} onchange="jrRule('${k}','${rk}',this.checked)"></label>${na(rk)}<span onclick="this.parentNode.querySelector('input').click()">${i + 1} ${l}</span></div>`).join('');
   const tolF = `<div class="jr-f" style="flex:none;min-width:150px;"><label>Planned entry ±</label>${jrPick(k, 'plan_tol', JR_TOL, o => o === '' ? '$' : '± $' + Number(o).toFixed(2))}<div class="jr-auto" id="jr-pe-${k}" style="margin-top:3px;"></div></div>`;
   const stopF = `<div class="jr-f" style="flex:none;min-width:150px;"><label>Stop (% or $ below ${P ? 'entry' : 'premium in'})</label>${jrPick(k, 'plan_stop_pct', JR_STOP_PCT[e.kind], o => o === '' ? '%' : o + '%', [], 'plan_stop_usd')}<div class="jr-auto" id="jr-ps-${k}" style="margin-top:3px;"></div></div>`;
   const sym = `<div class="jr-f" style="min-width:110px;"><label>Ticker</label><input id="jr-sym-${k}" type="text" autocomplete="off" value="${jrEsc(e.symbol)}" placeholder="type A…"
@@ -19157,7 +19164,7 @@ function jrRefreshCard(k) {
       ? `target ${px(tg)}${gain != null ? ` · <span class="${gain >= 0 ? 'jr-pos' : 'jr-neg'}">${gain >= 0 ? '+' : '−'}$${Math.abs(gain).toLocaleString('en-US')}</span>` : ''}${e._u_plan_target_pct && lv.targetPct != null ? ` (+${lv.targetPct}%)` : ''}`
       : e._u_plan_target_pct && jrNum(e.plan_target_usd) != null ? (e.kind === 'option' ? 'enter contracts + premium' : 'enter shares + entry') : '—';
   }
-  const szEl = document.getElementById('jr-sz-' + k); if (szEl && e.rules.size !== 'na') szEl.innerHTML = jrSizeRuleHtml(jrSizeCheck(v), JR_RULES.penny.findIndex(([rk]) => rk === 'size'));
+  const szEl = document.getElementById('jr-sz-' + k); if (szEl && e.rules.size !== 'na') szEl.innerHTML = jrSizeRuleHtml(jrSizeCheck(v), JR_RULES.penny.findIndex(([rk]) => rk === 'size'), jrNaBox(false, `jrRule('${k}','size',this.checked?'na':false)`));
   const se = document.getElementById('jr-size-' + k);
   if (se) {
     const px = v.entry ?? jrNum(e.plan_entry);
@@ -20100,8 +20107,9 @@ function jrPlanAddMenu(kind, btn) {   // + plan: pick a ticker from today's watc
 function jrPlanRulesRow(p) {
   const kind = p.kind === 'penny' ? 'penny' : 'option', list = JR_RULES[kind], r = p.rules || {}, hard = JR_HARD[kind];
   const done = list.filter(([k]) => r[k]).length, hardMiss = hard.filter(k => !r[k]).length;
-  const items = list.map(([k, l], i) => `<label class="jr-chk" style="align-items:flex-start;margin:3px 0;"><input type="checkbox" ${r[k] === true ? 'checked' : ''} onchange="jrPlanRule(${p.id},'${k}',this.checked)" style="margin-top:1px;">
-      <span><b style="color:var(--text);">${i + 1}</b> ${l}${hard.includes(k) ? ' <b style="color:var(--red);" title="Hard rule — unchecked on the trade = FAIL">★</b>' : ''}${(JR_NA[kind] || []).includes(k) ? jrNaBox(r[k] === 'na', `jrPlanRule(${p.id},'${k}',this.checked?'na':false)`) : ''}</span></label>`).join('');
+  const naL = JR_NA[kind] || [];
+  const items = list.map(([k, l], i) => `<div class="jr-chk" style="align-items:flex-start;margin:3px 0;"><label><input type="checkbox" ${r[k] === true ? 'checked' : ''} onchange="jrPlanRule(${p.id},'${k}',this.checked)" style="margin-top:1px;"></label>${naL.includes(k) ? jrNaBox(r[k] === 'na', `jrPlanRule(${p.id},'${k}',this.checked?'na':false)`) : naL.length ? JR_NA_SP : ''}
+      <span onclick="this.parentNode.querySelector('input').click()"><b style="color:var(--text);">${i + 1}</b> ${l}${hard.includes(k) ? ' <b style="color:var(--red);" title="Hard rule — unchecked on the trade = FAIL">★</b>' : ''}</span></div>`).join('');
   return `<tr><td></td><td colspan="11" style="padding:2px 0 10px;white-space:normal;">
     <details ${jrPlanFolded(p.id) ? '' : 'open'} ontoggle="jrPlanFold(${p.id},this.open)" style="border:1px solid var(--border2);border-radius:7px;padding:6px 10px;background:rgba(0,212,255,.03);">
       <summary style="cursor:pointer;font-size:11px;letter-spacing:.5px;color:var(--text2);user-select:none;">
