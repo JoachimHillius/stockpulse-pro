@@ -18548,6 +18548,7 @@ async function jrLoad() {
     supa.from('jr_risk').select('*').order('week_start').limit(500),
     supa.from('jr_audit').select('*').limit(500)]);
   JR.audit = Object.fromEntries(((au && au.data) || []).map(x => [x.week_start, x]));
+  try { const rp = await supa.from('jr_reports').select('*').order('period_start', { ascending: false }).limit(500); JR.reports = (rp && rp.data) || []; } catch (_) { JR.reports = []; }
   try { const pl = await supa.from('jr_plans').select('*').order('d').order('id').limit(3000); JR.plans = (pl && pl.data) || []; } catch (_) { JR.plans = []; }
   if (t.error || d.error || r.error) { showToast('Journal', 'Load failed: ' + (t.error || d.error || r.error).message, 'error'); return; }
   JR.trades = (t.data || []).map(x => ({ ...x, qty: jrNum(x.qty), entry: jrNum(x.entry), exit: jrNum(x.exit), pnl: jrNum(x.pnl) }));
@@ -18558,14 +18559,14 @@ async function jrLoad() {
 function jrTab(t) { JR.tab = t; jrRender(); }
 function jrRender() {
   const root = document.getElementById('jr-root'); if (!root) return;
-  const tabs = [['today', 'Today'], ['watch', 'Watchlist'], ['plan', 'Plan'], ['calendar', 'Calendar'], ['audit', 'Weekly Audit'], ['analytics', 'Analytics']]
+  const tabs = [['today', 'Today'], ['watch', 'Watchlist'], ['plan', 'Plan'], ['calendar', 'Calendar'], ['audit', 'Audit'], ['analytics', 'Analytics']]
     .map(([k, l]) => `<button class="jr-pill ${JR.tab === k ? 'on' : ''}" onclick="jrTab('${k}')">${l}</button>`).join('');
   let body = '';
   if (JR.tab === 'today') body = jrTodayHtml();
   else if (JR.tab === 'plan') body = jrPlanHtml();
   else if (JR.tab === 'watch') body = jrWatchHtml();
   else if (JR.tab === 'calendar') body = jrCalHtml();
-  else if (JR.tab === 'audit') body = jrAuditHtml();
+  else if (JR.tab === 'audit') body = jrAuditTabHtml();
   else body = `<div class="jr-an">${jrAnHtml()}</div>`;
   let rest = '';   // Today: header + market + limits stay frozen below the menu; the trade cards scroll under them
   if (JR.tab === 'today') { const cut = body.indexOf('<!--jr-cards-->'); if (cut >= 0) { rest = body.slice(cut); body = body.slice(0, cut); } }
@@ -19402,7 +19403,7 @@ function jrDlMenu(btn) {
     + [['penny', 'Stocks'], ['option', 'Options (large caps)']].map(([k, l]) => `<div style="display:flex;gap:6px;align-items:center;padding:5px 10px;"><b style="color:var(--cyan);min-width:150px;">${l}</b>
         <button class="jr-btn sm" onclick="document.getElementById('jr-dl').remove();jrPlanBlankPdf('${k}')">Fillable PDF</button>
         <button class="jr-btn sm" onclick="document.getElementById('jr-dl').remove();jrPlanBlankXlsx('${k}')">Spreadsheet</button></div>`).join('')
-    + '<div style="color:var(--text3);font-size:10px;padding:4px 10px;">Day = date on Today · Week = Weekly Audit week · Month = Calendar month · Analytics = the view on the Analytics tab</div>';
+    + '<div style="color:var(--text3);font-size:10px;padding:4px 10px;">Day = date on Today · Week = Audit → Weekly week · Month = Calendar month · Analytics = the view on the Analytics tab</div>';
   document.body.appendChild(m);
   { const mr = m.getBoundingClientRect();   // keep the whole menu on screen: open to the right when the button sits at the left edge
     if (mr.left < 8) { m.style.right = 'auto'; m.style.left = Math.max(8, Math.min(b.left, window.innerWidth - mr.width - 8)) + 'px'; }
@@ -19597,6 +19598,174 @@ async function jrSetRisk(nws) {
   JR.risk = JR.risk.filter(r => r.week_start !== nws).concat(data);
   showToast('Risk', `From ${jrFmtD(nws)}: Penny $${p} · Options $${o}`, 'info');
   jrRender();
+}
+
+// ---------- STEP 102: Audit tab — Weekly · Monthly · 📁 Reports ----------
+//  Weekly = the week view (scoreboard, notes, next week's risk) + the week's report for any date range (default Mon–Sun).
+//  Monthly = the month's report. Reports = every saved report (table jr_reports, one per week / month), to view or download as PDF.
+const jrEtD = iso => iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : '';
+const jrMonthEnd = m => { const [y, mo] = m.split('-').map(Number); return `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}`; };
+function jrAuditTabHtml() {
+  const sub = JR.asub || 'week', n = (JR.reports || []).length;
+  const seg = `<div class="jr-hd" style="margin:-4px 0 8px;"><div class="jr-seg">${[['week', 'Weekly'], ['month', 'Monthly'], ['files', `📁 Reports${n ? ' (' + n + ')' : ''}`]]
+    .map(([k, l]) => `<button class="${sub === k ? 'on' : ''}" onclick="JR.asub='${k}';jrRender()">${l}</button>`).join('')}</div></div>`;
+  return seg + (sub === 'month' ? jrAuditMonthHtml() : sub === 'files' ? jrReportsHtml() : jrAuditHtml() + jrWeekReportCard());
+}
+// rules a trade broke (same checks as the trade card: auto size / expiry, stop used)
+function jrBroken(t) {
+  const r = { ...(t.rules || {}) }, out = [];
+  const ec = jrExpiryCheck(t); if (ec) r.expiry = ec.ok;
+  const sc = jrSizeCheck(t); if (sc && r.size !== 'na') r.size = sc.ok;
+  (JR_RULES[t.kind] || []).forEach(([k, l]) => {
+    if (t.kind === 'penny' && (k === 'stop_pre' || k === 'stop_reg')) return;
+    if (r[k] === 'na' || r[k] === true) return;
+    out.push({ k, l, hard: JR_HARD[t.kind].includes(k) });
+  });
+  if (t.kind === 'penny' && !(r.stop_pre || r.stop_reg || r.stop)) out.push({ k: 'stop', l: 'No stop (neither the mental stop nor the hard stop)', hard: true });
+  if (t.stop_used === 'gt15' || t.stop_used === 'none') out.push({ k: 'stop_used', l: t.stop_used === 'none' ? 'No stop used' : 'Stop past 15%', hard: true });
+  return out;
+}
+function jrReportData(kind, from, to) {
+  const all = JR.trades.filter(t => t.d >= from && t.d <= to);
+  const one = k => {
+    const ts = all.filter(t => t.kind === k), withP = ts.filter(t => t.pnl != null);
+    const byDay = {}; ts.forEach(t => { byDay[t.d] = (byDay[t.d] || 0) + (t.pnl || 0); });
+    let worst = null; Object.entries(byDay).forEach(([d, v]) => { const lim = Number(jrRiskFor(d)[jrLimitKey(k)]); if (!worst || -v > -worst.v) worst = { d, v, lim, over: -v > lim }; });
+    const over = Object.entries(byDay).filter(([d, v]) => -v > Number(jrRiskFor(d)[jrLimitKey(k)])).map(([d]) => d);
+    const stops = {}; ts.forEach(t => { if (t.stop_used) stops[t.stop_used] = (stops[t.stop_used] || 0) + 1; });
+    const cnt = x => ts.filter(t => t.result === x).length, unrev = ts.filter(t => !t.result).length;
+    const warn = cnt('warning'), fail = cnt('fail');
+    const result = ts.length && unrev < ts.length ? (fail || over.length || warn >= 2 ? 'fail' : warn === 1 ? 'warning' : 'clean') : null;
+    const rules = {}; const broke = [];
+    ts.forEach(t => { const b = jrBroken(t); b.forEach(x => { rules[x.l] = (rules[x.l] || 0) + 1; });
+      if (b.length || t.result === 'fail' || t.result === 'warning') broke.push({ d: t.d, sym: t.symbol, pnl: t.pnl, res: t.result, rules: b.map(x => x.l), note: (t.notes || '').slice(0, 220) }); });
+    const losers = withP.filter(t => t.pnl < 0).sort((a, b) => a.pnl - b.pnl).slice(0, 5).map(t => ({ d: t.d, sym: t.symbol, pnl: t.pnl, res: t.result, note: (t.notes || '').slice(0, 220) }));
+    const wins = withP.filter(t => t.pnl > 0), loss = withP.filter(t => t.pnl < 0);
+    const bySym = {}; withP.forEach(t => { bySym[t.symbol] = (bySym[t.symbol] || 0) + t.pnl; });
+    return { n: ts.length, net: Math.round(ts.reduce((s, t) => s + (t.pnl || 0), 0) * 100) / 100, w: wins.length, l: loss.length, even: withP.length - wins.length - loss.length, open: ts.length - withP.length,
+      win: withP.length ? Math.round(wins.length / withP.length * 100) : null, avgW: wins.length ? wins.reduce((s, t) => s + t.pnl, 0) / wins.length : null, avgL: loss.length ? loss.reduce((s, t) => s + t.pnl, 0) / loss.length : null,
+      days: Object.entries(byDay).sort().map(([d, v]) => ({ d, v: Math.round(v * 100) / 100, n: ts.filter(t => t.d === d).length })), worst, over, stops,
+      clean: cnt('clean'), warn, fail, unrev, result, rules: Object.entries(rules).sort((a, b) => b[1] - a[1]), broke, losers,
+      sym: Object.entries(bySym).sort((a, b) => b[1] - a[1]).map(([sy, v]) => [sy, Math.round(v)]) };
+  };
+  const P = one('penny'), O = one('option');
+  const wk = kind === 'week' ? jrMonday(to) : null;   // next week's risk follows the Mon–Fri week the report ends in
+  const next = wk ? { ws: jrAddDays(wk, 7), p: jrSuggest('penny', wk), o: jrSuggest('option', wk), set: JR.risk.filter(r => r.week_start === jrAddDays(wk, 7)).sort((x, y) => y.id - x.id)[0] || null } : null;
+  const weeks = kind === 'month' ? (() => { const out = []; for (let w = jrMonday(from); w <= to; w = jrAddDays(w, 7)) { const x = all.filter(t => t.d >= w && t.d <= jrAddDays(w, 6));
+    if (x.length) out.push({ w, n: x.length, p: Math.round(x.filter(t => t.kind === 'penny').reduce((s, t) => s + (t.pnl || 0), 0)), o: Math.round(x.filter(t => t.kind === 'option').reduce((s, t) => s + (t.pnl || 0), 0)), res: jrWorst(x) }); } return out; })() : null;
+  return { kind, from, to, at: new Date().toISOString(), penny: P, option: O, total: { n: all.length, net: Math.round((P.net + O.net) * 100) / 100 }, next, weeks,
+    risk: { penny: Number(jrRiskFor(from).penny_limit), option: Number(jrRiskFor(from).option_limit) } };
+}
+const jrRepTitle = (kind, from, to) => kind === 'month' ? jrFmtD(from, { month: 'long', year: 'numeric' }) + ' — monthly report'
+  : `Week report · ${jrFmtD(from)} – ${jrFmtD(to, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+function jrReportHtml(D, notes) {
+  const tag = r => r ? `<span class="jr-tag ${r}">${r.toUpperCase()}</span>` : '<span class="jr-tag none">—</span>';
+  const money = v => v == null ? '—' : `<span class="${v > 0 ? 'jr-pos' : v < 0 ? 'jr-neg' : ''}">${jrMoney0(v)}</span>`;
+  const K = [['penny', 'Stocks'], ['option', 'Options']].filter(([k]) => D[k].n);
+  if (!K.length) return '<div style="color:var(--text3);padding:14px;">No trades in this period.</div>';
+  const row = (l, f) => `<tr><td><b>${l}</b></td>${K.map(([k]) => `<td>${f(D[k], k)}</td>`).join('')}</tr>`;
+  const stopTxt = (s, k) => (k === 'penny' ? [['10', '10%'], ['15', '15%'], ['gt15', 'past 15%']] : [['20', '20%'], ['25', '25%'], ['none', 'none']]).map(([x, l]) => `${l}: ${s.stops[x] || 0}`).join(' · ');
+  const sum = `<table class="jr-tbl"><tr><th></th>${K.map(([, l]) => `<th>${l}</th>`).join('')}</tr>
+    ${row('Trades', s => `${s.n}${s.open ? ` <span style="color:var(--text3);">(${s.open} open)</span>` : ''}`)}${row('Net P&amp;L', s => money(s.net))}
+    ${row('Won / lost / even', s => `${s.w} / ${s.l} / ${s.even}`)}${row('Win rate', s => s.win == null ? '—' : s.win + '%')}
+    ${row('Avg win / avg loss', s => `${money(s.avgW)} / ${money(s.avgL)}`)}
+    ${row('Worst day vs limit', s => s.worst ? `${money(s.worst.v)} on ${jrShowMD(s.worst.d)} / $${s.worst.lim}${s.over.length ? ' <b class="jr-neg">over the limit' + (s.over.length > 1 ? ' ×' + s.over.length : '') + '</b>' : ''}` : '—')}
+    ${row('Stop used', stopTxt)}${row('Clean / warning / fail', s => `<span class="jr-pos">${s.clean}</span> / <span class="jr-amb">${s.warn}</span> / <span class="jr-neg">${s.fail}</span>`)}
+    ${row('Not reviewed', s => s.unrev)}${row('Result', s => tag(s.result))}</table>
+    <div style="font-size:11px;color:var(--text2);margin-top:6px;">Total: ${D.total.n} trades · ${money(D.total.net)} · Clean = no fails and at most 1 warning · 2 warnings, any fail or a day over the limit = fail.</div>`;
+  const days = K.map(([k, l]) => `<div style="flex:1;min-width:220px;"><b style="font-size:11px;color:var(--text2);">${l} by day</b><table class="jr-tbl">${D[k].days.map(x => `<tr><td>${jrFmtD(x.d, { weekday: 'short', month: 'numeric', day: 'numeric' })}</td><td>${x.n}</td><td>${money(x.v)}</td></tr>`).join('')}</table></div>`).join('');
+  const rules = K.map(([k, l]) => `<div style="flex:1;min-width:260px;"><b style="font-size:11px;color:var(--text2);">${l} — rules broken</b>${D[k].rules.length
+    ? `<table class="jr-tbl">${D[k].rules.map(([r, c]) => `<tr><td style="white-space:normal;">${jrEsc(r)}</td><td><b class="jr-neg">${c}×</b></td></tr>`).join('')}</table>` : '<div class="jr-pos" style="padding:6px 0;">None ✓</div>'}</div>`).join('');
+  const lst = (rows, cols) => rows.length ? `<table class="jr-tbl" style="width:100%;"><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>${rows.join('')}</table>` : '<div style="color:var(--text3);padding:6px 0;">None</div>';
+  const broke = K.map(([k, l]) => `<div style="margin-top:6px;"><b style="font-size:11px;color:var(--text2);">${l}</b>${lst(D[k].broke.map(x => `<tr><td>${jrShowMD(x.d)}</td><td><b>${x.sym}</b></td><td>${money(x.pnl)}</td><td>${tag(x.res)}</td><td style="white-space:normal;">${x.rules.map(jrEsc).join(' · ') || '—'}</td><td style="white-space:normal;color:var(--text2);">${jrEsc(x.note)}</td></tr>`), ['Date', 'Ticker', 'P&amp;L', 'Result', 'Rule broken', 'Your note'])}</div>`).join('');
+  const losers = K.map(([k, l]) => `<div style="margin-top:6px;"><b style="font-size:11px;color:var(--text2);">${l}</b>${lst(D[k].losers.map(x => `<tr><td>${jrShowMD(x.d)}</td><td><b>${x.sym}</b></td><td>${money(x.pnl)}</td><td>${tag(x.res)}</td><td style="white-space:normal;color:var(--text2);">${jrEsc(x.note)}</td></tr>`), ['Date', 'Ticker', 'P&amp;L', 'Result', 'Your note'])}</div>`).join('');
+  const weeks = D.weeks && D.weeks.length ? `<div class="jr-card"><h3>Week by week</h3><table class="jr-tbl"><tr><th>Week of</th><th>Trades</th><th>Stocks</th><th>Options</th><th>Total</th><th>Rules</th></tr>${D.weeks.map(w => `<tr><td>${jrFmtD(w.w)}</td><td>${w.n}</td><td>${money(w.p)}</td><td>${money(w.o)}</td><td>${money(w.p + w.o)}</td><td>${tag(w.res)}</td></tr>`).join('')}</table></div>` : '';
+  const syms = K.map(([k, l]) => `<div style="flex:1;min-width:220px;"><b style="font-size:11px;color:var(--text2);">${l} by ticker</b><table class="jr-tbl">${D[k].sym.slice(0, 10).map(([sy, v]) => `<tr><td><b>${sy}</b></td><td>${money(v)}</td></tr>`).join('')}</table></div>`).join('');
+  const nx = D.next ? `<div class="jr-card"><h3>Risk for the week of ${jrFmtD(D.next.ws)}</h3><table class="jr-tbl"><tr><th></th><th>This period</th><th>Suggested</th><th>Set</th></tr>
+    <tr><td><b>Stocks / day</b></td><td>$${D.risk.penny}</td><td>$${D.next.p.v} <span style="color:var(--text2);font-size:10.5px;">${D.next.p.why}</span></td><td>${D.next.set ? '$' + D.next.set.penny_limit : '—'}</td></tr>
+    <tr><td><b>Options / day</b></td><td>$${D.risk.option}</td><td>$${D.next.o.v} <span style="color:var(--text2);font-size:10.5px;">${D.next.o.why}</span></td><td>${D.next.set ? '$' + D.next.set.option_limit : '—'}</td></tr></table>
+    <div style="font-size:11px;color:var(--text2);margin-top:4px;">The suggestion follows the Monday–Friday week of ${jrFmtD(jrMonday(D.to))}; set it on Audit → Weekly.</div></div>` : '';
+  return `<div style="display:flex;flex-direction:column;gap:10px;">
+    <div class="jr-card"><h3>Summary · ${jrFmtD(D.from)} – ${jrFmtD(D.to)}</h3>${sum}</div>
+    <div class="jr-row" style="align-items:flex-start;"><div class="jr-card" style="flex:1;"><h3>Rules broken</h3><div style="display:flex;gap:14px;flex-wrap:wrap;">${rules}</div></div>
+      <div class="jr-card" style="flex:1;"><h3>P&amp;L by day</h3><div style="display:flex;gap:14px;flex-wrap:wrap;">${days}</div></div></div>
+    <div class="jr-card"><h3>Trades with a broken rule, warning or fail</h3>${broke}</div>
+    <div class="jr-card"><h3>Biggest losses</h3>${losers}</div>
+    ${weeks}${D.kind === 'month' ? `<div class="jr-card"><h3>P&amp;L by ticker</h3><div style="display:flex;gap:14px;flex-wrap:wrap;">${syms}</div></div>` : ''}
+    ${nx}${notes ? `<div class="jr-card"><h3>Notes</h3><div style="white-space:pre-wrap;font-size:12.5px;">${jrEsc(notes)}</div></div>` : ''}</div>`;
+}
+function jrWeekRange() { const ws = jrAuditWeek(); if (!JR.wr || JR.wr.ws !== ws) JR.wr = { ws, from: ws, to: jrAddDays(ws, 6) }; return JR.wr; }
+function jrWeekReportCard() {
+  const R = jrWeekRange(), saved = (JR.reports || []).find(r => r.kind === 'week' && r.period_start === R.from);
+  const dIn = (id, v) => `<input id="${id}" type="date" value="${v}" onchange="jrWeekRangeSet()" style="background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:4px;font-family:inherit;">`;
+  return `<div class="jr-card" style="margin-top:10px;"><h3>📄 Week report${saved ? ` <span style="text-transform:none;letter-spacing:0;color:var(--green);font-weight:400;">· saved ${jrShowMD(jrEtD(saved.updated_at))}</span>` : ''}</h3>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--text2);margin-bottom:8px;">From ${dIn('jr-wr-from', R.from)} to ${dIn('jr-wr-to', R.to)}
+      <span style="font-size:11px;">(default: the week shown above, Mon–Sun — change it for a longer or shorter period)</span><span class="jr-sp"></span>
+      <button class="jr-btn sm" onclick="jrRepPdf('week','${R.from}','${R.to}')">⬇ PDF</button>
+      <button class="jr-btn g sm" onclick="jrRepSave('week','${R.from}','${R.to}')" title="Files this report under Audit → Reports, with the audit notes above">💾 Save to Reports</button></div>
+    ${jrReportHtml(jrReportData('week', R.from, R.to))}</div>`;
+}
+function jrWeekRangeSet() {
+  const f = document.getElementById('jr-wr-from').value, t = document.getElementById('jr-wr-to').value;
+  if (!f || !t || t < f) { showToast('Audit', 'Pick a start date before the end date', 'error'); return; }
+  JR.wr = { ws: jrAuditWeek(), from: f, to: t }; jrRender();
+}
+function jrAuditMonthHtml() {
+  const m = JR.am || (JR.am = jrToday().slice(0, 7)), from = m + '-01', to = jrMonthEnd(m), saved = (JR.reports || []).find(r => r.kind === 'month' && r.period_start === from);
+  const mv = n => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1 + n, 15).toISOString().slice(0, 7); };
+  return `<div class="jr-hd" style="margin-top:-4px;"><button class="jr-pill" onclick="JR.am='${mv(-1)}';jrRender()">◀</button>
+      <b style="font-size:15px;color:var(--text);">${jrFmtD(from, { month: 'long', year: 'numeric' })}</b><button class="jr-pill" onclick="JR.am='${mv(1)}';jrRender()">▶</button>
+      ${saved ? `<span style="color:var(--green);font-size:11px;">saved ${jrShowMD(jrEtD(saved.updated_at))}</span>` : ''}<span class="jr-sp"></span>
+      <button class="jr-btn sm" onclick="jrRepPdf('month','${from}','${to}')">⬇ PDF</button>
+      <button class="jr-btn g sm" onclick="jrRepSave('month','${from}','${to}')">💾 Save to Reports</button></div>
+    <div class="jr-card" style="margin-bottom:10px;"><h3>Month notes</h3><div class="jr-f"><div class="jr-micw"><textarea id="jr-mon-notes" style="min-height:70px;" placeholder="The month in a few lines: what worked, what broke, what changes next month">${jrEsc(saved ? saved.notes : '')}</textarea>${jrMicBtn()}</div></div></div>
+    ${jrReportHtml(jrReportData('month', from, to))}`;
+}
+async function jrRepSave(kind, from, to) {
+  const notes = (document.getElementById(kind === 'month' ? 'jr-mon-notes' : 'jr-aud-notes')?.value || '').trim() || null;
+  const data = jrReportData(kind, from, to);
+  if (!data.total.n) { showToast('Audit', 'No trades in this period — nothing to save', 'error'); return; }
+  const row = { kind, period_start: from, period_end: to, title: jrRepTitle(kind, from, to), data, notes, updated_at: new Date().toISOString() };
+  const supa = await getSupabaseAsync();
+  const { data: out, error } = await supa.from('jr_reports').upsert(row, { onConflict: 'user_id,kind,period_start' }).select();
+  if (error) { showToast('Audit', 'Report not saved: ' + error.message, 'error'); return; }
+  if (kind === 'week') await jrSaveAudit().catch(() => {});
+  JR.reports = (JR.reports || []).filter(r => !(r.kind === kind && r.period_start === from)).concat(out || []).sort((a, b) => a.period_start < b.period_start ? 1 : -1);
+  showToast('Audit', `Saved to Reports: ${row.title}`, 'info'); jrRender();
+}
+function jrReportsHtml() {
+  const R = JR.reports || [], tag = r => r ? `<span class="jr-tag ${r}">${r.toUpperCase()}</span>` : '<span class="jr-tag none">—</span>';
+  const tbl = (kind, label) => { const x = R.filter(r => r.kind === kind);
+    return `<div class="jr-card"><h3>${label}</h3>${x.length ? `<table class="jr-tbl" style="width:100%;"><tr><th>Period</th><th>Trades</th><th>Net</th><th>Stocks</th><th>Options</th><th>Saved</th><th></th></tr>${x.map(r => { const d = r.data || {}, P = d.penny || {}, O = d.option || {}, net = (d.total || {}).net;
+      return `<tr><td><b>${kind === 'month' ? jrFmtD(r.period_start, { month: 'long', year: 'numeric' }) : jrFmtD(r.period_start) + ' – ' + jrFmtD(r.period_end)}</b></td><td>${(d.total || {}).n ?? '—'}</td>
+        <td class="${net > 0 ? 'jr-pos' : net < 0 ? 'jr-neg' : ''}">${jrMoney0(net)}</td><td>${P.n ? tag(P.result) : '—'}</td><td>${O.n ? tag(O.result) : '—'}</td><td style="color:var(--text2);">${jrShowMD(jrEtD(r.updated_at || r.created_at))}</td>
+        <td style="white-space:nowrap;"><button class="jr-btn sm" onclick="jrRepView(${r.id})">View</button> <button class="jr-btn sm" onclick="jrRepPdf('${r.kind}','${r.period_start}','${r.period_end}',${r.id})">⬇ PDF</button> <button class="jr-btn sm" onclick="jrRepDel(${r.id})" title="Delete this saved report (your trades stay)">🗑</button></td></tr>`; }).join('')}</table>`
+      : `<div style="color:var(--text3);padding:8px 0;">None yet — ${kind === 'month' ? 'at the end of each month open Monthly and press 💾 Save to Reports.' : 'each weekend open Weekly and press 💾 Save to Reports.'}</div>`}</div>`; };
+  return `<div style="display:flex;flex-direction:column;gap:10px;">${tbl('week', 'Weekly reports')}${tbl('month', 'Monthly reports')}
+    <div style="font-size:11px;color:var(--text2);">View shows the report as it was saved. ⬇ PDF is built from your current trades for that period (with the saved notes).</div></div>`;
+}
+function jrRepView(id) {
+  const r = (JR.reports || []).find(x => x.id === id); if (!r) return;
+  let m = document.getElementById('jr-repv'); if (m) m.remove();
+  m = document.createElement('div'); m.id = 'jr-repv'; m.style.cssText = 'position:fixed;inset:0;z-index:9300;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;';
+  m.onclick = e => { if (e.target === m) m.remove(); };
+  m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;max-width:1100px;width:96%;max-height:90vh;overflow:auto;padding:16px 18px;">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;"><h3 style="margin:0;color:var(--green);">${jrEsc(r.title)}</h3><span style="color:var(--text3);font-size:11px;">saved ${jrShowMD(jrEtD(r.updated_at))}</span><span class="jr-sp"></span>
+      <button class="jr-btn sm" onclick="jrRepPdf('${r.kind}','${r.period_start}','${r.period_end}',${r.id})">⬇ PDF</button><button class="jr-btn sm" onclick="document.getElementById('jr-repv').remove()">Close</button></div>
+    ${jrReportHtml(r.data, r.notes)}</div>`;
+  document.body.appendChild(m);
+}
+async function jrRepDel(id) {
+  const r = (JR.reports || []).find(x => x.id === id); if (!r || !confirm(`Delete the saved report "${r.title}"? Your trades are not touched.`)) return;
+  const supa = await getSupabaseAsync(); const { error } = await supa.from('jr_reports').delete().eq('id', id);
+  if (error) { showToast('Audit', 'Not deleted: ' + error.message, 'error'); return; }
+  JR.reports = JR.reports.filter(x => x.id !== id); jrRender();
+}
+function jrRepPdf(kind, from, to, id) {
+  const saved = id ? (JR.reports || []).find(x => x.id === id) : null;
+  const notes = saved ? saved.notes : (document.getElementById(kind === 'month' ? 'jr-mon-notes' : 'jr-aud-notes')?.value || '').trim();
+  JR.rep = { kind, from, to, title: jrRepTitle(kind, from, to), notes, data: jrReportData(kind, from, to) };
+  return jrPdf('report');
 }
 
 // Analytics
@@ -20632,7 +20801,9 @@ async function jrPdf(scope) {
     if (!(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable)) await _spLoadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
     const pm = v => v == null ? '—' : jrMoney0(v).replace('−', '-');   // the PDF font has no unicode minus
     let from, to, title, kindF = 'both';
-    if (scope === 'week') { from = jrAuditWeek(); to = jrAddDays(from, 6); title = `Week of ${jrFmtD(from, { month: 'long', day: 'numeric', year: 'numeric' })} – ${jrFmtD(jrAddDays(from, 4))}`; }
+    const RP = scope === 'report' ? JR.rep : null, isMon = scope === 'month' || (RP && RP.kind === 'month');
+    if (RP) { from = RP.from; to = RP.to; title = RP.title; }
+    else if (scope === 'week') { from = jrAuditWeek(); to = jrAddDays(from, 6); title = `Week of ${jrFmtD(from, { month: 'long', day: 'numeric', year: 'numeric' })} – ${jrFmtD(jrAddDays(from, 4))}`; }
     else if (scope === 'day') { from = to = JR.d; title = jrFmtD(JR.d, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }); }
     else if (scope === 'range') { const r = jrAnRange(); kindF = r.filter; from = r.from; to = r.to;
       if (r.scope === 'all') { from = JR.trades[0]?.d || jrToday(); to = JR.trades[JR.trades.length - 1]?.d || jrToday(); }
@@ -20679,7 +20850,7 @@ async function jrPdf(scope) {
     band(1, 'LOSSES', `${R.l} lost`, pm(R.lost), RED, [252, 234, 236]);
     band(2, 'TRADES', `${R.n}`, [R.option && R.penny ? `${R.option} opt · ${R.penny} penny` : '', R.open ? `${R.open} open` : '', R.even ? `${R.even} even` : ''].filter(Boolean).join(' · '), NAVY, [236, 243, 250]);
     band(3, 'NET RESULT', pm(R.net), R.net > 0 ? 'profit' : R.net < 0 ? 'loss' : 'flat', R.net > 0 ? GREEN : R.net < 0 ? RED : NAVY, R.net > 0 ? [232, 247, 239] : R.net < 0 ? [252, 234, 236] : [236, 243, 250]);
-    const cvr = ['week', 'month', 'year', 'range', 'all'].includes(scope);   // these get the dashboard cover page
+    const cvr = ['week', 'month', 'year', 'range', 'all', 'report'].includes(scope);   // these get the dashboard cover page
     const dayNet = {}; ts.forEach(t => { if (t.pnl != null) dayNet[t.d] = (dayNet[t.d] || 0) + t.pnl; });
     const dn = Object.entries(dayNet).sort((a, b) => b[1] - a[1]), bestD = dn[0], worstD = dn[dn.length - 1];
     const traded = ts.filter(t => t.pnl != null).reduce((s, t) => s + (Number(t.entry) || 0) * (Number(t.qty) || 0) * (t.kind === 'option' ? 100 : 1), 0);
@@ -20730,7 +20901,7 @@ async function jrPdf(scope) {
 
 
     // ---- the calendar, drawn like the app (month) ----
-    if (scope === 'month') {
+    if (isMon) {
       const byDay = {}; ts.forEach(t => (byDay[t.d] ||= []).push(t));
       const weeks = []; for (let w = jrMonday(from); w <= to; w = jrAddDays(w, 7)) weeks.push(w);
       const gx = M, gw = (W - 2 * M) * 0.7, colW = gw / 5.95, top = y + 4, hdr = 14, ch = Math.min(76, (H - top - hdr - 24) / weeks.length - 4);
@@ -20781,6 +20952,35 @@ async function jrPdf(scope) {
       doc.addPage(); header(title); y = 80;
     }
 
+    // ---- STEP 102: audit report (Audit → Weekly / Monthly) ----
+    if (RP) {
+      const D = RP.data, K = [['penny', 'Stocks'], ['option', 'Options']].filter(([k]) => D[k].n), up = r => (r || '—').toUpperCase();
+      const sx = v => String(v ?? '').replace(/⅓/g, '1/3').replace(/→/g, '->').replace(/≤/g, '<=').replace(/≥/g, '>=').replace(/[−]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[^\x00-\xFF–—]/g, '');
+      const stopT = (s, k) => (k === 'penny' ? [['10', '10%'], ['15', '15%'], ['gt15', '>15%']] : [['20', '20%'], ['25', '25%'], ['none', 'none']]).map(([x, l]) => `${l}: ${s.stops[x] || 0}`).join('  ');
+      y = titled('Audit summary', y);
+      doc.autoTable({ ...tblBase, startY: y, head: [['', 'Trades', 'Net P&L', 'Won / lost / even', 'Win rate', 'Worst day vs limit', 'Stop used', 'Clean / warn / fail', 'Not reviewed', 'Result']],
+        body: K.map(([k, l]) => { const x = D[k]; return [l, x.n, pm(x.net), `${x.w} / ${x.l} / ${x.even}`, x.win == null ? '—' : x.win + '%',
+          x.worst ? `${pm(x.worst.v)} ${jrFmtD(x.worst.d)} / $${x.worst.lim}${x.over.length ? ' OVER' : ''}` : '—', stopT(x, k), `${x.clean} / ${x.warn} / ${x.fail}`, x.unrev, up(x.result)]; }),
+        didParseCell: colorCells([2], 9), didDrawPage: () => header(title) });
+      y = doc.lastAutoTable.finalY + 16;
+      const rb = []; K.forEach(([k, l]) => D[k].rules.forEach(([r, c]) => rb.push([l, sx(r), c + 'x'])));
+      y = titled('Rules broken', y);
+      doc.autoTable({ ...tblBase, startY: y, head: [['', 'Rule', 'Times']], body: rb.length ? rb : [['—', 'No rule broken', '']], didDrawPage: () => header(title) });
+      y = doc.lastAutoTable.finalY + 16;
+      const br = []; K.forEach(([k, l]) => D[k].broke.forEach(x => br.push([jrFmtD(x.d), l, x.sym, pm(x.pnl), up(x.res), sx(x.rules.join(' · ')) || '—', sx(x.note)])));
+      if (br.length) { y = titled('Trades with a broken rule, warning or fail', y);
+        doc.autoTable({ ...tblBase, startY: y, head: [['Date', '', 'Ticker', 'P&L', 'Result', 'Rule broken', 'Your note']], body: br, columnStyles: { 5: { cellWidth: 170 }, 6: { cellWidth: 260 } },
+          didParseCell: colorCells([3], 4), didDrawPage: () => header(title) });
+        y = doc.lastAutoTable.finalY + 16; }
+      const lo = []; K.forEach(([k, l]) => D[k].losers.forEach(x => lo.push([jrFmtD(x.d), l, x.sym, pm(x.pnl), up(x.res), sx(x.note)])));
+      if (lo.length) { y = titled('Biggest losses', y);
+        doc.autoTable({ ...tblBase, startY: y, head: [['Date', '', 'Ticker', 'P&L', 'Result', 'Your note']], body: lo, columnStyles: { 5: { cellWidth: 360 } }, didParseCell: colorCells([3], 4), didDrawPage: () => header(title) });
+        y = doc.lastAutoTable.finalY + 16; }
+      const nx = D.next ? `\n\nRisk for the week of ${jrFmtD(D.next.ws)}: suggested Stocks $${D.next.p.v} (${D.next.p.why}) · Options $${D.next.o.v} (${D.next.o.why})${D.next.set ? ` — set: Stocks $${D.next.set.penny_limit} · Options $${D.next.set.option_limit}` : ' — not set yet'}` : '';
+      const txt = doc.splitTextToSize(sx((RP.notes || 'No notes.') + nx), W - 2 * M - 24);
+      const h = 30 + txt.length * 12; if (y + h > H - 40) { doc.addPage(); header(title); y = 80; }
+      card(M, y, W - 2 * M, h, 'Notes'); doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...INK); doc.text(txt, M + 12, y + 30); y += h + 16;
+    }
     // ---- charts (Analytics view) ----
     // ---- penny / options summary + audit (week, day) ----
     if (scope === 'week' || scope === 'day') {
@@ -20800,7 +21000,7 @@ async function jrPdf(scope) {
 
     // ---- day by day and every trade, newest first ----
     // ---- month by month and week by week overview (analytics, everything, month) ----
-    if (scope === 'range' || scope === 'all' || scope === 'month' || scope === 'year') {
+    if (scope === 'range' || scope === 'all' || isMon || scope === 'year') {
       const sumK = (x, k) => x.filter(t => t.kind === k).reduce((a, t) => a + (t.pnl || 0), 0);
       const ov = (x, prevTotal) => { const st = jrStats(x), tot = st.net;
         return [x.length, x.some(t => t.kind === 'penny') ? pm(sumK(x, 'penny')) : '—', x.some(t => t.kind === 'option') ? pm(sumK(x, 'option')) : '—', pm(tot),
@@ -20894,7 +21094,7 @@ async function jrPdf(scope) {
         didParseCell: d => { colorCells([7], 9)(d); openCell(d, [5, 7], 7); }, didDrawPage: () => header(title) }); }
     const n = doc.getNumberOfPages();
     for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text(`Page ${i} of ${n}`, W - M, H - 14, { align: 'right' }); }
-    doc.save(`journal-${scope === 'range' ? 'analytics' : scope}-${from}${scope === 'range' || scope === 'month' ? '-to-' + to : ''}.pdf`);
+    doc.save(RP ? `audit-${RP.kind === 'month' ? 'month-' + from.slice(0, 7) : 'week-' + from + '-to-' + to}.pdf` : `journal-${scope === 'range' ? 'analytics' : scope}-${from}${scope === 'range' || scope === 'month' ? '-to-' + to : ''}.pdf`);
   } catch (e) { console.error(e); showToast('Journal', 'PDF failed: ' + e.message, 'error'); }
 }
 </script>
@@ -22005,7 +22205,7 @@ const SPA_GUIDE = [
       <li><b>Plan</b> — <b>→ Plan</b> on a watch-list row creates a penny or options plan: entry price, stop %, size from your daily budget (budget left is shown), the trading rules (fold them with ▸) and notes. Bought more? Fill in the <b>Add-on</b> line under the plan (price + shares / contracts); each filled line opens the next one, and the <b>Total</b> line shows the whole position, the average price and the stop on that average. Each plan shows one line (plus filled add-ons and the Total); <b>▸</b> opens the empty add-on line, rules and notes, <b>▸ Expand all / ▾ Collapse all</b> do every plan, and <b>⇄</b> moves a plan between Penny and Options. <b>✓ Taken → Today</b> puts the trade on Today as soon as you're in; from then on the plan and Today stay the same — edit either one (Today has the same add-on lines). A plan section only shows for kinds on that day's watch list.</li>
       <li><b>Today</b> — your trades for the day, market open/close (SPY, VIX) and your daily risk limits. Each trade is one line — ticker, session, shares, entry, exit — so you can log several quickly; <b>▸ Expand</b> shows dates, plan levels, add-ons, rules and notes (a trade saved before any rule is ticked shows NOT REVIEWED), <b>Expand all / Collapse all</b> do every trade, <b>⇄ Penny / Options</b> switches a trade that went into the wrong kind (everything typed stays), options <b>+ Round</b> (on the trade line, or <b>Type → Scalping</b> on ▸ Expand) turns the card into round lines — Call / Put, contracts, in, out (times from the clock) — with <b>+ Next round</b> for the next one on the same ticker; every round is saved as its own trade, with the same rules and notes, and has its own stock price; an options loss of 10% or less of what you paid, or $50 or less, is tagged <b>✂ CUT EARLY</b> — it doesn't count toward 2 losses in a row (6 in a row shows a slow-down warning), but the dollars still count against the day limit; and <b>IBKR | Schwab | Webull | Sage</b> records the broker (click again to clear). The entry / exit time fills in from your computer's clock when you type the price — click it to change it. Filling a plan's <b>Exit</b> sends it to Today as a trade.</li>
       <li><b>Calendar</b> — every day's result at a glance; click a day to open it.</li>
-      <li><b>Weekly Audit</b> — review the week: what worked, what to change.</li>
+      <li><b>Audit</b> — weekly and monthly reviews and reports: what worked, what to change.</li>
       <li><b>Analytics</b> — win rate, results by setup and period.</li></ol>
     <p>Pick the date at the top to look at or fill in another day. Downloads (PDF / Excel) export the day, week, month or analytics view; a blank plan can be printed as a fillable PDF or Excel sheet and uploaded back.</p>`],
   ['morning', 'Morning Brief', 'morning', `<p>A quick start to the day: S&amp;P 500, Nasdaq (QQQ), Russell (IWM) and the VIX fear index, plus today's top options flow. <b>↻ Refresh</b> pulls the latest.</p>`],
@@ -22063,7 +22263,7 @@ function spaWelcome() {
     ${step(1, 'Your Watchlist is ready', 'It already has the penny stocks list. <b>+ Add tickers</b> adds your own: type them or upload a CSV, Excel file or screenshot. Large caps: ask the admin.')}
     ${step(2, 'Pick the day\'s short list', 'Journal → <b>Watchlist</b>: up to 20 large caps and 20 penny stocks you want to watch today.')}
     ${step(3, 'Plan your trades', 'Journal → <b>Plan</b>: entry, stop and size for each pick, with your trading rules.')}
-    ${step(4, 'Log and review', 'Journal → <b>Today</b> for your trades, then <b>Calendar</b>, <b>Weekly Audit</b> and <b>Analytics</b> to see what works.')}
+    ${step(4, 'Log and review', 'Journal → <b>Today</b> for your trades, then <b>Calendar</b>, <b>Audit</b> and <b>Analytics</b> to see what works.')}
     <div style="font-size:12px;color:var(--text2);margin-top:8px;">You can open the full guide any time from the name menu (👤, top right) → <b>User guide</b>.</div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
       <button class="btn btn-ghost btn-sm" onclick="spaWelcomeDone(true)">Open the user guide</button>
