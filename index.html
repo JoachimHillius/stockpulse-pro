@@ -19653,8 +19653,60 @@ function jrReportData(kind, from, to) {
   const next = wk ? { ws: jrAddDays(wk, 7), p: jrSuggest('penny', wk), o: jrSuggest('option', wk), set: JR.risk.filter(r => r.week_start === jrAddDays(wk, 7)).sort((x, y) => y.id - x.id)[0] || null } : null;
   const weeks = kind === 'month' ? (() => { const out = []; for (let w = jrMonday(from); w <= to; w = jrAddDays(w, 7)) { const x = all.filter(t => t.d >= w && t.d <= jrAddDays(w, 6));
     if (x.length) out.push({ w, n: x.length, p: Math.round(x.filter(t => t.kind === 'penny').reduce((s, t) => s + (t.pnl || 0), 0)), o: Math.round(x.filter(t => t.kind === 'option').reduce((s, t) => s + (t.pnl || 0), 0)), res: jrWorst(x) }); } return out; })() : null;
-  return { kind, from, to, at: new Date().toISOString(), penny: P, option: O, total: { n: all.length, net: Math.round((P.net + O.net) * 100) / 100 }, next, weeks,
+  const base = { kind, from, to, at: new Date().toISOString(), penny: P, option: O, total: { n: all.length, net: Math.round((P.net + O.net) * 100) / 100 }, next, weeks,
     risk: { penny: Number(jrRiskFor(from).penny_limit), option: Number(jrRiskFor(from).option_limit) } };
+  base.coach = jrCoach(base, all);
+  return base;
+}
+// STEP 103: "What went well · Where to improve · Outlook" — worked out from the trades, nothing guessed.
+//  Outlook "if" = each loss capped at its planned stop (stop used, else the plan stop %, else 10% stocks / 20% options) + the risk ladder.
+function jrCoach(D, all) {
+  const good = [], bad = [], out = [], m0 = v => jrMoney0(Math.round(v));
+  let saved = 0; const capped = [];
+  [['penny', 'Stocks'], ['option', 'Options']].forEach(([k, L]) => {
+    const x = D[k], ts = all.filter(t => t.kind === k); if (!x.n) return;
+    const rev = ts.filter(t => t.result);
+    // streak of clean trades up to the end of the period
+    let streak = 0; for (let i = rev.length - 1; i >= 0 && rev[i].result === 'clean'; i--) streak++;
+    if (streak >= 3) good.push(`${L}: the last ${streak} trades in a row were clean${streak === rev.length ? ' — every reviewed trade' : ''}.`);
+    if (x.days.length && !x.over.length) good.push(`${L}: every day stayed inside the daily max loss ($${D.risk[k]}).`);
+    if (x.win != null && x.win >= 60) good.push(`${L}: win rate ${x.win}% (${x.w} won, ${x.l} lost).`);
+    const kept = (JR_RULES[k] || []).filter(([r, l]) => !x.rules.some(([b]) => b === l) && !(k === 'penny' && (r === 'stop_pre' || r === 'stop_reg'))).map(([, l]) => l.split(/[(:·—]/)[0].trim());
+    if (rev.length && kept.length) good.push(`${L}: rules kept on every trade — ${kept.join('; ')}.`);
+    const bs = x.sym.filter(([, v]) => v > 0)[0]; if (bs && bs[1] >= 50) good.push(`${L}: best ticker ${bs[0]} ${m0(bs[1])}.`);
+    if (x.net > 0) good.push(`${L}: finished the period up ${m0(x.net)}.`);
+    // where to improve
+    x.rules.slice(0, 3).forEach(([l, c]) => { const sum = x.broke.filter(b => b.rules.includes(l)).reduce((s, b) => s + (b.pnl || 0), 0);
+      bad.push(`${L}: "${l.split(/[(—]/)[0].trim()}" broken ${c}× — those trades together ${m0(sum)}.`); });
+    if (x.fail) bad.push(`${L}: ${x.fail} fail${x.fail > 1 ? 's' : ''} → the week result is FAIL and the risk can't step up.`);
+    if (x.avgW != null && x.avgL != null && Math.abs(x.avgL) > x.avgW * 1.5) bad.push(`${L}: the average loss ${m0(x.avgL)} is ${(Math.abs(x.avgL) / x.avgW).toFixed(1)}× the average win ${m0(x.avgW)} — one loss wipes out several wins.`);
+    if (x.over.length) bad.push(`${L}: over the daily max loss on ${x.over.map(jrShowMD).join(', ')}.`);
+    // losses past the planned stop
+    const mult = k === 'option' ? 100 : 1;
+    ts.forEach(t => { if (t.pnl == null || t.pnl >= 0 || !t.entry || !t.qty) return;
+      const sp = Number(t.stop_used) || Number(t.plan_stop_pct) || (k === 'option' ? 20 : 10), lossPct = (1 - Number(t.exit) / Number(t.entry)) * 100;
+      if (lossPct > sp + 2) { const cap = -Number(t.entry) * Number(t.qty) * mult * sp / 100; saved += cap - t.pnl; capped.push({ L, sym: t.symbol, d: t.d, pnl: t.pnl, lossPct, sp, cap }); } });
+    if (x.open) bad.push(`${L}: ${x.open} trade${x.open > 1 ? 's' : ''} still without an exit — enter the exit so the numbers are complete.`);
+    if (x.unrev) bad.push(`${L}: ${x.unrev} trade${x.unrev > 1 ? 's' : ''} not reviewed — they don't count for the audit.`);
+  });
+  if (capped.length) {
+    capped.sort((a, b) => a.pnl - b.pnl);
+    bad.push(`${capped.length} loss${capped.length > 1 ? 'es' : ''} ran past the planned stop: ${capped.slice(0, 4).map(c => `${c.sym} ${jrShowMD(c.d)} −${Math.round(c.lossPct)}% vs ${c.sp}% stop (${m0(c.pnl)})`).join(' · ')}${capped.length > 4 ? ` · +${capped.length - 4} more` : ''}.`);
+    out.push(`If every loss had stopped at its planned stop, the period would be ${m0(D.total.net + saved)} instead of ${m0(D.total.net)} (${m0(saved)} kept).`);
+  }
+  if (D.next) {
+    const nx = (k, L) => { const s = D.next[k === 'penny' ? 'p' : 'o'], cur = D.risk[k], L2 = JR_LADDER[k], lv = jrLevelOf(k, cur);
+      if (s.v > cur) out.push(`${L}: this week earns the next risk step — $${cur} → $${s.v} per day.`);
+      else if (k === 'option' && lv === 0) out.push(`${L}: ${/1 of 2/.test(s.why) ? 'one more clean week' : 'two clean weeks in a row'} → the daily limit goes from $${cur} to $${L2[1]}, then +$100 for each further clean week.`);
+      else out.push(`${L}: a clean week next week → the daily limit goes from $${cur} to $${L2[Math.min(lv + 1, L2.length - 1)]}.`); };
+    if (D.penny.n) nx('penny', 'Stocks'); if (D.option.n) nx('option', 'Options');
+  } else if (D.kind === 'month') {
+    ['penny', 'option'].forEach(k => { if (!D[k].n) return; const L = k === 'penny' ? 'Stocks' : 'Options', cur = D.risk[k], L2 = JR_LADDER[k], lv = jrLevelOf(k, cur);
+      out.push(`${L}: 4 clean weeks next month → the daily limit can climb from $${cur} to about $${L2[Math.min(lv + (k === 'option' && lv === 0 ? 3 : 4), L2.length - 1)]} (ladder: +$100 per clean week${k === 'option' && lv === 0 ? ', the first step after 2 clean weeks' : ''}).`); });
+  }
+  const top = (D.option.rules[0] || D.penny.rules[0]);
+  if (top) out.push(`Biggest lever: keep "${top[0].split(/[(—]/)[0].trim()}" on every trade — it was the rule behind most warnings and fails.`);
+  return { good, bad, out };
 }
 const jrRepTitle = (kind, from, to) => kind === 'month' ? jrFmtD(from, { month: 'long', year: 'numeric' }) + ' — monthly report'
   : `Week report · ${jrFmtD(from)} – ${jrFmtD(to, { month: 'short', day: 'numeric', year: 'numeric' })}`;
@@ -19685,8 +19737,13 @@ function jrReportHtml(D, notes) {
     <tr><td><b>Stocks / day</b></td><td>$${D.risk.penny}</td><td>$${D.next.p.v} <span style="color:var(--text2);font-size:10.5px;">${D.next.p.why}</span></td><td>${D.next.set ? '$' + D.next.set.penny_limit : '—'}</td></tr>
     <tr><td><b>Options / day</b></td><td>$${D.risk.option}</td><td>$${D.next.o.v} <span style="color:var(--text2);font-size:10.5px;">${D.next.o.why}</span></td><td>${D.next.set ? '$' + D.next.set.option_limit : '—'}</td></tr></table>
     <div style="font-size:11px;color:var(--text2);margin-top:4px;">The suggestion follows the Monday–Friday week of ${jrFmtD(jrMonday(D.to))}; set it on Audit → Weekly.</div></div>` : '';
+  const C = D.coach, li = (a, c) => a.length ? `<ul style="margin:4px 0 0 18px;padding:0;">${a.map(x => `<li style="margin:3px 0;color:${c};"><span style="color:var(--text);">${jrEsc(x)}</span></li>`).join('')}</ul>` : '<div style="color:var(--text3);">—</div>';
+  const coach = C ? `<div class="jr-card"><h3>Coach summary</h3><div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;">
+      <div style="flex:1;min-width:260px;"><b class="jr-pos">✅ What went well</b>${li(C.good, 'var(--green)')}</div>
+      <div style="flex:1;min-width:260px;"><b class="jr-amb">⚠️ Where to improve</b>${li(C.bad, 'var(--amber)')}</div>
+      <div style="flex:1;min-width:260px;"><b style="color:var(--cyan);">🔭 Outlook — if you keep the good habits</b>${li(C.out, 'var(--cyan)')}</div></div></div>` : '';
   return `<div style="display:flex;flex-direction:column;gap:10px;">
-    <div class="jr-card"><h3>Summary · ${jrFmtD(D.from)} – ${jrFmtD(D.to)}</h3>${sum}</div>
+    <div class="jr-card"><h3>Summary · ${jrFmtD(D.from)} – ${jrFmtD(D.to)}</h3>${sum}</div>${coach}
     <div class="jr-row" style="align-items:flex-start;"><div class="jr-card" style="flex:1;"><h3>Rules broken</h3><div style="display:flex;gap:14px;flex-wrap:wrap;">${rules}</div></div>
       <div class="jr-card" style="flex:1;"><h3>P&amp;L by day</h3><div style="display:flex;gap:14px;flex-wrap:wrap;">${days}</div></div></div>
     <div class="jr-card"><h3>Trades with a broken rule, warning or fail</h3>${broke}</div>
@@ -20963,6 +21020,14 @@ async function jrPdf(scope) {
           x.worst ? `${pm(x.worst.v)} ${jrFmtD(x.worst.d)} / $${x.worst.lim}${x.over.length ? ' OVER' : ''}` : '—', stopT(x, k), `${x.clean} / ${x.warn} / ${x.fail}`, x.unrev, up(x.result)]; }),
         didParseCell: colorCells([2], 9), didDrawPage: () => header(title) });
       y = doc.lastAutoTable.finalY + 16;
+      if (D.coach) { const cols = [['WHAT WENT WELL', D.coach.good, GREEN], ['WHERE TO IMPROVE', D.coach.bad, AMBER], ['OUTLOOK — IF YOU KEEP THE GOOD HABITS', D.coach.out, NAVY]];
+        const cw = (W - 2 * M - 20) / 3; doc.setFontSize(8.5);
+        const lines = cols.map(([, a]) => (a.length ? a : ['—']).map(x => doc.splitTextToSize('• ' + sx(x), cw - 20)));
+        const h = 30 + Math.max(...lines.map(L => L.reduce((n, l) => n + l.length, 0) * 10.5 + L.length * 3));
+        if (y + h > H - 40) { doc.addPage(); header(title); y = 80; }
+        cols.forEach(([lab, , c], i) => { const x = M + i * (cw + 10); card(x, y, cw, h); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...c); doc.text(lab, x + 10, y + 15);
+          doc.setFont('helvetica', 'normal'); doc.setTextColor(...INK); let yy = y + 29; lines[i].forEach(l => { doc.text(l, x + 10, yy); yy += l.length * 10.5 + 3; }); });
+        y += h + 16; }
       const rb = []; K.forEach(([k, l]) => D[k].rules.forEach(([r, c]) => rb.push([l, sx(r), c + 'x'])));
       y = titled('Rules broken', y);
       doc.autoTable({ ...tblBase, startY: y, head: [['', 'Rule', 'Times']], body: rb.length ? rb : [['—', 'No rule broken', '']], didDrawPage: () => header(title) });
