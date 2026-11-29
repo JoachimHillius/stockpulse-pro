@@ -19692,7 +19692,7 @@ function jrCoach(D, all) {
   if (capped.length) {
     capped.sort((a, b) => a.pnl - b.pnl);
     bad.push(`${capped.length} loss${capped.length > 1 ? 'es' : ''} ran past the planned stop: ${capped.slice(0, 4).map(c => `${c.sym} ${jrShowMD(c.d)} −${Math.round(c.lossPct)}% vs ${c.sp}% stop (${m0(c.pnl)})`).join(' · ')}${capped.length > 4 ? ` · +${capped.length - 4} more` : ''}.`);
-    out.push(`If every loss had stopped at its planned stop, the period would be ${m0(D.total.net + saved)} instead of ${m0(D.total.net)} (${m0(saved)} kept).`);
+    out.push(`If every loss had stopped at its planned stop, the period would be ${m0(D.total.net + saved)} instead of ${m0(D.total.net)} ($${Math.round(saved).toLocaleString('en-US')} kept).`);
   }
   if (D.next) {
     const nx = (k, L) => { const s = D.next[k === 'penny' ? 'p' : 'o'], cur = D.risk[k], L2 = JR_LADDER[k], lv = jrLevelOf(k, cur);
@@ -19706,7 +19706,20 @@ function jrCoach(D, all) {
   }
   const top = (D.option.rules[0] || D.penny.rules[0]);
   if (top) out.push(`Biggest lever: keep "${top[0].split(/[(—]/)[0].trim()}" on every trade — it was the rule behind most warnings and fails.`);
-  return { good, bad, out };
+  // STEP 104: verdict on top — outcome, daily risk failed yes / no (or very close) — and the recommendation going forward
+  const KS = [['penny', 'Stocks'], ['option', 'Options']].filter(([k]) => D[k].n);
+  const risk = KS.map(([k, L]) => { const x = D[k], w = x.worst, lossPct = w && w.v < 0 ? Math.round(-w.v / w.lim * 100) : 0;
+    return { k, L, failed: x.over.length > 0, days: x.over, close: !x.over.length && lossPct >= 80, pct: lossPct, worst: w }; });
+  const verdict = { net: D.total.net, positive: D.total.net > 0, risk };
+  const earn = [], lose = [];
+  KS.forEach(([k, L]) => { const x = D[k], cur = D.risk[k], L2 = JR_LADDER[k], lv = jrLevelOf(k, cur), first = k === 'option' && lv === 0;
+    const r1 = x.rules[0] ? x.rules[0][0].split(/[(—]/)[0].trim() : null;
+    earn.push(`${L}: ${r1 ? `keep "${r1}" on every trade and ` : ''}finish the week with no fail and at most 1 warning → ${first ? `2 clean weeks in a row lift the limit to $${L2[1]}/day` : `next week's limit goes to $${L2[Math.min(lv + 1, L2.length - 1)]}/day`}, and 4 clean weeks reach about $${L2[Math.min(lv + (first ? 3 : 4), L2.length - 1)]}/day.`);
+    lose.push(`${L}: one fail, 2 warnings or a day over $${cur} → the week fails: ${lv > 0 ? `the limit drops to $${L2[lv - 1]}/day` : `the limit stays at the $${cur} start`}${first ? ' and the 10-day count starts over' : ''}.`);
+    const big = x.losers[0]; if (big && big.pnl < 0 && -big.pnl >= cur * 0.5) lose.push(`${L}: a single loss like ${big.sym} on ${jrShowMD(big.d)} (${m0(big.pnl)}) uses ${Math.round(-big.pnl / cur * 100)}% of the $${cur} daily max — one more like it and the day is over the limit.`); });
+  if (capped.length) { earn.push(`Cut every loss at the planned stop → this period would have been ${m0(D.total.net + saved)} instead of ${m0(D.total.net)}.`);
+    lose.push(`Let losses run past the stop again → this period that cost $${Math.round(saved).toLocaleString('en-US')}.`); }
+  return { good, bad, out, verdict, earn, lose };
 }
 const jrRepTitle = (kind, from, to) => kind === 'month' ? jrFmtD(from, { month: 'long', year: 'numeric' }) + ' — monthly report'
   : `Week report · ${jrFmtD(from)} – ${jrFmtD(to, { month: 'short', day: 'numeric', year: 'numeric' })}`;
@@ -19742,14 +19755,25 @@ function jrReportHtml(D, notes) {
       <div style="flex:1;min-width:260px;"><b class="jr-pos">✅ What went well</b>${li(C.good, 'var(--green)')}</div>
       <div style="flex:1;min-width:260px;"><b class="jr-amb">⚠️ Where to improve</b>${li(C.bad, 'var(--amber)')}</div>
       <div style="flex:1;min-width:260px;"><b style="color:var(--cyan);">🔭 Outlook — if you keep the good habits</b>${li(C.out, 'var(--cyan)')}</div></div></div>` : '';
-  return `<div style="display:flex;flex-direction:column;gap:10px;">
+  const V = C && C.verdict, vb = V ? `<div class="jr-card" style="border-color:${V.positive ? 'var(--green)' : 'var(--red)'};"><h3>Audit result · ${jrFmtD(D.from)} – ${jrFmtD(D.to)}</h3>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:stretch;">
+        <div style="flex:1;min-width:200px;padding:8px 12px;border-radius:8px;background:${V.positive ? 'rgba(0,230,118,.10)' : 'rgba(255,82,82,.10)'};">
+          <div style="font-size:11px;color:var(--text2);">OUTCOME</div><div style="font-size:22px;font-weight:700;" class="${V.positive ? 'jr-pos' : 'jr-neg'}">${V.positive ? '▲ Positive' : V.net < 0 ? '▼ Negative' : 'Flat'} ${jrMoney0(V.net)}</div></div>
+        ${V.risk.map(r => `<div style="flex:1;min-width:220px;padding:8px 12px;border-radius:8px;background:${r.failed ? 'rgba(255,82,82,.10)' : r.close ? 'rgba(255,193,7,.12)' : 'rgba(0,230,118,.10)'};">
+          <div style="font-size:11px;color:var(--text2);">${r.L.toUpperCase()} — DAILY RISK FAILED?</div>
+          <div style="font-size:18px;font-weight:700;" class="${r.failed ? 'jr-neg' : r.close ? 'jr-amb' : 'jr-pos'}">${r.failed ? `YES — over the limit on ${r.days.map(jrShowMD).join(', ')}` : r.close ? `NO — but very close ⚠️` : 'NO — good job ✓'}</div>
+          <div style="font-size:11px;color:var(--text2);">${r.worst && r.worst.v < 0 ? `Worst day ${jrMoney0(r.worst.v)} on ${jrShowMD(r.worst.d)} = ${r.pct}% of the $${r.worst.lim} limit` : 'No losing day'}</div></div>`).join('')}</div></div>` : '';
+  const rec = C && C.earn ? `<div class="jr-card" style="border-color:var(--cyan);"><h3>Recommendation going forward</h3><div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;">
+      <div style="flex:1;min-width:300px;"><b class="jr-pos">👍 If you do this — you earn</b>${li(C.earn, 'var(--green)')}</div>
+      <div style="flex:1;min-width:300px;"><b class="jr-neg">👎 If you do that — you fall behind</b>${li(C.lose, 'var(--red)')}</div></div></div>` : '';
+  return `<div style="display:flex;flex-direction:column;gap:10px;">${vb}
     <div class="jr-card"><h3>Summary · ${jrFmtD(D.from)} – ${jrFmtD(D.to)}</h3>${sum}</div>${coach}
     <div class="jr-row" style="align-items:flex-start;"><div class="jr-card" style="flex:1;"><h3>Rules broken</h3><div style="display:flex;gap:14px;flex-wrap:wrap;">${rules}</div></div>
       <div class="jr-card" style="flex:1;"><h3>P&amp;L by day</h3><div style="display:flex;gap:14px;flex-wrap:wrap;">${days}</div></div></div>
     <div class="jr-card"><h3>Trades with a broken rule, warning or fail</h3>${broke}</div>
     <div class="jr-card"><h3>Biggest losses</h3>${losers}</div>
     ${weeks}${D.kind === 'month' ? `<div class="jr-card"><h3>P&amp;L by ticker</h3><div style="display:flex;gap:14px;flex-wrap:wrap;">${syms}</div></div>` : ''}
-    ${nx}${notes ? `<div class="jr-card"><h3>Notes</h3><div style="white-space:pre-wrap;font-size:12.5px;">${jrEsc(notes)}</div></div>` : ''}</div>`;
+    ${nx}${rec}${notes ? `<div class="jr-card"><h3>Notes</h3><div style="white-space:pre-wrap;font-size:12.5px;">${jrEsc(notes)}</div></div>` : ''}</div>`;
 }
 function jrWeekRange() { const ws = jrAuditWeek(); if (!JR.wr || JR.wr.ws !== ws) JR.wr = { ws, from: ws, to: jrAddDays(ws, 6) }; return JR.wr; }
 function jrWeekReportCard() {
@@ -21014,6 +21038,18 @@ async function jrPdf(scope) {
       const D = RP.data, K = [['penny', 'Stocks'], ['option', 'Options']].filter(([k]) => D[k].n), up = r => (r || '—').toUpperCase();
       const sx = v => String(v ?? '').replace(/⅓/g, '1/3').replace(/→/g, '->').replace(/≤/g, '<=').replace(/≥/g, '>=').replace(/[−]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[^\x00-\xFF–—]/g, '');
       const stopT = (s, k) => (k === 'penny' ? [['10', '10%'], ['15', '15%'], ['gt15', '>15%']] : [['20', '20%'], ['25', '25%'], ['none', 'none']]).map(([x, l]) => `${l}: ${s.stops[x] || 0}`).join('  ');
+      const V = D.coach && D.coach.verdict;
+      if (V) { y = titled('Audit result', y); const n = 1 + V.risk.length, bw2 = (W - 2 * M - 10 * (n - 1)) / n, bh2 = 54;
+        if (y + bh2 > H - 40) { doc.addPage(); header(title); y = 80; }
+        const box = (i, lab, big, sub, rgb, fill) => { const x = M + i * (bw2 + 10); doc.setFillColor(...fill); doc.setDrawColor(...rgb); doc.setLineWidth(1.2); doc.roundedRect(x, y, bw2, bh2, 6, 6, 'FD');
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...rgb); doc.text(lab, x + 10, y + 14);
+          let fs = 15; doc.setFontSize(fs); while (fs > 8 && doc.getTextWidth(big) > bw2 - 20) doc.setFontSize(--fs); doc.text(big, x + 10, y + 34);
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text(sub, x + 10, y + 47, { maxWidth: bw2 - 20 }); };
+        box(0, 'OUTCOME', `${V.positive ? 'Positive' : V.net < 0 ? 'Negative' : 'Flat'} ${pm(V.net)}`, `${D.total.n} trades`, V.positive ? GREEN : RED, V.positive ? [232, 247, 239] : [252, 234, 236]);
+        V.risk.forEach((r, i) => box(i + 1, `${r.L.toUpperCase()} - DAILY RISK FAILED?`, r.failed ? `YES - over on ${r.days.map(d => jrFmtD(d)).join(', ')}` : r.close ? 'NO - but very close' : 'NO - good job',
+          r.worst && r.worst.v < 0 ? `Worst day ${pm(r.worst.v)} ${jrFmtD(r.worst.d)} = ${r.pct}% of $${r.worst.lim}` : 'No losing day',
+          r.failed ? RED : r.close ? AMBER : GREEN, r.failed ? [252, 234, 236] : r.close ? [255, 246, 220] : [232, 247, 239]));
+        y += bh2 + 16; }
       y = titled('Audit summary', y);
       doc.autoTable({ ...tblBase, startY: y, head: [['', 'Trades', 'Net P&L', 'Won / lost / even', 'Win rate', 'Worst day vs limit', 'Stop used', 'Clean / warn / fail', 'Not reviewed', 'Result']],
         body: K.map(([k, l]) => { const x = D[k]; return [l, x.n, pm(x.net), `${x.w} / ${x.l} / ${x.even}`, x.win == null ? '—' : x.win + '%',
@@ -21045,6 +21081,15 @@ async function jrPdf(scope) {
       const txt = doc.splitTextToSize(sx((RP.notes || 'No notes.') + nx), W - 2 * M - 24);
       const h = 30 + txt.length * 12; if (y + h > H - 40) { doc.addPage(); header(title); y = 80; }
       card(M, y, W - 2 * M, h, 'Notes'); doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...INK); doc.text(txt, M + 12, y + 30); y += h + 16;
+      if (D.coach && D.coach.earn) { const cw = (W - 2 * M - 10) / 2; doc.setFontSize(8.5);
+        const cols = [['IF YOU DO THIS - YOU EARN', D.coach.earn, GREEN], ['IF YOU DO THAT - YOU FALL BEHIND', D.coach.lose, RED]];
+        const lines = cols.map(([, a]) => a.map(x => doc.splitTextToSize('• ' + sx(x), cw - 20)));
+        const h2 = 30 + Math.max(...lines.map(L => L.reduce((n, l) => n + l.length, 0) * 10.5 + L.length * 3));
+        if (y + h2 + 20 > H - 40) { doc.addPage(); header(title); y = 80; }
+        y = titled('Recommendation going forward', y);
+        cols.forEach(([lab, , c], i) => { const x = M + i * (cw + 10); card(x, y, cw, h2); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...c); doc.text(lab, x + 10, y + 15);
+          doc.setFont('helvetica', 'normal'); doc.setTextColor(...INK); let yy = y + 29; lines[i].forEach(l => { doc.text(l, x + 10, yy); yy += l.length * 10.5 + 3; }); });
+        y += h2 + 16; }
     }
     // ---- charts (Analytics view) ----
     // ---- penny / options summary + audit (week, day) ----
