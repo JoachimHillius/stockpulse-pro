@@ -19842,9 +19842,13 @@ async function jrRepDel(id) {
   if (error) { showToast('Audit', 'Not deleted: ' + error.message, 'error'); return; }
   JR.reports = JR.reports.filter(x => x.id !== id); jrRender();
 }
-function jrRepPdf(kind, from, to, id) {
+async function jrRepPdf(kind, from, to, id) {
   const saved = id ? (JR.reports || []).find(x => x.id === id) : null;
-  const notes = saved ? saved.notes : (document.getElementById(kind === 'month' ? 'jr-mon-notes' : 'jr-aud-notes')?.value || '').trim();
+  // STEP 105: the audit notes always go in — typed on screen (saved on the way), else the saved audit / saved report notes
+  const box = document.getElementById(kind === 'month' ? 'jr-mon-notes' : 'jr-aud-notes'), typed = (box && box.value || '').trim();
+  const ws = jrMonday(from), savedRep = (JR.reports || []).find(x => x.kind === kind && x.period_start === from);
+  if (kind === 'week' && typed && typed !== ((JR.audit[jrAuditWeek()] || {}).notes || '')) await jrSaveAudit().catch(() => {});
+  const notes = saved ? saved.notes : typed || (kind === 'week' ? ((JR.audit[ws] || {}).notes || (JR.audit[jrMonday(to)] || {}).notes) : null) || (savedRep && savedRep.notes) || '';
   JR.rep = { kind, from, to, title: jrRepTitle(kind, from, to), notes, data: jrReportData(kind, from, to) };
   return jrPdf('report');
 }
@@ -20877,6 +20881,9 @@ async function jrPdfChart(cfg, w, h) {   // renders a Chart.js chart off-screen 
   return url;
 }
 async function jrPdf(scope) {
+  // STEP 105: "⬇ Download PDF → Week" = the full week audit report (result, coach summary, notes, recommendation + the day-by-day and trades)
+  if (scope === 'week') { const ws = jrAuditWeek(), R = JR.wr && JR.wr.ws === ws ? JR.wr : { from: ws, to: jrAddDays(ws, 6) }; return jrRepPdf('week', R.from, R.to); }
+  if (scope === 'month') { const m = JR.month || jrToday().slice(0, 7); return jrRepPdf('month', m + '-01', jrMonthEnd(m)); }   // → the monthly audit report
   try {
     if (!window.jspdf) await _spLoadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
     if (!(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable)) await _spLoadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
