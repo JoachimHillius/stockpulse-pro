@@ -10,12 +10,15 @@
 //                       { dry: true }  detect and build the texts, write and send NOTHING — returns them in the answer
 //                       { bars: { "JEM": [{t,o,h,l,c,v}, …1-minute bars] } }  use these bars instead of Yahoo (replay tests; with dry or force)
 //                       { max: 150 }  how many candidates
+//                       { test: true }  store the rows but give every outbox row status 'test' (the Telegram flush skips them) and ignore the 20-minute freshness rule — for tests
+//                       { date: "2026-12-01" }  use that New York session date instead of today (replay)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isUsTradingDay } from "../_shared/market-days.ts";
-import { findSetups, toBars, sessionOf, msgForming, msgTrigger, type Bar, type Setup } from "../_shared/abcd.ts";
+import { findSetups, toBars, sessionOf, etDateOf, msgForming, msgTrigger, type Bar, type Setup } from "../_shared/abcd.ts";
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+const CHUNK = 15;                // stocks per worker: a run over ~60 stocks in ONE worker hit the platform's CPU limit (546), so a long list is split and each part is sent to this same function
 const FRESH_SECONDS = 20 * 60;   // an event older than this is stored but not alerted (e.g. the first run after a restart)
 
 function etParts(d = new Date()) {
@@ -23,18 +26,19 @@ function etParts(d = new Date()) {
     .formatToParts(d).map(x => [x.type, x.value]));
   return { date: `${p.year}-${p.month}-${p.day}`, mins: Number(p.hour) * 60 + Number(p.minute) };
 }
-const etDateOf = (t: number) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const iso = (t: number) => new Date(t * 1000).toISOString();
 
+const yahooStatus: Record<string, string> = {};   // symbol → what Yahoo answered (shown in the response, for diagnosing empty runs)
 async function yahooBars(sym: string): Promise<Bar[]> {
   try {
     const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym.replace('.', '-'))}?range=1d&interval=1m&includePrePost=true`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) });
+    yahooStatus[sym] = 'HTTP ' + r.status;
     if (!r.ok) { try { await r.body?.cancel(); } catch (_) { /**/ } return []; }
-    const res = (await r.json())?.chart?.result?.[0]; const ts: number[] = res?.timestamp || [], q = res?.indicators?.quote?.[0]; if (!ts.length || !q) return [];
+    const res = (await r.json())?.chart?.result?.[0]; const ts: number[] = res?.timestamp || [], q = res?.indicators?.quote?.[0]; if (!ts.length || !q) { yahooStatus[sym] += ' no bars'; return []; }
     const out: Bar[] = [];
-    for (let i = 0; i < ts.length; i++) if (q.c[i] != null && q.h[i] != null && q.l[i] != null && q.o[i] != null) out.push({ t: ts[i], o: q.o[i], h: q.h[i], l: q.l[i], c: q.c[i], v: q.v?.[i] || 0 });
+    for (let i = 0; i < ts.length; i++) if (q.close?.[i] != null && q.high?.[i] != null && q.low?.[i] != null && q.open?.[i] != null) out.push({ t: ts[i], o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: q.volume?.[i] || 0 });   // Yahoo's field names
     return out;
-  } catch (_) { return []; }
+  } catch (e) { yahooStatus[sym] = 'error ' + String(e).slice(0, 60); return []; }
 }
 
 async function flush() {   // same as fast-scan: the key comes from the function's own environment, never from this file
@@ -45,7 +49,8 @@ async function flush() {   // same as fast-scan: the key comes from the function
 Deno.serve(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}));
-    const et = etParts(), dry = !!body.dry, now = Date.now() / 1000;
+    const t0 = Date.now(), et = etParts(), dry = !!body.dry, test = !!body.test, now = Date.now() / 1000;
+    if (typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date)) et.date = body.date;
     const inSession = isUsTradingDay(et.date) && et.mins >= 240 && et.mins < 1200;
     if (!inSession && !body.force) return Response.json({ skipped: 'outside 4:00 AM – 8:00 PM ET on a trading day' });
     const supa = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -57,6 +62,20 @@ Deno.serve(async (req: Request) => {
       syms = (data || []).map((r: any) => r.symbol);
     }
     if (body.bars) syms = Object.keys(body.bars);
+
+    // ---- a long list: one call per chunk of 30 (in parallel), then merge the answers
+    if (!body.bars && syms.length > CHUNK) {
+      const url = Deno.env.get('SUPABASE_URL')! + '/functions/v1/abcd-scan', key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+      const parts: string[][] = []; for (let k = 0; k < syms.length; k += CHUNK) parts.push(syms.slice(k, k + CHUNK));
+      const outs = await Promise.all(parts.map(async (part) => {
+        try { const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dry: body.dry, test: body.test, force: body.force, date: body.date, symbols: part }), signal: AbortSignal.timeout(140_000) }); return await r.json(); }
+        catch (e) { return { error: String(e).slice(0, 80) }; }
+      }));
+      const sum = (k: string) => outs.reduce((s: number, o: any) => s + (Number(o?.[k]) || 0), 0);
+      return Response.json({ dry, ms: Date.now() - t0, chunks: parts.length, symbols: syms.length, fetched: sum('fetched'), noBars: sum('noBars'), alerts: dry ? undefined : sum('alerts'),
+        setups: dry ? outs.flatMap((o: any) => o?.setups || []) : sum('setups'), errors: outs.filter((o: any) => o?.error).map((o: any) => o.error) });
+    }
 
     // ---- bars → setups
     const found: { sym: string; s: Setup }[] = []; let fetched = 0, noBars = 0, i = 0;
@@ -71,7 +90,7 @@ Deno.serve(async (req: Request) => {
 
     const date = et.date;
     if (dry || !found.length) {
-      return Response.json({ dry, symbols: syms.length, fetched, noBars, setups: found.map(({ sym, s }) => ({ sym, tf: s.tf, volumeless: s.volumeless, failed: s.failed, c: s.c, d: s.d, forming: msgForming(sym, s), trigger: s.d ? msgTrigger(sym, s) : null })) });
+      return Response.json({ dry, ms: Date.now() - t0, symbols: syms.length, fetched, noBars, yahoo: noBars ? Object.fromEntries(Object.entries(yahooStatus).slice(0, 5)) : undefined, setups: found.map(({ sym, s }) => ({ sym, tf: s.tf, volumeless: s.volumeless, failed: s.failed, c: s.c, d: s.d, forming: msgForming(sym, s), trigger: s.d ? msgTrigger(sym, s) : null })) });
     }
 
     // ---- store, then alert (a row is claimed with an UPDATE ... WHERE alerted_at IS NULL, so overlapping runs never send twice)
@@ -86,13 +105,13 @@ Deno.serve(async (req: Request) => {
       const id = up[0].id; if (muted.has(sym)) continue;
       const claim = async (col: 'c_alerted_at' | 'd_alerted_at', text: string) => {
         const { data: ok } = await supa.from('abcd_setups').update({ [col]: new Date().toISOString() }).eq('id', id).is(col, null).select('id');
-        if (ok && ok.length) { await supa.from('telegram_outbox').insert({ text, parse_mode: 'HTML' }); sent++; }
+        if (ok && ok.length) { await supa.from('telegram_outbox').insert(test ? { text, parse_mode: 'HTML', status: 'test' } : { text, parse_mode: 'HTML' }); sent++; }
       };
-      if (!up[0].c_alerted_at && now - c.doneT <= FRESH_SECONDS) await claim('c_alerted_at', msgForming(sym, s));
-      if (s.d && !up[0].d_alerted_at && now - s.d.t <= FRESH_SECONDS) await claim('d_alerted_at', msgTrigger(sym, s));
+      if (!up[0].c_alerted_at && (test || now - c.doneT <= FRESH_SECONDS)) await claim('c_alerted_at', msgForming(sym, s));
+      if (s.d && !up[0].d_alerted_at && (test || now - s.d.t <= FRESH_SECONDS)) await claim('d_alerted_at', msgTrigger(sym, s));
     }
-    if (sent) await flush();
-    return Response.json({ symbols: syms.length, fetched, noBars, setups: found.length, alerts: sent });
+    if (sent && !test) await flush();
+    return Response.json({ ms: Date.now() - t0, symbols: syms.length, fetched, noBars, setups: found.length, alerts: sent });
   } catch (e) {
     return Response.json({ error: String(e).slice(0, 200) }, { status: 500 });
   }

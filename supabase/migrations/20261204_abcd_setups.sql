@@ -1,3 +1,4 @@
+-- ALREADY APPLIED — do not run again.
 -- STEP 299 — RECORD-ONLY: written, NOT applied. Read it, run it in the Supabase SQL editor, then tell me and I will mark it applied and run the tests.
 -- "A-B-C-D setup" alerts (pre-market, regular hours, after-hours; 1-minute and 5-minute bars).
 -- The detection runs in the new edge function abcd-scan (supabase/functions/abcd-scan + _shared/abcd.ts); the database holds the list of stocks to check,

@@ -103,10 +103,17 @@ export function findSetups(bars: Bar[], tf: 1 | 5, rules = RULES): Setup[] {
   return out;
 }
 
+// One formatter for all calls: building a new Intl object per call was the CPU hog that exceeded the edge platform's CPU budget.
+const ET_PARTS = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const ET_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+const dateMemo = new Map<number, string>();
+// The New York calendar date of a unix time (memoised by the hour: the offset from UTC is a whole number of hours, so the date never changes inside one).
+export function etDateOf(t: number): string { const k = Math.floor(t / 3600); let v = dateMemo.get(k); if (!v) { v = ET_DATE.format(new Date(t * 1000)); dateMemo.set(k, v); } return v; }
+function etMinutes(t: number): number { const p = ET_PARTS.formatToParts(new Date(t * 1000)); return Number(p[0].value) * 60 + Number(p[2].value); }
+
 // Which session a New York time belongs to.
 export function sessionOf(t: number): 'pre-market' | 'regular' | 'after-hours' {
-  const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t * 1000));
-  const m = Number(p.find(x => x.type === 'hour')!.value) * 60 + Number(p.find(x => x.type === 'minute')!.value);
+  const m = etMinutes(t);
   return m < 570 ? 'pre-market' : m < 960 ? 'regular' : 'after-hours';
 }
 
@@ -116,7 +123,7 @@ export function sessionOf(t: number): 'pre-market' | 'regular' | 'after-hours' {
 export const HISTORY = { 1: { setups: 209, reachedD: 57 }, 5: { setups: 609, reachedD: 40 } } as Record<number, { setups: number; reachedD: number }>;
 
 const px = (v: number) => '$' + (v < 1 ? v.toFixed(4) : v.toFixed(2));   // same as the database's sp_px()
-const hhmm = (t: number) => new Date(t * 1000).toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+const hhmm = (t: number) => { const m = etMinutes(t); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
 
 export function msgForming(sym: string, s: Setup): string {
   const c = s.c!, h = HISTORY[s.tf];
