@@ -18618,6 +18618,14 @@ function jrDayTrades(d) { return JR.trades.filter(t => t.d === d); }
 // jr_trades.sells = [{ qty, price, date, time }]. qty / entry stay the TOTAL bought and the average of all buys; shares still open = qty − Σ sold.
 // Each sale's P&L = (price − average entry) × qty (×100 for options) — so when the last share is sold the sum of the sales equals the generated pnl:
 // exit = quantity-weighted average of all sell prices, exit date / time = the last sale.
+const jrAvgFmt = x => { let s = Number(x).toFixed(4).replace(/0+$/, ''); if ((s.split('.')[1] || '').length < 2) s = Number(x).toFixed(2); return '$' + s; };   // 1.608 · 0.71 · 2.00
+const jrSaleWhen = (d, t) => { const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']; if (!d) return ''; const [, m, day] = String(d).split('-').map(Number); return `${MON[m - 1]} ${day}${t ? ' ' + String(t).slice(0, 5).replace(/^0/, '') : ''}`; };   // Dec 1 9:45
+// STEP 291: the card's top line — total shares / contracts and the average price of all buys
+function jrTotalInner(e) {
+  if (e.scalp) return '';
+  const v = jrCardVals(e); if (!v.qty || v.entry == null) return '';
+  return `Total: <b>${Number(v.qty).toLocaleString('en-US')}</b> ${e.kind === 'option' ? 'contracts' : 'shares'} @ <b>${jrAvgFmt(v.entry)}</b> avg`;
+}
 function jrSellInfo(sells, qty, entry, kind) {
   const m = kind === 'option' ? 100 : 1, list = (Array.isArray(sells) ? sells : []).filter(s => s && jrNum(s.qty) > 0 && jrNum(s.price) != null);
   const sold = list.reduce((a, s) => a + jrNum(s.qty), 0), open = Math.max(0, Math.round(((jrNum(qty) || 0) - sold) * 1e6) / 1e6);
@@ -18642,9 +18650,9 @@ function jrSellsHtml(k) {
   const openPnl = px == null || v.entry == null ? null : Math.round((px - v.entry) * info.open * info.m * 100) / 100, total = Math.round((info.realized + (openPnl || 0)) * 100) / 100;
   const cls = x => x > 0 ? 'jr-pos' : x < 0 ? 'jr-neg' : '';
   return `<div id="jr-sells-${k}" style="margin-top:6px;padding:6px 8px;border:1px dashed var(--border2);border-radius:6px;background:rgba(255,176,32,.04);font-size:11.5px;">
-    <div style="font-weight:700;color:var(--amber);letter-spacing:.5px;font-size:10.5px;margin-bottom:3px;">PARTIAL SALES</div>
-    ${info.lines.map(s => `<div>${jrShowMDY(s.date || e.d)}${s.time ? ' ' + jrEsc(s.time) : ''} · sold <b>${s.qty}</b> @ ${fp(s.price)} → <b class="${cls(s.pnl)}">${s.pnl == null ? '—' : jrMoney(s.pnl)}</b></div>`).join('')}
-    <div style="margin-top:4px;padding-top:4px;border-top:1px solid var(--border);">Still open: <b>${info.open} of ${v.qty}</b> ${unit}${info.open > 0 && px != null ? ` · now ${fp(px)}` : ''}
+    <div style="font-weight:700;color:var(--amber);letter-spacing:.5px;font-size:10.5px;margin-bottom:3px;">SALES</div>
+    ${info.lines.map(s => `<div><b>−${s.qty}</b> @ ${fp(s.price)} · ${jrSaleWhen(s.date || e.d, s.time)} · <b class="${cls(s.pnl)}">${s.pnl == null ? '—' : jrMoney(s.pnl)}</b></div>`).join('')}
+    <div style="margin-top:4px;padding-top:4px;border-top:1px solid var(--border);">Open: <b>${info.open} of ${v.qty}</b> ${unit}${info.open > 0 && px != null ? ` · now ${fp(px)}` : ''}
       · Realized <b class="${cls(info.realized)}">${jrMoney(info.realized)}</b>${info.open > 0 ? ` · Open <b class="${cls(openPnl)}">${openPnl == null ? '—' : jrMoney(openPnl)}</b>` : ''}
       · Total <b class="${cls(total)}">${jrMoney(total)}</b></div></div>`;
 }
@@ -18717,7 +18725,7 @@ function jrOpenInner() {
     return `<tr data-open-id="${t.id}" onclick="jrOpenCardModal(${t.id})" title="Open the full trade card" style="cursor:pointer;${hitStop ? 'background:rgba(255,80,80,.10);' : hitTarget ? 'background:rgba(34,197,94,.10);' : ''}">
       <td><b>${jrEsc(String(t.symbol).toUpperCase())}</b></td>
       <td>${type}${dte != null && dte >= 0 && dte <= 14 ? `<div style="font-size:10px;color:var(--amber);">Expires in ${dte} day${dte === 1 ? '' : 's'}</div>` : ''}</td>
-      <td>${sold ? `${si.open} of ${t.qty}` : t.qty}</td><td>${fp(t.entry)}</td>
+      <td>${sold ? `${si.open} open of ${t.qty}` : t.qty}</td><td>${fp(t.entry)}</td>
       <td class="open-now" style="${col ? `color:${col};font-weight:700;` : ''}">${fp(px)}</td>
       <td class="open-pnl ${pnl > 0 ? 'jr-pos' : pnl < 0 ? 'jr-neg' : ''}">${pnl == null ? '—' : jrMoney(pnl)}</td>
       <td class="${pnl > 0 ? 'jr-pos' : pnl < 0 ? 'jr-neg' : ''}">${pnl == null ? '—' : sold ? pc(pnl / (t.entry * t.qty * si.m) * 100) : pc((px / t.entry - 1) * 100)}</td>
@@ -19246,6 +19254,7 @@ function jrCardHtml(k, n) {
       <button class="jr-btn g sm" onclick="jrSaveCard('${k}')">Save</button>
       <button class="jr-btn sm" onclick="jrCardToggle('${k}')" title="Fold this trade to one line">▾ Collapse</button>
       <button class="jr-btn del sm" onclick="jrDeleteCard('${k}')" title="Delete this trade">✕</button></h3>
+    <div id="jr-total-${k}" style="font-size:17px;color:var(--cyan);margin:2px 0 8px;">${jrTotalInner(e)}</div>
     <div class="jr-row">${top}</div>
     ${e.scalp ? `<div id="jr-rounds-${k}" style="margin-top:6px;">${jrRoundsHtml(k)}</div>` : `<div id="jr-adds-${k}" data-shape="${jrEsc(jrAddsShape(e))}" style="margin-top:6px;">${jrCardAddsHtml(k)}</div>`}${e.scalp ? '' : jrSellsHtml(k)}
     <div class="jr-row" style="margin-top:8px;">${mid}</div>
@@ -19292,11 +19301,13 @@ function jrCardAddsHtml(k, noBlank) {
   const full = a => a && jrNum(a.qty) && jrNum(a.price) != null, show = noBlank ? adds.filter(full) : adds.length < 5 && (!adds.length || full(adds[adds.length - 1])) ? adds.concat([{}]) : adds;   // STEP 289: a half-filled line stays (it used to vanish after typing the qty)
   const v = jrCardVals(e), pxf = x => x == null ? '—' : '$' + (x < 1 ? Number(x).toFixed(4) : Number(x).toFixed(2));
   const inp = (i, f, val, ph) => `<input type="number" step="any" value="${jrEsc(val == null ? '' : val)}" placeholder="${ph}" style="width:90px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" onchange="jrCardAddSet('${k}',${i},'${f}',this.value)">`;
+  const lot1 = jrNum(e.qty) && jrNum(e.entry) != null ? `<div style="font-size:11.5px;"><span style="width:78px;display:inline-block;color:var(--text2);">Buy 1</span> <b>${jrNum(e.qty)}</b> @ ${jrAvgFmt(jrNum(e.entry))} <span style="color:var(--text2);">· $${(jrNum(e.qty) * jrNum(e.entry) * mult).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span></div>` : '';
   return `<div style="display:flex;flex-direction:column;gap:4px;padding:6px 8px;border:1px dashed var(--border2);border-radius:6px;background:rgba(0,212,255,.035);">
+    ${noBlank ? '' : `<div style="font-weight:700;color:var(--cyan);letter-spacing:.5px;font-size:10.5px;">BUYS</div>${lot1}`}
     ${show.map((a, i) => `<div style="display:flex;gap:8px;align-items:center;font-size:11.5px;"><span style="width:78px;color:var(--text2);">${full(a) ? '' : '+ '}Add-on ${i + 1}</span>
       ${inp(i, 'qty', a.qty, unit)}<span style="color:var(--text3);">@</span>${inp(i, 'price', a.price, P ? 'price' : 'premium')}
       ${full(a) ? `<span style="color:var(--text2);">cost $${(jrNum(a.qty) * jrNum(a.price) * mult).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span><button class="jr-btn del sm" onclick="jrCardAddDel('${k}',${i})" title="Remove this add-on">✕</button>` : `<span style="color:var(--text3);">bought more? fill in ${unit} and price</span>`}</div>`).join('')}
-    ${v.multi ? `<div style="font-size:12px;font-weight:700;padding-top:4px;border-top:1px solid var(--border);">Total <span style="color:var(--cyan);">${v.qty.toLocaleString('en-US')} ${unit}</span> · avg <span style="color:var(--cyan);">${pxf(v.entry)}</span>
+    ${v.multi && noBlank ? `<div style="font-size:12px;font-weight:700;padding-top:4px;border-top:1px solid var(--border);">Total <span style="color:var(--cyan);">${v.qty.toLocaleString('en-US')} ${unit}</span> · avg <span style="color:var(--cyan);">${pxf(v.entry)}</span>
       · cost $${(v.qty * v.entry * mult).toLocaleString('en-US', { maximumFractionDigits: 2 })} <span style="font-weight:400;color:var(--text2);">· ${v.buys.length} buys · P&amp;L, stop and the plan use the total and the average</span></div>` : ''}</div>`;
 }
 function jrCardAddSet(k, i, f, val) {
@@ -19378,6 +19389,7 @@ function jrRefreshCard(k) {
   const ab = document.getElementById('jr-adds-' + k), shp = jrAddsShape(e);
   if (ab && ab.dataset.shape !== shp && !ab.contains(document.activeElement)) { ab.innerHTML = jrCardAddsHtml(k, !e._open); ab.dataset.shape = shp; }   // STEP 289
   ['entry_time', 'exit_time'].forEach(tf => { const el = document.getElementById(`jr-tm-${k}-${tf}`); if (el && el !== document.activeElement) el.value = e[tf] ? String(e[tf]).slice(0, 5) : ''; });
+  const te = document.getElementById('jr-total-' + k); if (te) te.innerHTML = jrTotalInner(e);   // STEP 291
   const pe = document.getElementById('jr-pnl-' + k);
   if (pe) { pe.textContent = jrMoney(v.pnl); pe.className = 'jr-auto ' + (v.pnl > 0 ? 'jr-pos' : v.pnl < 0 ? 'jr-neg' : ''); }
   const lv = jrPlanLevels({ ...e, entry: v.entry, qty: v.qty }), px = x => x == null ? '—' : '$' + (x < 1 ? x.toFixed(4) : x.toFixed(2));
