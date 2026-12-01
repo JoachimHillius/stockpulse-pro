@@ -21978,8 +21978,20 @@ async function jcDraw(el, sym, tf, yrs, big) {
   if (show && rows.length > show) ch.timeScale().setVisibleLogicalRange({ from: rows.length - show, to: rows.length + 2 }); else ch.timeScale().fitContent();
   // support / resistance
   jcLevels(sym).then(v => { H.lv = v; if (H.alive) { jcSrApply(H); jcPatApply(H); } }).catch(e => { console.warn('[chart s/r]', e); if (H.alive) jcPatApply(H); });
-  if (big) { jcPatApply(H);
-    ch.subscribeClick(p => { if (JC.tool || !p || p.time == null) return; const o = H.patBy && H.patBy.get(typeof p.time === 'object' ? JSON.stringify(p.time) : p.time);
+  if (big) { jcPatApply(H); jcFiftyLoad(H); ch.subscribeCrosshairMove(p => jcFiftyTip(H, p));
+    // phone: the chart sends a click for the first tap only (later taps just leave its touch-tracking mode), so read the tapped candle from the touch itself.
+    // A new press clears the label; a short tap (no drag) shows it again if that candle is a 50-50.
+    let tapAt = null;
+    top.addEventListener('pointerdown', e => { const t = top.querySelector('.jc-5050'); if (t) t.style.display = 'none'; tapAt = e.pointerType === 'touch' ? { x: e.clientX, y: e.clientY } : null; });
+    top.addEventListener('pointerup', e => {
+      if (e.pointerType !== 'touch' || !tapAt || JC.tool || Math.hypot(e.clientX - tapAt.x, e.clientY - tapAt.y) > 8) return;
+      const r = top.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, t = ch.timeScale().coordinateToTime(x);
+      if (t == null) return;
+      const key = typeof t === 'object' ? `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}` : t, i = H.rows.findIndex(c => c.time === key);   // a fingertip is wider than a candle: the 50-50 candle within 1 bar counts
+      const hit = [i, i - 1, i + 1].map(k => H.rows[k] && H.rows[k].time).find(k => k && H.f5050 && H.f5050.has(k));
+      jcFiftyTip(H, { time: hit || key, point: { x, y } }); });
+    ch.subscribeClick(p => { if (JC.tool || !p || p.time == null) return; jcFiftyTip(H, p);   // a phone tap is a click, not a crosshair move
+      const o = H.patBy && H.patBy.get(typeof p.time === 'object' ? JSON.stringify(p.time) : p.time);
       if (o) jcPatCard(H, o, p.point ? p.point.x : 0); else document.getElementById('jc-patcard')?.remove(); }); }
   if (big) {
     // hover read-out
@@ -22109,14 +22121,40 @@ function jcPatterns(all, start, lv) {
   out.forEach(o => { const a = st[sk(o)] || []; o.hist = { n: a.length, up: a.filter(r => r > 0).length, avg: a.length ? a.reduce((s, r) => s + r, 0) / a.length : 0 }; });
   return out;
 }
+// STEP 294: 50-50 candle after a run — orange dot on the daily chart (rpc sp_5050_chart; holiday rows are skipped there).
+// Before the migration is applied the call fails quietly and no dot is drawn.
+async function jcFiftyLoad(H) {
+  if (!H || !H.big || H.tf !== 'D') return;
+  try {
+    const key = 'f50|' + H.sym; let rows = JC.cache[key] && Date.now() - JC.cache[key].at < 600e3 ? JC.cache[key].v : null;
+    if (!rows) { const { data, error } = await (await getSupabaseAsync()).rpc('sp_5050_chart', { p_sym: H.sym }); if (error) throw error; rows = data || []; JC.cache[key] = { at: Date.now(), v: rows }; }
+    if (!H.alive) return;
+    H.f5050 = new Map(rows.map(r => [r.d, r])); jcPatApply(H);
+  } catch (e) { console.warn('[50-50]', e.message || e); }
+}
+function jcFiftyTip(H, p) {   // the hover (desktop) / tap (phone) label for a 50-50 candle
+  const key = p && p.time != null ? (typeof p.time === 'object' ? `${p.time.year}-${String(p.time.month).padStart(2, '0')}-${String(p.time.day).padStart(2, '0')}` : p.time) : null;
+  const r = key && p.point && H.f5050 ? H.f5050.get(key) : null;
+  let tip = H.top.querySelector('.jc-5050');
+  if (!r) { if (tip) tip.style.display = 'none'; return; }
+  if (!tip) { tip = document.createElement('div'); tip.className = 'jc-5050';
+    tip.style.cssText = 'position:absolute;z-index:6;pointer-events:none;padding:4px 8px;border-radius:6px;font-size:11px;max-width:calc(100% - 8px);background:var(--bg2);border:1px solid #fb923c;color:var(--text);box-shadow:0 4px 12px rgba(0,0,0,.35);'; H.top.appendChild(tip); }
+  tip.textContent = `50-50 candle · Day ${r.day_n} after the run · watch tomorrow`;
+  tip.style.display = '';
+  tip.style.left = Math.max(4, Math.min(p.point.x + 14, H.top.clientWidth - tip.offsetWidth - 4)) + 'px';
+  tip.style.top = Math.max(4, p.point.y - 38) + 'px';
+}
 function jcPatApply(H) {
   if (!H || !H.big) return;
   H.allPats = jcPatterns(H.all.filter(r => !r.live), H.start, H.lv);   // the unfinished live candle is never pattern-checked
   H.pats = JC.pat === 'off' ? [] : H.allPats.filter(o => JC.pat === 'all' || o.strong);
   H.patBy = new Map(H.pats.map(o => [typeof o.time === 'object' ? JSON.stringify(o.time) : o.time, o]));
-  try { H.cs.setMarkers(H.pats.map(o => { const d = JC_PAT[o.k].d;
+  const fifty = H.f5050 && H.tf === 'D' ? [...H.f5050.keys()].filter(t => H.all.some(r => r.time === t)) : [];   // STEP 294: 50-50 candle dates on this chart
+  try { H.cs.setMarkers(H.pats.filter(o => !(fifty.includes(o.time) && JC_PAT[o.k].d === 'neutral')).map(o => { const d = JC_PAT[o.k].d;
     return { time: o.time, position: d === 'bull' ? 'belowBar' : 'aboveBar', shape: d === 'bull' ? 'arrowUp' : d === 'bear' ? 'arrowDown' : 'circle',
-      color: d === 'bull' ? '#22c55e' : d === 'bear' ? '#ef4444' : '#facc15', size: o.strong ? 1.2 : 0.8 }; })); } catch (e) { console.warn('[patterns]', e); }
+      color: d === 'bull' ? '#22c55e' : d === 'bear' ? '#ef4444' : '#facc15', size: o.strong ? 1.2 : 0.8 }; })
+    .concat(fifty.map(t => ({ time: t, position: 'aboveBar', shape: 'circle', color: '#fb923c', size: 1.4 })))
+    .sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : 0)); } catch (e) { console.warn('[patterns]', e); }
   document.getElementById('jc-patcard')?.remove();
 }
 // 50/50 odds + close / streak notes (Day chart only) — research on the top 100 penny stocks of the Watchlist, 12 months to 11/24/2026
