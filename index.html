@@ -18677,7 +18677,7 @@ async function jrSellSave(id) {
   if (JR._closing) return; JR._closing = true;
   try {
     e.sells = [...info.list.map(s => ({ qty: jrNum(s.qty), price: jrNum(s.price), date: s.date || null, time: s.time || null })), { qty, price, date, time: time || jrNowHM() }];
-    jrApplySells(e); e._dirty = true; w.remove();
+    jrApplySells(e); e._dirty = true; e._keepOpen = true; w.remove();   // _keepOpen: a saved Today card folds to one line, but after a sale it stays open
     await jrSaveCard('t' + id);
   } finally { JR._closing = false; }
 }
@@ -19521,6 +19521,7 @@ async function jrSaveCardDone(k, e, v, sym, wasNew, q) {
   JR.trades = JR.trades.filter(t => t.id !== saved.id).concat(saved).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.id - b.id);
   delete JR.edit[k];
   JR.edit['t' + saved.id] = jrEditOf(saved);
+  if (e._keepOpen) JR.edit['t' + saved.id]._open = true;   // STEP 290: after "Sell part" the card stays expanded
   await jrTradeToPlan(saved, v.buys, wasNew);
   if (saved.d !== JR.d && JR.tab !== 'open') { showToast(sym, `Trade saved ✓ — moved to its entry date ${jrShowMD(saved.d)}`, 'info'); JR.d = saved.d; }   // closing from Open positions stays on that tab
   else showToast(sym, 'Trade saved ✓', 'info');
