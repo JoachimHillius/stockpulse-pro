@@ -528,6 +528,47 @@ select option{background:var(--bg2);}
 .tos-quote { font-weight:400; color:#fff; }
 .tos-bid   { color:rgba(255,255,255,0.62); }
 /* STEP 100: every button lights up the moment it is pressed */
+/* STEP 297 — phones only. Desktop keeps today's layout: the new wrappers are invisible there (display:contents) and the new buttons are hidden. */
+.jc-tfs,.jc-r1x{display:contents;}
+.jc-toolsbtn,.jc-pnl-only{display:none;}
+@media(max-width:599px),(max-width:950px) and (max-height:500px){
+  /* Morning Brief: the columns / cards may shrink below their content; tables and wide rows scroll inside their own card, long text wraps */
+  #page-morning .g-main>*,#page-morning .g2>*{min-width:0;}
+  #page-morning .g-main{grid-template-columns:320px minmax(0,1fr);}
+  #page-morning .g2{grid-template-columns:repeat(2,minmax(0,1fr));}
+  #page-morning .card{min-width:0;max-width:100%;overflow-x:auto;overflow-wrap:anywhere;}
+  #page-morning .card table{max-width:none;}
+  #page-morning .g3{grid-template-columns:repeat(3,minmax(0,1fr))!important;min-width:0;}   /* the 3 index boxes + Refresh button row */
+  #page-morning .stat-box{min-width:0;overflow:hidden;}
+  #brief-refresh-btn{padding:0 8px!important;letter-spacing:.5px!important;}
+  .tape-filter{overflow-x:auto;white-space:nowrap;scrollbar-width:none;}   /* the PERIOD / gainers row was 16px wider than the screen on every page */
+  .tape-filter::-webkit-scrollbar{display:none;}
+}
+@media(max-width:599px){
+  #page-morning .g-main{grid-template-columns:minmax(0,1fr);}
+  #page-morning .g2{grid-template-columns:minmax(0,1fr);}
+}
+/* Full chart toolbar: row 1 = symbol + swipeable time frames + ⚙ Tools + ✕ Close; everything else sits in the Tools panel. Phones, and phones turned sideways. */
+@media(max-width:599px),(max-width:950px) and (max-height:500px){
+  #jc-full .jc-r1{flex-wrap:nowrap!important;padding:6px 8px!important;gap:6px!important;}
+  #jc-full .jc-r1>b{margin-right:0!important;flex:0 0 auto;font-size:14px!important;}
+  #jc-full .jc-tfs{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
+  #jc-full .jc-tfs::-webkit-scrollbar{display:none;}
+  #jc-full .jc-tfs>*{flex:0 0 auto;white-space:nowrap;}
+  #jc-full .jc-r1x{display:none!important;}
+  #jc-full .jc-r1>span:last-child{margin-left:0!important;flex:0 0 auto;}
+  #jc-full .jc-toolsbtn{display:inline-flex;align-items:center;white-space:nowrap;}
+  #jc-full .jc-pnl{display:none!important;}
+  #jc-full.jc-tools-open .jc-pnl{display:flex!important;position:absolute;left:0;right:0;top:var(--jc-r1,48px);max-height:min(62vh,calc(100% - var(--jc-r1,48px) - 10px));overflow-y:auto;z-index:30;background:var(--bg2);padding:10px 12px!important;box-shadow:0 10px 20px rgba(0,0,0,.5);border-bottom:2px solid var(--cyan)!important;}
+  #jc-full .jc-pnl-only{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;margin-bottom:4px;}
+  #jc-full .jc-pnl>span[style*="margin-left:auto"]{margin-left:0!important;}
+  #jc-ohlc{padding:3px 8px!important;font-size:11px!important;min-height:0!important;}
+  #jc-phase{padding:0 8px 4px!important;font-size:11px!important;}
+}
+/* phone turned sideways: the chart gets the whole screen (the page header is covered; ✕ Close brings it back) */
+@media(max-width:950px) and (max-height:500px){
+  #jc-full{top:0!important;}
+}
 button{transition:transform .07s ease, filter .07s ease, box-shadow .07s ease;}
 button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95);filter:brightness(1.45);box-shadow:0 0 0 2px rgba(0,212,255,.75), 0 0 10px rgba(0,212,255,.55) !important;}
 </style>
@@ -22021,15 +22062,15 @@ async function jcDraw(el, sym, tf, yrs, big) {
     // phone: the chart sends a click for the first tap only (later taps just leave its touch-tracking mode), so read the tapped candle from the touch itself.
     // A new press clears the label; a short tap (no drag) shows it again if that candle is a 50-50.
     let tapAt = null;
-    top.addEventListener('pointerdown', e => { const t = top.querySelector('.jc-5050'); if (t) t.style.display = 'none'; tapAt = e.pointerType === 'touch' ? { x: e.clientX, y: e.clientY } : null; });
+    top.addEventListener('pointerdown', e => { const t = top.querySelector('.jc-5050'); if (t) t.style.display = 'none'; H.lastTouch = e.pointerType === 'touch'; tapAt = H.lastTouch ? { x: e.clientX, y: e.clientY } : null; });
     top.addEventListener('pointerup', e => {
       if (e.pointerType !== 'touch' || !tapAt || JC.tool || Math.hypot(e.clientX - tapAt.x, e.clientY - tapAt.y) > 8) return;
       const r = top.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, t = ch.timeScale().coordinateToTime(x);
       if (t == null) return;
-      const key = typeof t === 'object' ? `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}` : t, i = H.rows.findIndex(c => c.time === key);   // a fingertip is wider than a candle: the 50-50 candle within 1 bar counts
-      const hit = [i, i - 1, i + 1].map(k => H.rows[k] && H.rows[k].time).find(k => k && H.f5050 && H.f5050.has(k));
+      const key = typeof t === 'object' ? `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}` : t, i = H.rows.findIndex(c => c.time === key);   // a fingertip is wider than a candle: the nearest 50-50 candle within 2 bars counts
+      const hit = [i, i - 1, i + 1, i - 2, i + 2].map(k => H.rows[k] && H.rows[k].time).find(k => k && H.f5050 && H.f5050.has(k));
       jcFiftyTip(H, { time: hit || key, point: { x, y } }); });
-    ch.subscribeClick(p => { if (JC.tool || !p || p.time == null) return; jcFiftyTip(H, p);   // a phone tap is a click, not a crosshair move
+    ch.subscribeClick(p => { if (JC.tool || !p || p.time == null) return; if (!H.lastTouch) jcFiftyTip(H, p);   // mouse click; a finger tap is handled by the touch handler below (the click reports only the exact candle)
       const o = H.patBy && H.patBy.get(typeof p.time === 'object' ? JSON.stringify(p.time) : p.time);
       if (o) jcPatCard(H, o, p.point ? p.point.x : 0); else document.getElementById('jc-patcard')?.remove(); }); }
   if (big) {
@@ -22445,9 +22486,36 @@ async function jcDrawLoad(sym) {
   try { const supa = await getSupabaseAsync(); const { data } = await supa.from('jc_drawings').select('items').eq('symbol', sym).maybeSingle();
     JC.draw[sym] = Array.isArray(data?.items) ? data.items : []; } catch (_) { JC.draw[sym] = []; }
 }
-function jcTool(t) { JC.tool = JC.tool === t ? null : t; if (JC.full) JC.full.first = null; jcToolApply(); }
+// STEP 297: the ⚙ Tools panel (phones). A tap outside, ✕ or Esc closes it; choosing a drawing tool closes it so you can draw.
+function jcToolsKey(e) { if (e.key === 'Escape') { e.stopImmediatePropagation(); jcToolsClose(); } }
+let _jcToolsSwallow = 0;
+function jcToolsOutside(e) {
+  const ov = document.getElementById('jc-full'); if (!ov || !ov.classList.contains('jc-tools-open')) return;
+  if (e.target.closest && (e.target.closest('.jc-pnl') || e.target.closest('.jc-toolsbtn'))) return;
+  if (e.type === 'pointerdown' || e.type === 'touchstart' || e.type === 'mousedown') { if (!_jcToolsSwallow) { _jcToolsSwallow = Date.now() + 500; jcToolsClose(); } }
+  if (Date.now() < _jcToolsSwallow) { e.stopPropagation(); if (e.cancelable) e.preventDefault(); }   // this tap only closes the panel — it must not also draw / pan
+}
+function jcToolsClose() {
+  const ov = document.getElementById('jc-full');
+  if (ov) { ov.classList.remove('jc-tools-open'); ov.querySelector('.jc-toolsbtn')?.setAttribute('aria-expanded', 'false'); }
+  document.removeEventListener('keydown', jcToolsKey, true);
+  ['pointerdown', 'touchstart', 'mousedown', 'click'].forEach(t => document.removeEventListener(t, jcToolsOutside, true));
+  setTimeout(() => { _jcToolsSwallow = 0; }, 520);
+}
+function jcToolsToggle(ev) {
+  if (ev) ev.stopPropagation();
+  const ov = document.getElementById('jc-full'); if (!ov) return;
+  if (ov.classList.contains('jc-tools-open')) { jcToolsClose(); return; }
+  ov.style.setProperty('--jc-r1', ov.children[0].offsetHeight + 'px');
+  ov.classList.add('jc-tools-open'); ov.querySelector('.jc-toolsbtn')?.setAttribute('aria-expanded', 'true'); _jcToolsSwallow = 0;
+  document.addEventListener('keydown', jcToolsKey, true);
+  ['pointerdown', 'touchstart', 'mousedown', 'click'].forEach(t => document.addEventListener(t, jcToolsOutside, true));
+}
+function jcTool(t) { JC.tool = JC.tool === t ? null : t; if (JC.full) JC.full.first = null; jcToolApply(); if (JC.tool) jcToolsClose(); }
 function jcToolApply() {
   document.querySelectorAll('#jc-full .jc-tool').forEach(b => b.classList.toggle('active', b.dataset.t === JC.tool));
+  const tb = document.querySelector('#jc-full .jc-toolsbtn');   // phones: the Tools button shows which drawing tool is on
+  if (tb) { tb.classList.toggle('active', !!JC.tool); const on = JC.tool && document.querySelector(`#jc-full .jc-tool[data-t="${JC.tool}"]`); tb.textContent = on ? '⚙ ' + on.textContent.trim() : '⚙ Tools'; }
   jcColorApply();
   const cv = JC.full && JC.full.canvas; if (!cv) return;
   cv.style.pointerEvents = JC.tool ? 'auto' : 'none'; cv.style.cursor = JC.tool === 'erase' ? 'not-allowed' : JC.tool === 'paint' ? 'pointer' : JC.tool ? 'crosshair' : '';
@@ -22516,6 +22584,7 @@ async function jcPop(sym, tf, yrs) {
 }
 // ---- full view: covers the page below the top banner ----
 async function jcOpenFull(sym) {
+  jcToolsClose();
   await jcDrawLoad(sym); JC.vmax = 0; JC.pz = 1; JC.pbox = null; JC.pman = false;
   JC.sym = sym; JC.tf = _jcPopTf || 'D'; JC.yrs = _jcPopY || 1; JC.help = false;
   let ov = document.getElementById('jc-full');
@@ -22527,17 +22596,26 @@ async function jcOpenFull(sym) {
 function jcFullRender() {
   const ov = document.getElementById('jc-full'); if (!ov) return;
   const intra = !!JC_INTRA[JC.tf];
-  ov.innerHTML = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--border2);">
+  ov.innerHTML = `<div class="jc-r1" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--border2);">
       <b style="font-size:16px;color:var(--cyan);letter-spacing:1px;margin-right:8px;">${JC.sym}</b>
+      <span class="jc-tfs">
       ${JC_TF.map(([t, l]) => `<button class="fbtn${JC.tf === t ? ' active' : ''}" onclick="jcSet('${t}')">${l}</button>`).join('')}
       <span style="width:10px"></span>
       ${intra ? `<span style="font-size:11px;color:#8090a0;">${JC_INTRA[JC.tf]} · incl. pre-market &amp; after-hours</span>` : [[1, '1 year'], [2, '2 years']].map(([y, l]) => `<button class="fbtn${JC.yrs === y ? ' active' : ''}" onclick="jcSetY(${y})">${l}</button>`).join('')}
+      </span>
       <span style="margin-left:auto;display:flex;gap:6px;">
+        <span class="jc-r1x">
         <button class="fbtn" onclick="jcZoom(0.7)" title="Zoom in">＋</button><button class="fbtn" onclick="jcZoom(1.4)" title="Zoom out">−</button>
         <button class="fbtn" onclick="jcZoom(0)" title="Show the whole range">Reset</button>
-        <button class="fbtn${JC.help ? ' active' : ''}" onclick="JC.help=!JC.help;jcFullRender()" title="How the chart works">ⓘ How it works</button>
+        <button class="fbtn${JC.help ? ' active' : ''}" onclick="JC.help=!JC.help;jcFullRender()" title="How the chart works">ⓘ How it works</button></span>
+        <button class="fbtn jc-toolsbtn${JC.tool ? ' active' : ''}" onclick="jcToolsToggle(event)" title="Zoom, drawing tools, price range, moving averages, patterns, support / resistance, PNG / PDF" aria-expanded="false">⚙ Tools</button>
         <button class="fbtn" onclick="jcCloseFull()" title="Close (Esc)" style="border-color:var(--cyan);color:var(--cyan);font-weight:700;">✕ Close</button></span></div>
-    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 16px;border-bottom:1px solid var(--border2);">
+    <div class="jc-pnl" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 16px;border-bottom:1px solid var(--border2);">
+      <span class="jc-pnl-only">
+        <button class="fbtn" onclick="jcZoom(0.7)" title="Zoom in">＋</button><button class="fbtn" onclick="jcZoom(1.4)" title="Zoom out">−</button>
+        <button class="fbtn" onclick="jcZoom(0)" title="Show the whole range">Reset</button>
+        <button class="fbtn${JC.help ? ' active' : ''}" onclick="jcToolsClose();JC.help=!JC.help;jcFullRender()" title="How the chart works">ⓘ How it works</button>
+        <button class="fbtn" onclick="jcToolsClose()" title="Close the tools (Esc)" aria-label="Close the tools" style="margin-left:auto;">✕</button></span>
       <span style="font-size:10px;letter-spacing:1px;color:#8090a0;margin-right:2px;">DRAW</span>
       ${[['trend', '╱ Trend line'], ['pen', '✏️ Freehand'], ['hline', '─ Horizontal'], ['zone', '▭ Zone'], ['text', 'T Text'], ['bubble', '💬 Bubble'], ['paint', '🎨 Recolor'], ['erase', '⌫ Erase']].map(([t, l]) => `<button class="fbtn jc-tool" data-t="${t}" onclick="jcTool('${t}')">${l}</button>`).join('')}
       <span style="display:inline-flex;align-items:center;gap:5px;margin-left:4px;" title="Color for new drawings (and for 🎨 Recolor)">
@@ -22580,6 +22658,8 @@ function jcFullRender() {
       • <b>⬇ PNG / ⬇ PDF:</b> saves the chart as you see it — drawings, levels and averages included — with the ticker, timeframe and date on top.<br>
       • <b>Close:</b> ✕ or the Esc key. Times are New York time. Green candle = closed higher than it opened, red = lower.</div>` : ''}
     <div id="jc-full-box" style="flex:1;min-height:200px;margin:0 8px 8px;"></div>`;
+  { const tfs = ov.querySelector('.jc-tfs'), act = tfs && tfs.querySelector('.fbtn.active');   // phones: the swipeable time-frame row opens on the current one (on desktop nothing overflows, so this does nothing)
+    if (tfs && act && tfs.scrollWidth > tfs.clientWidth + 1) tfs.scrollLeft = Math.max(0, act.getBoundingClientRect().left - tfs.getBoundingClientRect().left + tfs.scrollLeft - 24); }
   if (JC.full) { try { JC.full.remove(); } catch (_) {} JC.full = null; }
   jcBarRefresh(); jcToolApply(); phPop(JC.sym);
   jcDraw(document.getElementById('jc-full-box'), JC.sym, JC.tf, JC.yrs, true).then(c => { JC.full = c; jcToolApply(); });
@@ -22636,6 +22716,7 @@ function jcZoom(f) {
   ts.setVisibleLogicalRange({ from: mid - half, to: mid + half });
 }
 function jcCloseFull() {
+  jcToolsClose();
   JC.tool = null; JC.pz = 1; JC.vmax = 0; JC.pbox = null; JC.pman = false;
   if (JC.full) { try { JC.full.remove(); } catch (_) {} JC.full = null; }
   const ov = document.getElementById('jc-full'); if (ov) { ov.style.display = 'none'; ov.innerHTML = ''; }
