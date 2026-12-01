@@ -31,7 +31,7 @@ const WINDOW_END_MIN = 20 * 60 + 5;
 const SYMBOL_RE = /^[A-Z][A-Z.\-]{0,5}$/;
 const QUOTE_FIELDS = ['symbol', 'regularMarketPrice', 'regularMarketChange', 'regularMarketChangePercent', 'regularMarketPreviousClose',
   'regularMarketVolume', 'regularMarketTime', 'marketState', 'preMarketPrice', 'preMarketChange', 'preMarketChangePercent',
-  'postMarketPrice', 'postMarketChange', 'postMarketChangePercent'].join(',');
+  'postMarketPrice', 'postMarketChange', 'postMarketChangePercent', 'regularMarketOpen', 'regularMarketDayHigh', 'regularMarketDayLow'].join(',');
 
 const etFormatter = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 function insideWindow(): boolean {
@@ -72,6 +72,10 @@ const num = (value: unknown, decimals = 4): number | null => {
   return Number.isFinite(n) ? Math.round(n * 10 ** decimals) / 10 ** decimals : null;
 };
 
+// STEP 286: New York trading date of a Yahoo quote time (epoch seconds). Charts draw a live candle only when this is today's date.
+const etDateFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+const etDate = (epochSeconds: unknown): string | null => epochSeconds ? etDateFormatter.format(new Date(Number(epochSeconds) * 1000)) : null;
+
 // Extended-hours values are only meaningful for the current session: Yahoo keeps yesterday's post-market fields during PRE.
 function quoteToRow(q: any, symbol: string, nowIso: string): any | null {
   const price = num(q.regularMarketPrice);
@@ -86,6 +90,7 @@ function quoteToRow(q: any, symbol: string, nowIso: string): any | null {
     volume: q.regularMarketVolume != null && Number.isFinite(Number(q.regularMarketVolume)) ? Math.round(Number(q.regularMarketVolume)) : null,
     market_state: state,
     ext_price: num(ext.p), ext_change: num(ext.c), ext_change_pct: num(ext.pct),
+    day_open: num(q.regularMarketOpen), day_high: num(q.regularMarketDayHigh), day_low: num(q.regularMarketDayLow), quote_date: etDate(q.regularMarketTime),
     quote_time: q.regularMarketTime ? new Date(Number(q.regularMarketTime) * 1000).toISOString() : null,
     updated_at: nowIso,
   };
