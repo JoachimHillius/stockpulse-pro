@@ -21637,9 +21637,13 @@ async function jcDraw(el, sym, tf, yrs, big) {
     if (!H.alive || document.hidden) return;
     try {
       const nv = await jcData(sym, tf, yrs), nl = nv.rows[nv.rows.length - 1], cur = H.all[H.all.length - 1];
-      if (!H.alive || !nl || !nl.live || !cur) return;
-      if (cur.time === nl.time) Object.assign(cur, nl); else { H.all.push(nl); H.rows.push(nl); byTime.set(nl.time, nl); if (H.times) H.times.push(jcSec(nl.time)); }
-      cs.update(jcCandle(nl)); vs.update(jcVolBar(nl)); liveLabel(nl);
+      if (!H.alive || !nl || !cur) return;
+      const wasLive = !!cur.live;
+      if (cur.time === nl.time) { delete cur.live; delete cur.at; Object.assign(cur, nl); }   // same candle: update it (or turn it final when price_history now has it)
+      else if (nl.live) { H.all.push(nl); H.rows.push(nl); byTime.set(nl.time, nl); if (H.times) H.times.push(jcSec(nl.time)); }
+      else return;
+      cs.update(jcCandle(nl)); vs.update(jcVolBar(nl)); liveLabel(nl.live ? nl : null);
+      if (wasLive && !nl.live && cur.time === nl.time) clearInterval(H.liveTimer);   // final candle is in: nothing more to refresh
     } catch (_) { /* next tick */ }
   }, 60e3);
   // moving averages
