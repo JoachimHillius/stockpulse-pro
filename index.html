@@ -18698,7 +18698,7 @@ async function jrOpenCardModal(id) {
   JR._cm = { k, id, group: t.scalp_group || null, sym, chart: null };
   const w = document.createElement('div'); w.id = 'jr-cm';
   w.style.cssText = 'position:fixed;inset:0;z-index:9300;background:rgba(0,0,0,.55);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:12px;';
-  w.onclick = ev => { if (ev.target === w) jrCmClose(false); };
+  // no click-outside close: a drag that ends outside the box (selecting a number) used to count as one. Closed only with ✕, Close trade, or a saved exit.
   w.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--cyan);border-radius:10px;width:min(1100px,100%);padding:12px 14px;">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
       <b style="color:var(--cyan);letter-spacing:.5px;font-size:15px;">${jrEsc(sym)}${t.kind === 'option' ? ` ${jrEsc((t.opt_type || '').toUpperCase())} $${jrEsc(t.strike ?? '')}` : ''}</b>
@@ -18719,7 +18719,10 @@ function jrCmPaint() {
   if (!stillOpen) { jrCmClose(true); return; }
   const t = JR.trades.find(x => x.id === m.id) || JR.trades.find(x => x.scalp_group === m.group); if (!t) { jrCmClose(true); return; }
   const k = jrCmKey(t); m.k = k;
-  JR.edit[k]._open = true;
+  // STEP 289: while a box is being typed in, a background redraw must not replace the card — unless the card's data was just replaced by a save
+  const ae = document.activeElement, typing = ae && el.contains(ae) && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && !/^(checkbox|radio|button)$/.test(ae.type)));
+  if (typing && m.ed === JR.edit[k]) return;
+  JR.edit[k]._open = true; m.ed = JR.edit[k];
   el.innerHTML = jrCardHtml(k, 1);
   jrRefreshCard(k);
 }
@@ -19168,7 +19171,7 @@ function jrCardHtml(k, n) {
       <button class="jr-btn sm" onclick="jrCardToggle('${k}')" title="Fold this trade to one line">▾ Collapse</button>
       <button class="jr-btn del sm" onclick="jrDeleteCard('${k}')" title="Delete this trade">✕</button></h3>
     <div class="jr-row">${top}</div>
-    ${e.scalp ? `<div id="jr-rounds-${k}" style="margin-top:6px;">${jrRoundsHtml(k)}</div>` : `<div id="jr-adds-${k}" style="margin-top:6px;">${jrCardAddsHtml(k)}</div>`}
+    ${e.scalp ? `<div id="jr-rounds-${k}" style="margin-top:6px;">${jrRoundsHtml(k)}</div>` : `<div id="jr-adds-${k}" data-shape="${jrEsc(jrAddsShape(e))}" style="margin-top:6px;">${jrCardAddsHtml(k)}</div>`}
     <div class="jr-row" style="margin-top:8px;">${mid}</div>
     <div class="jr-row" style="margin-top:10px;align-items:flex-start;">
       <div style="flex:1;min-width:280px;"><div style="font-size:10px;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px;">Rules — tick each rule you kept</div>${rules}</div>
@@ -19205,12 +19208,12 @@ function jrCardQuickHtml(k, n) {   // the one-line card
         <button class="jr-btn del sm" onclick="jrDeleteCard('${k}')" title="Delete this trade">✕</button></div>
         ${jrBrokerHtml(k)}</div>
     </div>
-    ${e.scalp ? `<div id="jr-rounds-${k}" style="margin-top:6px;">${jrRoundsHtml(k)}</div>` : filledAdds ? `<div id="jr-adds-${k}" style="margin-top:6px;">${jrCardAddsHtml(k, true)}</div>` : ''}</div>`;
+    ${e.scalp ? `<div id="jr-rounds-${k}" style="margin-top:6px;">${jrRoundsHtml(k)}</div>` : filledAdds ? `<div id="jr-adds-${k}" data-shape="${jrEsc(jrAddsShape(e))}" style="margin-top:6px;">${jrCardAddsHtml(k, true)}</div>` : ''}</div>`;
 }
 function jrCardAddsHtml(k, noBlank) {
   const e = JR.edit[k]; if (!e || jrNum(e.entry) == null || !jrNum(e.qty)) return '';
   const P = e.kind === 'penny', unit = P ? 'shares' : 'contracts', mult = P ? 1 : 100, adds = Array.isArray(e.adds) ? e.adds : [];
-  const full = a => a && jrNum(a.qty) && jrNum(a.price) != null, show = !noBlank && adds.length < 5 && (!adds.length || full(adds[adds.length - 1])) ? adds.concat([{}]) : adds.filter(full);
+  const full = a => a && jrNum(a.qty) && jrNum(a.price) != null, show = noBlank ? adds.filter(full) : adds.length < 5 && (!adds.length || full(adds[adds.length - 1])) ? adds.concat([{}]) : adds;   // STEP 289: a half-filled line stays (it used to vanish after typing the qty)
   const v = jrCardVals(e), pxf = x => x == null ? '—' : '$' + (x < 1 ? Number(x).toFixed(4) : Number(x).toFixed(2));
   const inp = (i, f, val, ph) => `<input type="number" step="any" value="${jrEsc(val == null ? '' : val)}" placeholder="${ph}" style="width:90px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" onchange="jrCardAddSet('${k}',${i},'${f}',this.value)">`;
   return `<div style="display:flex;flex-direction:column;gap:4px;padding:6px 8px;border:1px dashed var(--border2);border-radius:6px;background:rgba(0,212,255,.035);">
@@ -19222,18 +19225,25 @@ function jrCardAddsHtml(k, noBlank) {
 }
 function jrCardAddSet(k, i, f, val) {
   const e = JR.edit[k]; if (!e) return;
+  const shapeBefore = jrAddsShape(e);
   e.adds = Array.isArray(e.adds) ? e.adds.slice() : [];
   while (e.adds.length <= i) e.adds.push({});
   e.adds[i] = { ...e.adds[i], [f]: jrNum(val) };
   e.adds = e.adds.filter((a, n) => n <= i || (a && (a.qty != null || a.price != null)));
-  e._dirty = true; jrCardAddsRedraw(k); jrRefreshCard(k); jrMarkDirty(k);
+  e._dirty = true;
+  if (jrAddsShape(e) !== shapeBefore) jrCardAddsRedraw(k, f === 'price' ? i + 1 : -1); jrRefreshCard(k); jrMarkDirty(k);   // STEP 289: no redraw (so no lost focus) while the line is still half-filled
 }
+document.addEventListener('keydown', ev => { if (ev.key === 'Tab' && !ev.shiftKey) JR._tabAt = Date.now(); }, true);   // STEP 289: tells the add-on box the change came from Tab
+const jrAddsShape = e => { const a = Array.isArray(e.adds) ? e.adds : []; return `${jrNum(e.qty)}|${jrNum(e.entry)}|${e._open ? 1 : 0}|` + a.filter(x => x && jrNum(x.qty) && jrNum(x.price) != null).map(x => `${jrNum(x.qty)}@${jrNum(x.price)}`).join(','); };   // STEP 289: only FULL lines count, so typing into a half-filled line never redraws the box
 function jrCardAddDel(k, i) { const e = JR.edit[k]; if (!e) return; e.adds = (e.adds || []).filter((_, n) => n !== i); e._dirty = true; jrCardAddsRedraw(k); jrRefreshCard(k); jrMarkDirty(k); }
-function jrCardAddsRedraw(k) {   // redraw now (a filled line opens the next one) and keep the cursor where it was
+function jrCardAddsRedraw(k, nextLine) {   // redraw now (a filled line opens the next one) and keep the cursor where it was; nextLine = the line whose quantity box should get the cursor
   const ab = document.getElementById('jr-adds-' + k); if (!ab) return;
   const ae = document.activeElement, key = ae && ab.contains(ae) ? ae.getAttribute('onchange') : null;
-  ab.innerHTML = jrCardAddsHtml(k, !(JR.edit[k] || {})._open);
-  if (key) { const n = [...ab.querySelectorAll('input')].find(x => x.getAttribute('onchange') === key); if (n) n.focus(); }
+  ab.innerHTML = jrCardAddsHtml(k, !(JR.edit[k] || {})._open); if (JR.edit[k]) ab.dataset.shape = jrAddsShape(JR.edit[k]);
+  if (nextLine >= 0 && Date.now() - (JR._tabAt || 0) < 400) {   // a price finished with Tab → the cursor goes on to the next line's quantity (after the browser's own Tab move, which lands on the box that was just replaced)
+    const nextKey = `jrCardAddSet('${k}',${nextLine},'qty',this.value)`;
+    setTimeout(() => { const nx = [...document.querySelectorAll(`#jr-adds-${k} input`)].find(x => x.getAttribute('onchange') === nextKey); if (nx) nx.focus(); }, 0);
+  } else if (key) { const n = [...ab.querySelectorAll('input')].find(x => x.getAttribute('onchange') === key); if (n) n.focus(); }
 }
 function jrSet(k, field, val, rerender) {
   const e = JR.edit[k]; if (!e) return;
@@ -19289,7 +19299,8 @@ function jrRefreshCard(k) {
     const t1 = document.getElementById('jr-rtot-' + k); if (t1) t1.innerHTML = nOk ? `Total ${txt}` : '';
     const t2 = document.getElementById('jr-rtq-' + k); if (t2) t2.innerHTML = txt;
   }
-  const ab = document.getElementById('jr-adds-' + k); if (ab && !ab.contains(document.activeElement)) ab.innerHTML = jrCardAddsHtml(k, !e._open);
+  const ab = document.getElementById('jr-adds-' + k), shp = jrAddsShape(e);
+  if (ab && ab.dataset.shape !== shp && !ab.contains(document.activeElement)) { ab.innerHTML = jrCardAddsHtml(k, !e._open); ab.dataset.shape = shp; }   // STEP 289
   ['entry_time', 'exit_time'].forEach(tf => { const el = document.getElementById(`jr-tm-${k}-${tf}`); if (el && el !== document.activeElement) el.value = e[tf] ? String(e[tf]).slice(0, 5) : ''; });
   const pe = document.getElementById('jr-pnl-' + k);
   if (pe) { pe.textContent = jrMoney(v.pnl); pe.className = 'jr-auto ' + (v.pnl > 0 ? 'jr-pos' : v.pnl < 0 ? 'jr-neg' : ''); }
