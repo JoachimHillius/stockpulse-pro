@@ -18538,6 +18538,7 @@ async function jrInit() {
   if (!JR.loaded) root.innerHTML = '<div style="color:var(--text3);padding:30px;text-align:center;">Loading journal…</div>';
   await jrLoad();
   jrRender();
+  JR._optAt = Date.now(); jrOpenRefresh(true);   // prices + option quotes right after the page loads
 }
 async function jrLoad() {
   const supa = await getSupabaseAsync();
@@ -18556,13 +18557,14 @@ async function jrLoad() {
   JR.risk = r.data || [];
   JR.loaded = true;
 }
-function jrTab(t) { JR.tab = t; jrRender(); }
+function jrTab(t) { JR.tab = t; jrRender(); if (t === 'open') jrOpenRefresh(false); }   // prices fresh when the tab opens
 function jrRender() {
   const root = document.getElementById('jr-root'); if (!root) return;
-  const tabs = [['today', 'Today'], ['watch', 'Watchlist'], ['plan', 'Plan'], ['calendar', 'Calendar'], ['audit', 'Audit'], ['analytics', 'Analytics']]
+  const tabs = [['today', 'Today'], ['open', `Open positions (${jrOpenTrades().length})`], ['watch', 'Watchlist'], ['plan', 'Plan'], ['calendar', 'Calendar'], ['audit', 'Audit'], ['analytics', 'Analytics']]
     .map(([k, l]) => `<button class="jr-pill ${JR.tab === k ? 'on' : ''}" onclick="jrTab('${k}')">${l}</button>`).join('');
   let body = '';
   if (JR.tab === 'today') body = jrTodayHtml();
+  else if (JR.tab === 'open') body = jrOpenHtml();
   else if (JR.tab === 'plan') body = jrPlanHtml();
   else if (JR.tab === 'watch') body = jrWatchHtml();
   else if (JR.tab === 'calendar') body = jrCalHtml();
@@ -18611,6 +18613,107 @@ async function jrSaveAll() {
 
 // ---------- Today ----------
 function jrDayTrades(d) { return JR.trades.filter(t => t.d === d); }
+// ══ OPEN POSITIONS (STEP 287) ═══════════════════════════════════════════════
+// Every jr_trades row with no exit, newest first. Stocks: price_live (price-scan, every 5 min; extended-hours price outside the session, same as the Telegram position updates).
+// Options: option_quotes = mid of bid/ask (else last) of that exact contract, written by the option-quotes function every 15 min in market hours and on page load.
+// P&L uses jrPnl, so options are ×100 per contract exactly like closed trades.
+JR.live = JR.live || {}; JR.optq = JR.optq || {};
+const jrOptKey = t => `${String(t.symbol).toUpperCase()}|${String(t.expiry || '').slice(0, 10)}|${t.opt_type}|${Number(String(t.strike ?? '').replace(/[$\s]/g, ''))}`;
+function jrOpenTrades() {
+  return (JR.trades || []).filter(t => t.exit == null && t.symbol && t.qty > 0 && t.entry != null).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : b.id - a.id);
+}
+function jrOpenPrice(t) {
+  if (t.kind === 'option') { const q = JR.optq[jrOptKey(t)]; return q && q.price != null ? +q.price : null; }
+  const r = JR.live[String(t.symbol).toUpperCase()]; if (!r) return null;
+  const ext = (r.market_state === 'PRE' || r.market_state === 'POST' || r.market_state === 'POSTPOST') && r.ext_price != null;
+  const px = ext ? r.ext_price : r.price; return px == null ? null : +px;
+}
+const jrDaysBetween = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5);
+function jrOpenInner() {
+  const rows = jrOpenTrades(); if (!rows.length) return '<div class="jr-card" style="text-align:center;color:var(--text3);padding:22px;">No open positions.</div>';
+  const today = jrToday(), fp = v => v == null ? '—' : '$' + (Math.abs(v) < 1 ? v.toFixed(4) : v.toFixed(2)), pc = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';
+  let total = 0, priced = 0;
+  const body = rows.map(t => {
+    const opt = t.kind === 'option', px = jrOpenPrice(t), stop = jrNum(t.plan_stop), target = jrNum(t.plan_target);
+    const pnl = px == null ? null : jrPnl({ kind: t.kind, qty: t.qty, entry: t.entry, exit: px });
+    if (pnl != null) { total += pnl; priced++; }
+    const hitStop = px != null && stop != null && px <= stop, hitTarget = px != null && target != null && px >= target;
+    const col = hitStop ? 'var(--red)' : hitTarget ? 'var(--green)' : '';
+    const dte = opt && t.expiry ? jrDaysBetween(today, String(t.expiry).slice(0, 10)) : null;
+    const type = opt ? `${jrEsc((t.opt_type || 'option').toUpperCase())} $${jrEsc(t.strike ?? '')} · ${t.expiry ? jrShowMDY(String(t.expiry).slice(0, 10)) : ''}` : 'Stock';
+    const dist = lvl => lvl == null ? '—' : `${fp(lvl)}${px != null ? ` <span style="color:var(--text3);">(${pc((lvl / px - 1) * 100)})</span>` : ''}`;
+    const closeBtn = t.scalp_group ? `<button class="jr-btn" onclick="jrOpenGo(${t.id})" title="Scalping rounds are closed on their card">Open card</button>` : `<button class="jr-btn" onclick="jrClosePop(${t.id})">Close</button>`;
+    return `<tr data-open-id="${t.id}" style="${hitStop ? 'background:rgba(255,80,80,.10);' : hitTarget ? 'background:rgba(34,197,94,.10);' : ''}">
+      <td><b>${jrEsc(String(t.symbol).toUpperCase())}</b></td>
+      <td>${type}${dte != null && dte >= 0 && dte <= 14 ? `<div style="font-size:10px;color:var(--amber);">Expires in ${dte} day${dte === 1 ? '' : 's'}</div>` : ''}</td>
+      <td>${t.qty}</td><td>${fp(t.entry)}</td>
+      <td class="open-now" style="${col ? `color:${col};font-weight:700;` : ''}">${fp(px)}</td>
+      <td class="open-pnl ${pnl > 0 ? 'jr-pos' : pnl < 0 ? 'jr-neg' : ''}">${pnl == null ? '—' : jrMoney(pnl)}</td>
+      <td class="${pnl > 0 ? 'jr-pos' : pnl < 0 ? 'jr-neg' : ''}">${px == null ? '—' : pc((px / t.entry - 1) * 100)}</td>
+      <td>${Math.max(0, jrDaysBetween(t.d, today))}</td>
+      <td class="open-stop">${dist(stop)}</td><td class="open-target">${dist(target)}</td>
+      <td>${closeBtn}</td></tr>`;
+  }).join('');
+  return `<div class="jr-card" id="jr-open-card" style="margin-bottom:12px;"><h3>Open positions · ${rows.length}</h3>
+    <div style="overflow-x:auto;"><table class="jr-tbl"><tr><th>Symbol</th><th>Type</th><th>Qty</th><th>Entry</th><th>Now</th><th>P&amp;L $</th><th>P&amp;L %</th><th>Days</th><th>Stop</th><th>Target</th><th></th></tr>${body}
+      <tr><td colspan="5" style="text-align:right;color:var(--text3);">Total unrealized${priced < rows.length ? ` (${priced} of ${rows.length} priced)` : ''}</td><td id="jr-open-total" class="${total > 0 ? 'jr-pos' : total < 0 ? 'jr-neg' : ''}"><b>${priced ? jrMoney(Math.round(total * 100) / 100) : '—'}</b></td><td colspan="5"></td></tr></table></div></div>`;
+}
+const jrOpenHtml = () => `<div id="jr-open">${jrOpenInner()}</div>`;
+function jrOpenPaint() { const el = document.getElementById('jr-open'); if (el) el.innerHTML = jrOpenInner(); }
+async function jrOpenRefresh(withOptions) {
+  try {
+    const rows = jrOpenTrades(); if (!rows.length) return;
+    const supa = await getSupabaseAsync(); if (!supa) return;
+    const syms = [...new Set(rows.filter(t => t.kind !== 'option').map(t => String(t.symbol).toUpperCase()))];
+    if (syms.length) {
+      const { data } = await supa.from('price_live').select('symbol, price, market_state, ext_price, updated_at').in('symbol', syms);
+      (data || []).forEach(r => { JR.live[r.symbol] = r; });
+    }
+    if (rows.some(t => t.kind === 'option')) {
+      if (withOptions) { try { await supa.functions.invoke('option-quotes', { body: {} }); } catch (_) { /* the table still holds the last quotes */ } }
+      const { data } = await supa.from('option_quotes').select('*').in('symbol', [...new Set(rows.filter(t => t.kind === 'option').map(t => String(t.symbol).toUpperCase()))]);
+      (data || []).forEach(q => { JR.optq[`${q.symbol}|${String(q.expiry).slice(0, 10)}|${q.opt_type}|${Number(q.strike)}`] = q; });
+    }
+    jrOpenPaint();
+  } catch (e) { console.warn('[open positions]', e && e.message); }
+}
+// refresh while the Open positions tab is on screen: prices every 5 min, option quotes every 15 min
+if (!JR._openTimer) { JR._openTimer = setInterval(() => {
+  if (document.hidden || JR.tab !== 'open' || !document.getElementById('jr-open')) return;
+  const opt = Date.now() - (JR._optAt || 0) >= 14.5 * 60e3; if (opt) JR._optAt = Date.now();
+  jrOpenRefresh(opt);
+}, 5 * 60e3); }
+function jrOpenGo(id) { const t = (JR.trades || []).find(x => x.id === id); if (!t) return; JR.d = t.d; JR.tab = 'today'; jrRender(); }
+// Close: exit price + date + time (default now). Saves through the same card save as closing on Today (jrSaveCard): result, rules, plan link, generated pnl.
+function jrClosePop(id) {
+  const t = (JR.trades || []).find(x => x.id === id); if (!t) return;
+  document.getElementById('jr-close')?.remove();
+  const px = jrOpenPrice(t), w = document.createElement('div'); w.id = 'jr-close';
+  w.style.cssText = 'position:fixed;inset:0;z-index:9850;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;';
+  w.onclick = ev => { if (ev.target === w) w.remove(); };
+  const f = 'width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:6px 8px;border-radius:4px;font-family:inherit;';
+  w.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--cyan);border-radius:10px;padding:16px 18px;width:min(380px,94vw);">
+    <div style="font-weight:700;color:var(--cyan);letter-spacing:.5px;margin-bottom:10px;">CLOSE · ${jrEsc(String(t.symbol).toUpperCase())}${t.kind === 'option' ? ` ${jrEsc((t.opt_type || '').toUpperCase())} $${jrEsc(t.strike ?? '')}` : ''}</div>
+    <label style="display:block;font-size:10.5px;letter-spacing:.5px;color:var(--text3);margin-bottom:3px;">${t.kind === 'option' ? 'PREMIUM OUT' : 'EXIT PRICE'}</label>
+    <input id="jr-cl-px" type="number" step="any" min="0" value="${px != null ? px : ''}" style="${f}margin-bottom:8px;">
+    <div style="display:flex;gap:8px;"><div style="flex:1;"><label style="display:block;font-size:10.5px;letter-spacing:.5px;color:var(--text3);margin-bottom:3px;">DATE</label><input id="jr-cl-d" type="date" value="${jrToday()}" style="${f}"></div>
+    <div style="flex:1;"><label style="display:block;font-size:10.5px;letter-spacing:.5px;color:var(--text3);margin-bottom:3px;">TIME</label><input id="jr-cl-t" type="time" value="${jrNowHM()}" style="${f}"></div></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="jr-btn" onclick="document.getElementById('jr-close').remove()">Cancel</button><button class="jr-btn g" id="jr-cl-go" onclick="jrCloseSave(${id})">Close trade</button></div></div>`;
+  document.body.appendChild(w); setTimeout(() => document.getElementById('jr-cl-px')?.select(), 30);
+}
+async function jrCloseSave(id) {
+  const t = (JR.trades || []).find(x => x.id === id), w = document.getElementById('jr-close'); if (!t || !w) return;
+  const price = jrNum(document.getElementById('jr-cl-px').value), date = document.getElementById('jr-cl-d').value, time = document.getElementById('jr-cl-t').value;
+  if (price == null || price < 0) { showToast('Journal', 'Enter the exit price first', 'error'); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < t.d) { showToast('Journal', 'Check the exit date (it cannot be before the entry date)', 'error'); return; }
+  if (JR._closing) return; JR._closing = true;
+  try {
+    const k = 't' + t.id, e = JR.edit[k] || (JR.edit[k] = jrEditOf(t));
+    e.exit = price; e.exit_date = date; e.exit_time = time || jrNowHM(); e._dirty = true;
+    w.remove();
+    await jrSaveCard(k);
+  } finally { JR._closing = false; }
+}
 function jrTodayHtml() {
   const d = JR.d, m = JR.days[d] || {}, risk = jrRiskFor(d);
   const spyPct = (jrNum(m.spy_open) && jrNum(m.spy_close) != null) ? (m.spy_close / m.spy_open - 1) * 100 : null;
@@ -19285,7 +19388,7 @@ async function jrSaveCardDone(k, e, v, sym, wasNew, q) {
   delete JR.edit[k];
   JR.edit['t' + saved.id] = jrEditOf(saved);
   await jrTradeToPlan(saved, v.buys, wasNew);
-  if (saved.d !== JR.d) { showToast(sym, `Trade saved ✓ — moved to its entry date ${jrShowMD(saved.d)}`, 'info'); JR.d = saved.d; }
+  if (saved.d !== JR.d && JR.tab !== 'open') { showToast(sym, `Trade saved ✓ — moved to its entry date ${jrShowMD(saved.d)}`, 'info'); JR.d = saved.d; }   // closing from Open positions stays on that tab
   else showToast(sym, 'Trade saved ✓', 'info');
   jrRender();
   const st = document.getElementById('jr-st-t' + saved.id); if (st) { st.textContent = 'Saved ✓'; st.style.color = 'var(--green)'; }
