@@ -1,4 +1,4 @@
--- STEP 286 — RECORD-ONLY. Do NOT apply from this repo; it is reviewed and applied separately.
+-- ALREADY APPLIED — do not run again. (STEP 286: applied to live Supabase and tested for EST, EDT, weekend, holiday guard and repeat calls.)
 -- Part A: reliable evening price sync at 4:05 / 6:00 / 8:00 PM New York time (EST and EDT).
 -- Part B: price_live gets today's open / high / low + the quote's trading date, so charts can draw a live candle.
 -- No keys, tokens or URLs in this file.

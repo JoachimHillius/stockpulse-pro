@@ -214,6 +214,39 @@ async function getAllUniqueSymbols(supa: any): Promise<string[]> {
   return [...uniq].sort();
 }
 
+// STEP 286: all values of one column, paged (PostgREST caps a response at 1,000 rows). Optional equality filter.
+async function pagedColumn(supa: any, table: string, column: string, filter?: [string, string]): Promise<string[]> {
+  const PAGE = 1000; const out: string[] = []; let from = 0;
+  while (true) {
+    let query = supa.from(table).select(column);
+    if (filter) query = query.eq(filter[0], filter[1]);
+    const { data, error } = await query.order(column).range(from, from + PAGE - 1);
+    if (error) throw new Error(`${table} read failed: ${error.message}`);
+    (data || []).forEach((r: any) => { if (r[column]) out.push(r[column]); });
+    if (!data || data.length < PAGE) break;
+    from += PAGE; if (from > 100000) break;
+  }
+  return out;
+}
+
+// STEP 286: pending symbols that are on scanner_watchlist go first, then everyone else; alphabetical inside each group.
+// With 4,600+ symbols draining 30 per 3 minutes, this makes the watch list finish in about an hour instead of hours.
+async function watchlistFirst(supa: any, tickers: string[]): Promise<string[]> {
+  try {
+    const [watch, pending] = await Promise.all([
+      pagedColumn(supa, 'scanner_watchlist', 'symbol'),
+      pagedColumn(supa, 'price_sync_status', 'symbol', ['last_status', 'pending']),
+    ]);
+    const watchSet = new Set(watch.map(s => String(s).toUpperCase())), pendingSet = new Set(pending);
+    const first = tickers.filter(t => pendingSet.has(t) && watchSet.has(t.toUpperCase())).sort();
+    const firstSet = new Set(first);
+    return [...first, ...tickers.filter(t => !firstSet.has(t)).sort()];
+  } catch (e) {
+    console.error('[watchlistFirst] fallback to alphabetical:', String(e).slice(0, 120));   // never block a sync over the ordering
+    return tickers;
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
@@ -302,6 +335,7 @@ Deno.serve(async (req: Request) => {
       }
       tickers = tickers.filter(t => !skipSet.has(t));
     }
+    if (requestedTickers.length === 0 && !liveMode) tickers = await watchlistFirst(supa, tickers);   // the cron path only; explicit ticker lists keep their order
 
     const todo = tickers.slice(0, maxBatch);
     const remaining = tickers.length - todo.length;
