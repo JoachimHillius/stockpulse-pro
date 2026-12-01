@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isUsTradingDay, etDateOfTimestamp } from "../_shared/market-days.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -27,9 +28,13 @@ function parseChart(result: any, symbol: string): any[] {
   const rows: any[] = [];
   for (let i = 0; i < ts.length; i++) {
     if (q.close[i] == null) continue;
+    // STEP 294: the session is the New York date of the bar's timestamp, and only real trading days are kept.
+    // Yahoo stamps a copy of the last session with "now" on holidays (that wrote Thanksgiving 2026) — never store that.
+    const sessionDate = etDateOfTimestamp(ts[i]);
+    if (!isUsTradingDay(sessionDate)) continue;
     rows.push({
       symbol,
-      trading_date: new Date(ts[i] * 1000).toISOString().slice(0, 10),
+      trading_date: sessionDate,
       open: q.open[i] != null ? Number(q.open[i].toFixed(4)) : null,
       high: q.high[i] != null ? Number(q.high[i].toFixed(4)) : null,
       low: q.low[i] != null ? Number(q.low[i].toFixed(4)) : null,
@@ -103,6 +108,7 @@ async function fromYahooCsv(symbol: string): Promise<{rows: any[], error?: strin
       if (p.length < 7) continue;
       const close = parseFloat(p[4]);
       if (!isFinite(close)) continue;
+      if (!isUsTradingDay(p[0])) continue;   // STEP 294: no rows for holidays / weekends
       rows.push({
         symbol, trading_date: p[0],
         open:  isFinite(parseFloat(p[1])) ? Number(parseFloat(p[1]).toFixed(4)) : null,
@@ -157,6 +163,7 @@ async function fetchLiveQuote(symbol: string): Promise<{row: any, error?: string
     if (price == null || !isFinite(price)) return { row: null, error: 'no_price_in_meta' };
     const etNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
     const trading_date = etNow.toISOString().slice(0, 10);
+    if (!isUsTradingDay(trading_date)) return { row: null, error: 'market_closed' };   // STEP 294: a holiday gets no daily row
     const dayOpen = meta.regularMarketOpen != null ? Number(meta.regularMarketOpen) : (barOpen ?? price);
     const dayHigh = meta.regularMarketDayHigh != null ? Math.max(Number(meta.regularMarketDayHigh), isFinite(barHigh) ? barHigh : -Infinity) : (isFinite(barHigh) ? barHigh : price);
     const dayLow  = meta.regularMarketDayLow  != null ? Math.min(Number(meta.regularMarketDayLow), isFinite(barLow) ? barLow : Infinity) : (isFinite(barLow) ? barLow : price);

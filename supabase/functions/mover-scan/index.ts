@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isUsTradingDay } from "../_shared/market-days.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -62,6 +63,7 @@ async function fetchLiveQuote(symbol: string): Promise<{row: any, error?: string
     if (price == null || !isFinite(price)) return { row: null, error: 'no_price_in_meta' };
     const etNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
     const trading_date = etNow.toISOString().slice(0, 10);
+    if (!isUsTradingDay(trading_date)) return { row: null, error: 'market_closed' };   // STEP 294: a holiday gets no daily row
     const dayOpen = meta.regularMarketOpen != null ? Number(meta.regularMarketOpen) : price;
     const dayHigh = meta.regularMarketDayHigh != null ? Number(meta.regularMarketDayHigh) : price;
     const dayLow  = meta.regularMarketDayLow  != null ? Number(meta.regularMarketDayLow)  : price;
