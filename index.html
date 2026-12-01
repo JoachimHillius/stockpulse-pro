@@ -57,6 +57,23 @@ body{font-family:var(--font);background:var(--bg);color:var(--text);font-size:13
 @keyframes rs-pulse{0%,100%{opacity:1}50%{opacity:0.15}}
 .clock{font-size:11px;color:#ffffff;letter-spacing:1px;}
 .vix-pill{padding:5px 10px;border-radius:3px;font-size:13px;font-weight:600;letter-spacing:0.5px;}
+/* STEP 296: the status chips sit in .hdr-chips and the ⓘ button opens them. On desktop the wrapper is invisible to the layout (display:contents), so nothing moves. */
+.hdr-chips{display:contents;}
+#hdr-info-btn{display:none;}
+/* STEP 296: phones / narrow screens (under 600px): header = row 1 logo + user menu + ⓘ, row 2 the page tabs as ONE swipeable row. Desktop is untouched. */
+@media(max-width:599px){
+  .header{padding:0 10px;}
+  .brand{font-size:22px;letter-spacing:3px;margin-right:0;}
+  .brand span{font-size:14px;letter-spacing:1.5px;}
+  .header-right{gap:8px;padding:4px 0;}
+  #hdr-info-btn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:28px;background:var(--bg3);border:1px solid var(--border2);color:var(--cyan);border-radius:4px;font-size:15px;line-height:1;cursor:pointer;padding:0;}
+  .header.chips-open #hdr-info-btn{background:var(--cyan);color:var(--bg);}
+  .hdr-chips{display:none;}
+  .header.chips-open .hdr-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;position:absolute;left:0;right:0;top:100%;padding:10px 12px;background:var(--bg2);border-bottom:1px solid var(--border);box-shadow:0 8px 16px rgba(0,0,0,.4);z-index:210;}
+  .nav{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;padding:0;row-gap:0;-webkit-overflow-scrolling:touch;scrollbar-width:none;overscroll-behavior-x:contain;}
+  .nav::-webkit-scrollbar{display:none;}
+  .nav-btn{flex:0 0 auto;height:38px;padding:0 12px;white-space:nowrap;}
+}
 
 /* TICKER TAPE */
 .tape-wrap{background:var(--bg3);border-bottom:1px solid var(--border);}
@@ -553,6 +570,7 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
     <button class="nav-btn" onclick="goPage('telegram',this)">Telegram News</button>
   </nav>
   <div class="header-right">
+    <div class="hdr-chips">
     <div class="theme-toggle" onclick="toggleTheme()" title="Toggle light/dark mode">
       <span class="theme-icon" id="theme-icon">☀️</span>
       <span class="theme-lbl" id="theme-lbl">LIGHT</span>
@@ -567,6 +585,8 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
       <span id="fh-txt">No API Key</span>
     </div>
     <div id="hdr-datetime" style="color:#ffffff;font-size:13px;font-weight:700;letter-spacing:0.3px;white-space:nowrap;">—</div>
+    </div>
+    <button id="hdr-info-btn" type="button" onclick="hdrChipsToggle(event)" aria-expanded="false" aria-label="Status: market, VIX, Finnhub, date" title="Status: light/dark, market, VIX, Finnhub, date">ⓘ</button>
   </div>
 </div>
 
@@ -3175,6 +3195,24 @@ function setMktRange(r,btn){
 // WATCHLIST
 // ============================================================
 // The top nav wraps onto several rows, so its height varies; the frozen Watchlist block sticks right below it.
+// STEP 296: ⓘ opens / closes the status chips on narrow screens (a click anywhere else or Esc closes them)
+function hdrChipsToggle(ev){
+  if(ev)ev.stopPropagation();
+  const h=document.querySelector('.header'), b=document.getElementById('hdr-info-btn'); if(!h)return;
+  const open=h.classList.toggle('chips-open'); if(b)b.setAttribute('aria-expanded',String(open));
+}
+document.addEventListener('click',e=>{
+  const h=document.querySelector('.header');
+  if(h&&h.classList.contains('chips-open')&&!e.target.closest('#hdr-info-btn')&&!e.target.closest('.hdr-chips')){h.classList.remove('chips-open');document.getElementById('hdr-info-btn')?.setAttribute('aria-expanded','false');}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){const h=document.querySelector('.header');if(h&&h.classList.contains('chips-open')){h.classList.remove('chips-open');document.getElementById('hdr-info-btn')?.setAttribute('aria-expanded','false');}}});
+// the swipeable tab row: scroll the current tab to the middle (only the tab row moves, never the page); on desktop the tabs wrap and nothing overflows, so this does nothing
+function navShowActive(){
+  const nav=document.querySelector('.nav'), a=nav&&nav.querySelector('.nav-btn.active');
+  if(!a||nav.scrollWidth<=nav.clientWidth+1)return;
+  nav.scrollTo({left:Math.max(0,a.offsetLeft-(nav.clientWidth-a.offsetWidth)/2),behavior:'smooth'});
+}
+window.addEventListener('load',navShowActive);
 function _syncStickyOffset(){
   const h=document.querySelector('.header');
   if(h)document.documentElement.style.setProperty('--hdr-h',h.offsetHeight+'px');
@@ -5922,6 +5960,7 @@ function goPage(name,btn){
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
   if(btn)btn.classList.add('active');
   else document.querySelectorAll('.nav-btn').forEach(b=>{if(b.onclick?.toString().includes(name))b.classList.add('active');});
+  navShowActive();
   if(name==='watchlist'||name==='momentum'||name==='scanners'){
     setTimeout(()=>{ if(Date.now()-_priceLiveLoadedAt>30000) loadPriceLive(); },50);
   }
