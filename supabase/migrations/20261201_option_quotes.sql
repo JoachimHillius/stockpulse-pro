@@ -1,4 +1,4 @@
--- STEP 287 — RECORD-ONLY. Do NOT apply from this repo; it is reviewed and applied separately.
+-- ALREADY APPLIED — do not run again. (STEP 287: applied to live Supabase after a dry run.)
 -- Price of the exact option contract for every open Journal option trade, refreshed by the option-quotes edge function.
 -- No keys, tokens or URLs of secrets in this file (the cron helper reads the existing key at run time, like sp_tg_flush does).
 

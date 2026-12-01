@@ -18557,13 +18557,14 @@ async function jrLoad() {
   JR.risk = r.data || [];
   JR.loaded = true;
 }
-function jrTab(t) { JR.tab = t; jrRender(); }
+function jrTab(t) { JR.tab = t; jrRender(); if (t === 'open') jrOpenRefresh(false); }   // prices fresh when the tab opens
 function jrRender() {
   const root = document.getElementById('jr-root'); if (!root) return;
-  const tabs = [['today', 'Today'], ['watch', 'Watchlist'], ['plan', 'Plan'], ['calendar', 'Calendar'], ['audit', 'Audit'], ['analytics', 'Analytics']]
+  const tabs = [['today', 'Today'], ['open', `Open positions (${jrOpenTrades().length})`], ['watch', 'Watchlist'], ['plan', 'Plan'], ['calendar', 'Calendar'], ['audit', 'Audit'], ['analytics', 'Analytics']]
     .map(([k, l]) => `<button class="jr-pill ${JR.tab === k ? 'on' : ''}" onclick="jrTab('${k}')">${l}</button>`).join('');
   let body = '';
   if (JR.tab === 'today') body = jrTodayHtml();
+  else if (JR.tab === 'open') body = jrOpenHtml();
   else if (JR.tab === 'plan') body = jrPlanHtml();
   else if (JR.tab === 'watch') body = jrWatchHtml();
   else if (JR.tab === 'calendar') body = jrCalHtml();
@@ -18629,7 +18630,7 @@ function jrOpenPrice(t) {
 }
 const jrDaysBetween = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5);
 function jrOpenInner() {
-  const rows = jrOpenTrades(); if (!rows.length) return '';
+  const rows = jrOpenTrades(); if (!rows.length) return '<div class="jr-card" style="text-align:center;color:var(--text3);padding:22px;">No open positions.</div>';
   const today = jrToday(), fp = v => v == null ? '—' : '$' + (Math.abs(v) < 1 ? v.toFixed(4) : v.toFixed(2)), pc = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';
   let total = 0, priced = 0;
   const body = rows.map(t => {
@@ -18676,9 +18677,9 @@ async function jrOpenRefresh(withOptions) {
     jrOpenPaint();
   } catch (e) { console.warn('[open positions]', e && e.message); }
 }
-// refresh while the Journal's Today page is on screen: prices every 5 min, option quotes every 15 min
+// refresh while the Open positions tab is on screen: prices every 5 min, option quotes every 15 min
 if (!JR._openTimer) { JR._openTimer = setInterval(() => {
-  if (document.hidden || JR.tab !== 'today' || !document.getElementById('jr-open')) return;
+  if (document.hidden || JR.tab !== 'open' || !document.getElementById('jr-open')) return;
   const opt = Date.now() - (JR._optAt || 0) >= 14.5 * 60e3; if (opt) JR._optAt = Date.now();
   jrOpenRefresh(opt);
 }, 5 * 60e3); }
@@ -18740,7 +18741,7 @@ function jrTodayHtml() {
       <div class="jr-cards" style="margin-top:0;">${ks.map((k, i) => jrCardHtml(k, i + 1)).join('')}</div></div>` : ''; };
   const cards = sec('penny', 'STOCKS', 'var(--green)') + sec('option', 'OPTIONS', 'var(--orange)');
   return `
-  ${jrOpenHtml()}<div class="jr-row">
+  <div class="jr-row">
     <div class="jr-card" style="flex:1.3;min-width:420px;"><h3>Market — ${new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}<span class="jr-sp" id="jr-day-st" style="text-transform:none;letter-spacing:0;"></span></h3>
       <div class="jr-row">
         <div class="jr-f"><label>SPY open</label>${inp('spy_open', '0.00')}</div>
@@ -19387,7 +19388,7 @@ async function jrSaveCardDone(k, e, v, sym, wasNew, q) {
   delete JR.edit[k];
   JR.edit['t' + saved.id] = jrEditOf(saved);
   await jrTradeToPlan(saved, v.buys, wasNew);
-  if (saved.d !== JR.d) { showToast(sym, `Trade saved ✓ — moved to its entry date ${jrShowMD(saved.d)}`, 'info'); JR.d = saved.d; }
+  if (saved.d !== JR.d && JR.tab !== 'open') { showToast(sym, `Trade saved ✓ — moved to its entry date ${jrShowMD(saved.d)}`, 'info'); JR.d = saved.d; }   // closing from Open positions stays on that tab
   else showToast(sym, 'Trade saved ✓', 'info');
   jrRender();
   const st = document.getElementById('jr-st-t' + saved.id); if (st) { st.textContent = 'Saved ✓'; st.style.color = 'var(--green)'; }
