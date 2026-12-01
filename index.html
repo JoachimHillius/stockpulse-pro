@@ -20606,6 +20606,30 @@ function jrEodRowHtml(r, i, opt) {
     <td style="white-space:normal;max-width:420px;">${jrEodWhy(r, live)}</td><td><b>${Math.round(r.score)}</b></td>
     <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
 }
+function jrEodLegendLine() {   // STEP 293: always-visible key to the meter squares (each item stays whole when the line wraps)
+  const it = t => `<span style="white-space:nowrap;">${t}</span>`;
+  return `<div id="jr-eod-legline" style="display:flex;flex-wrap:wrap;gap:2px 14px;font-size:11px;color:var(--text2);margin:0 0 8px;">${[
+    '🟩 up · strong volume (pace ≥ 1×)', '🟨 up · weak volume (pace &lt; 1×)', '🟧 down · weak volume', '🟥 down · strong volume', '⬜ flat', '🌟 beyond its top-5% day'].map(it).join('')}</div>`;
+}
+function jrEodLegend(open) {   // STEP 293: the ⓘ Legend box — closes with ✕, Esc or a click outside
+  const old = document.getElementById('jr-eod-leg'); if (old) old.remove();
+  document.removeEventListener('keydown', jrEodLegendKey, true);
+  if (open === false) return;
+  const m = document.createElement('div'); m.id = 'jr-eod-leg';
+  m.style.cssText = 'position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;';
+  m.onclick = e => { if (e.target === m) jrEodLegend(false); };
+  const li = (name, txt) => `<div style="margin:0 0 9px;"><b style="color:var(--text);">${name}</b> — ${txt}</div>`;
+  m.innerHTML = `<div role="dialog" aria-label="Legend" style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;max-width:460px;width:92%;max-height:80vh;overflow:auto;padding:14px 16px;font-size:12px;line-height:1.45;color:var(--text2);">
+    <div style="display:flex;align-items:center;margin-bottom:8px;"><b style="color:var(--green);letter-spacing:1px;">ⓘ LEGEND · MAG 7+ LIVE</b>
+      <button class="jr-btn sm" style="margin-left:auto;" onclick="jrEodLegend(false)" title="Close" aria-label="Close">✕</button></div>
+    ${li('Meter', '1 square = the stock\'s own step (its top-5% up day of the past year ÷ 5, from <b>mag_steps</b>; 2% if it has under 20 days of data). 5 squares = one of its top-5% up days. Colour = direction + volume: 🟩 up · strong volume, 🟨 up · weak volume, 🟧 down · weak volume, 🟥 down · strong volume, ⬜ flat, 🌟 beyond its top-5% day.')}
+    ${li('Vol. pace', 'today\'s volume vs the 20-day average, adjusted for the time of day (1× = a normal day\'s pace). Strong = pace ≥ 1×.')}
+    ${li('$ Traded', 'shares traded today × the current price (stock only, no options).')}
+    ${li('Odds', 'the historical chance (12 months of MAG 7+ days) that it moves one more square today, given its current square and volume pace.')}</div>`;
+  document.body.appendChild(m);
+  document.addEventListener('keydown', jrEodLegendKey, true);
+}
+function jrEodLegendKey(e) { if (e.key === 'Escape') { e.stopImmediatePropagation(); jrEodLegend(false); } }
 function jrEodRender() {
   const m = document.getElementById('jr-eod'); if (!m || !JR.eod) return;
   const E = JR.eod, tab = E.tab, k = E.kind = jrEodKind(), live = E.mode[tab] === 'live', mag = tab === 'mag' && live, D = E.data[k] || {}, rows = D.rows || [], next = jrNextTD(), lk = jrEodLk();
@@ -20638,9 +20662,11 @@ function jrEodRender() {
       : tab === 'mag' ? 'All 14 MAG 7+ stocks from the last close, ranked by that day\'s change: relative volume, where it closed, spike alerts and the after-hours move.'
       : 'Top 20 from the last close: that day\'s gain, relative volume, where it closed, 🟩 runner alerts, spike alerts, multi-day runs, float rotation and the after-hours move.'}
       Hover a chip for what it means; <b>📈 Chart</b> opens the chart (close it to come back here). Room on the ${lk} list for ${jrShowMD(next)}: <b>${Math.max(0, room - E.sel.size)}</b> of ${JR_WCAP[lk]} — added tickers also go on your Watchlist page.</div>
+    ${mag ? jrEodLegendLine() : ''}
     <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap;">
       <button class="fbtn${live ? ' active' : ''}" onclick="jrEodScan(null,'live')" title="Today, right now${tab === 'small' ? ' — pre-market from 4 AM' : ''}">🌅 Live${tab === 'small' ? ' / pre-market' : ''}</button>
       <button class="fbtn${!live ? ' active' : ''}" onclick="jrEodScan(null,'close')" title="From the last close">Last close</button>
+      ${mag ? `<button class="fbtn" onclick="jrEodLegend()" title="What the meter squares and columns mean">ⓘ Legend</button>` : ''}
       <span style="margin-left:auto;display:flex;gap:6px;align-items:center;">
         <input id="jr-eod-sym" type="text" value="${jrEsc(keep)}" placeholder="Scan tickers… DKI, WHLR" title="One or more tickers (up to 10 at a time), separated by a comma or space — each stays in the box until you remove it" style="width:170px;text-transform:uppercase;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" onkeydown="if(event.key==='Enter')jrEodOne()">
         <button class="jr-btn sm" onclick="jrEodOne()" title="Score the tickers with the same code — live now and the last close (takes a few seconds)">Scan</button>
