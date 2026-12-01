@@ -1,6 +1,7 @@
 -- STEP 294 — RECORD-ONLY: written, NOT applied. Run it in the Supabase SQL editor after you have read it, then tell me and I will mark it applied.
 -- "50-50 candle after a run" watch alert + holiday-safe price history.
--- No keys, tokens or URLs are stored in this file (the Telegram flush reads the key at run time from an existing function, as eod_scan_tg does).
+-- No keys or tokens are stored in this file: the Telegram flush reads the key at run time from an existing function, exactly as eod_scan_tg does
+-- (it also repeats the project's own telegram-outbox function URL, as eod_scan_tg and meter_check already do).
 --
 -- Part A — holidays: table us_market_holidays + sp_is_trading_day(). The edge functions (sync-price-history, mover-scan) now carry the same
 --          calendar in supabase/functions/_shared/market-days.ts and never write a row for a non-trading day. The DELETE of the existing
