@@ -548,6 +548,53 @@ select option{background:var(--bg2);}
   #page-morning .g-main{grid-template-columns:minmax(0,1fr);}
   #page-morning .g2{grid-template-columns:minmax(0,1fr);}
 }
+/* STEP 298 — the last 7 pages on phones (under 600px, and phones turned sideways). Desktop keeps its layout: everything below sits inside the media queries. */
+@media(max-width:599px),(max-width:950px) and (max-height:500px){
+  /* Watchlist: the filter row swipes; the table scrolls inside its own box with the column header following it and the ticker column pinned */
+  .wl-sticky{overflow-x:clip;}
+  .wl-scrollrow{overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
+  .wl-scrollrow::-webkit-scrollbar{display:none;}
+  .wl-scrollrow>*{flex:0 0 auto;}
+  #watchlist-body{overflow-x:auto!important;overflow-y:hidden!important;-webkit-overflow-scrolling:touch;}
+  .wl-col-hdr,.wl-dense-row{width:max-content;min-width:100%;}
+  .wl-col-hdr{transform:translateX(calc(var(--wl-sx,0px) * -1));}
+  .wl-col-hdr>:first-child{transform:translateX(max(0px,calc(var(--wl-sx,0px) - 10px)));background:var(--bg2);position:relative;z-index:2;}   /* same stop as the rows' pinned ticker */
+  .wl-dense-row>:first-child{position:sticky;left:0;z-index:2;background:var(--bg);}
+  #watchlist-body{overflow-wrap:anywhere;}
+  .wl-sector-rows{overflow:visible;}   /* it clipped the rows at the screen width; the box around them scrolls instead */
+  /* Range Scan: the 3 sub-tabs swipe; header + rows scroll sideways together inside the content area */
+  #page-rangescan>div:first-child{overflow-x:auto;scrollbar-width:none;}
+  #page-rangescan>div:first-child::-webkit-scrollbar{display:none;}
+  #page-rangescan>div:first-child>button{flex:0 0 auto;white-space:nowrap;}
+  #rs-tab-content{overflow-x:auto;-webkit-overflow-scrolling:touch;overflow-wrap:anywhere;}
+  #page-rangescan [style*="grid-template-columns"]{width:max-content;min-width:100%;}
+  /* History / Outlook, Flow: the table rows are as wide as before; the card they sit in scrolls */
+  #page-history .card,#page-flow .card{min-width:0;max-width:100%;overflow-x:auto;overflow-wrap:anywhere;}
+  .hist-row,.flow-row{width:max-content;min-width:100%;}
+  #page-flow>div[style*="grid-template-columns:1fr 1fr"]{grid-template-columns:repeat(2,minmax(0,1fr))!important;}
+  #page-flow>div>.card{min-width:0;}
+  #flow-conviction-badge{min-width:0!important;flex-shrink:1!important;}
+  /* Settings, News: columns can shrink */
+  #page-settings .g2,#page-news .g2{grid-template-columns:repeat(2,minmax(0,1fr));}
+  #page-settings .g2>*,#page-news .g2>*{min-width:0;}
+  #page-settings .card,#page-news .card{min-width:0;max-width:100%;overflow-x:auto;overflow-wrap:anywhere;}
+  /* Journal: the fixed-width columns give way, card grids shrink, tables scroll on their own */
+  #page-journal [style*="min-width:420px"],#page-journal [style*="min-width:560px"],#page-journal [style*="min-width:460px"],#page-journal [style*="min-width:380px"]{min-width:0!important;flex:1 1 100%!important;}
+  #page-journal div[style*="grid-template-columns:1fr 1fr"]{grid-template-columns:repeat(2,minmax(0,1fr))!important;}
+  #page-journal div[style*="grid-template-columns:1.4fr 1fr"]{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)!important;}
+  #page-journal div[style*="grid-template-columns"]>*{min-width:0;}
+  #page-journal [style*="flex:1;min-width:2"]{min-width:0!important;flex:1 1 100%!important;}   /* the 200–299px columns in the Audit reports */
+  #page-journal .jr-card h3,#jr-cm .jr-card h3{flex-wrap:wrap;}   /* the trade card's title row (Save / Collapse / ✕) wraps */
+  #page-journal .jr-card{min-width:0;max-width:100%;overflow-wrap:anywhere;}
+  #page-journal .jr-tbl{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;}
+  #jr-cm>div,#jr-eod>div{min-width:0;max-width:100%;}
+  #page-journal .jr-auto,#jr-cm .jr-auto{white-space:normal;}   /* e.g. "tick the rules you kept, then Save" was cut off */
+}
+@media(max-width:599px){
+  #page-settings .g2,#page-news>.g2,#page-journal div[style*="grid-template-columns:1fr 1fr"],#page-journal div[style*="grid-template-columns:1.4fr 1fr"]{grid-template-columns:minmax(0,1fr)!important;}
+  #page-news .g2 .g2{grid-template-columns:repeat(2,minmax(0,1fr))!important;}
+  #page-flow>div[style*="grid-template-columns:1fr 1fr"]{grid-template-columns:minmax(0,1fr)!important;}
+}
 /* Full chart toolbar: row 1 = symbol + swipeable time frames + ⚙ Tools + ✕ Close; everything else sits in the Tools panel. Phones, and phones turned sideways. */
 @media(max-width:599px),(max-width:950px) and (max-height:500px){
   #jc-full .jc-r1{flex-wrap:nowrap!important;padding:6px 8px!important;gap:6px!important;}
@@ -568,6 +615,7 @@ select option{background:var(--bg2);}
 /* phone turned sideways: the chart gets the whole screen (the page header is covered; ✕ Close brings it back) */
 @media(max-width:950px) and (max-height:500px){
   #jc-full{top:0!important;}
+  .wl-sticky{position:static;}   /* STEP 298: on a sideways phone the frozen Watchlist block would cover most of the 390px screen */
 }
 button{transition:transform .07s ease, filter .07s ease, box-shadow .07s ease;}
 button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95);filter:brightness(1.45);box-shadow:0 0 0 2px rgba(0,212,255,.75), 0 0 10px rgba(0,212,255,.55) !important;}
@@ -819,7 +867,7 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
     <div id="add-stock-suggestions" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;max-height:120px;overflow-y:auto;"></div>
   </div>
   <!-- Bull/Bear window selector -->
-  <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;padding:5px 8px;background:var(--bg2);border-radius:4px;border:1px solid var(--border);">
+  <div class="wl-scrollrow" style="display:flex;align-items:center;gap:10px;margin-bottom:6px;padding:5px 8px;background:var(--bg2);border-radius:4px;border:1px solid var(--border);">
     <span style="display:flex;gap:4px;margin-right:6px;">
       <button class="fbtn wl-view-btn active" id="wl-view-sector" onclick="setWlView('sector')">By Sector</button>
       <button class="fbtn wl-view-btn" id="wl-view-combined" onclick="setWlView('combined')">Combined RSI</button>
@@ -3254,6 +3302,9 @@ function navShowActive(){
   nav.scrollTo({left:Math.max(0,a.offsetLeft-(nav.clientWidth-a.offsetWidth)/2),behavior:'smooth'});
 }
 window.addEventListener('load',navShowActive);
+// STEP 298: Watchlist on phones — the rows scroll sideways inside #watchlist-body; the column header (in the frozen block) follows
+(function () { const b = document.getElementById('watchlist-body'), s = document.getElementById('wl-sticky');
+  if (b && s) b.addEventListener('scroll', () => s.style.setProperty('--wl-sx', b.scrollLeft + 'px'), { passive: true }); })();
 function _syncStickyOffset(){
   const h=document.querySelector('.header');
   if(h)document.documentElement.style.setProperty('--hdr-h',h.offsetHeight+'px');
