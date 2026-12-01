@@ -18614,6 +18614,73 @@ async function jrSaveAll() {
 
 // ---------- Today ----------
 function jrDayTrades(d) { return JR.trades.filter(t => t.d === d); }
+// ══ PARTIAL SELLS (STEP 290) ═══════════════════════════════════════════════
+// jr_trades.sells = [{ qty, price, date, time }]. qty / entry stay the TOTAL bought and the average of all buys; shares still open = qty − Σ sold.
+// Each sale's P&L = (price − average entry) × qty (×100 for options) — so when the last share is sold the sum of the sales equals the generated pnl:
+// exit = quantity-weighted average of all sell prices, exit date / time = the last sale.
+function jrSellInfo(sells, qty, entry, kind) {
+  const m = kind === 'option' ? 100 : 1, list = (Array.isArray(sells) ? sells : []).filter(s => s && jrNum(s.qty) > 0 && jrNum(s.price) != null);
+  const sold = list.reduce((a, s) => a + jrNum(s.qty), 0), open = Math.max(0, Math.round(((jrNum(qty) || 0) - sold) * 1e6) / 1e6);
+  const lines = list.map(s => ({ ...s, qty: jrNum(s.qty), price: jrNum(s.price), pnl: entry == null ? null : Math.round((jrNum(s.price) - entry) * jrNum(s.qty) * m * 100) / 100 }));
+  return { list, lines, sold, open, m, realized: Math.round(lines.reduce((a, s) => a + (s.pnl || 0), 0) * 100) / 100 };
+}
+// all shares sold → the trade closes by itself; otherwise it stays open (exit empty)
+function jrApplySells(e) {
+  const v = jrCardVals(e), info = jrSellInfo(e.sells, v.qty, v.entry, e.kind);
+  if (info.list.length && info.open <= 0) {
+    const last = info.list[info.list.length - 1], tq = info.list.reduce((a, s) => a + jrNum(s.qty), 0);
+    e.exit = Math.round(info.list.reduce((a, s) => a + jrNum(s.qty) * jrNum(s.price), 0) / tq * 10000) / 10000;
+    e.exit_date = last.date && last.date !== e.d ? last.date : null; e._r_exit_date = e.exit_date ? jrShowMDY(e.exit_date) : '';
+    e.exit_time = last.time || null;
+  } else if (info.list.length) { e.exit = null; e.exit_date = null; e.exit_time = null; }
+}
+// the card's "partial sales" block: each sale with its P&L, shares still open, realized / open / total
+function jrSellsHtml(k) {
+  const e = JR.edit[k]; if (!e || e.scalp || !Array.isArray(e.sells) || !e.sells.length) return '';
+  const v = jrCardVals(e), info = jrSellInfo(e.sells, v.qty, v.entry, e.kind), unit = e.kind === 'option' ? 'contracts' : 'shares';
+  const px = jrOpenPrice({ kind: e.kind, symbol: e.symbol, opt_type: e.opt_type, strike: e.strike, expiry: e.expiry }), fp = x => x == null ? '—' : '$' + (Math.abs(x) < 1 ? Number(x).toFixed(4) : Number(x).toFixed(2));
+  const openPnl = px == null || v.entry == null ? null : Math.round((px - v.entry) * info.open * info.m * 100) / 100, total = Math.round((info.realized + (openPnl || 0)) * 100) / 100;
+  const cls = x => x > 0 ? 'jr-pos' : x < 0 ? 'jr-neg' : '';
+  return `<div id="jr-sells-${k}" style="margin-top:6px;padding:6px 8px;border:1px dashed var(--border2);border-radius:6px;background:rgba(255,176,32,.04);font-size:11.5px;">
+    <div style="font-weight:700;color:var(--amber);letter-spacing:.5px;font-size:10.5px;margin-bottom:3px;">PARTIAL SALES</div>
+    ${info.lines.map(s => `<div>${jrShowMDY(s.date || e.d)}${s.time ? ' ' + jrEsc(s.time) : ''} · sold <b>${s.qty}</b> @ ${fp(s.price)} → <b class="${cls(s.pnl)}">${s.pnl == null ? '—' : jrMoney(s.pnl)}</b></div>`).join('')}
+    <div style="margin-top:4px;padding-top:4px;border-top:1px solid var(--border);">Still open: <b>${info.open} of ${v.qty}</b> ${unit}${info.open > 0 && px != null ? ` · now ${fp(px)}` : ''}
+      · Realized <b class="${cls(info.realized)}">${jrMoney(info.realized)}</b>${info.open > 0 ? ` · Open <b class="${cls(openPnl)}">${openPnl == null ? '—' : jrMoney(openPnl)}</b>` : ''}
+      · Total <b class="${cls(total)}">${jrMoney(total)}</b></div></div>`;
+}
+// "Sell part": qty (≤ still open), price, date, time (default now). Saves through the same card save; the card / window stays open.
+function jrSellPop(id) {
+  const t = (JR.trades || []).find(x => x.id === id); if (!t || t.scalp_group) return;
+  const e = JR.edit['t' + id] || (JR.edit['t' + id] = jrEditOf(t)), v = jrCardVals(e), info = jrSellInfo(e.sells, v.qty, v.entry, e.kind);
+  if (info.open <= 0) { showToast('Journal', 'Nothing left to sell on this trade', 'error'); return; }
+  document.getElementById('jr-sell')?.remove();
+  const px = jrOpenPrice(t), w = document.createElement('div'), unit = t.kind === 'option' ? 'contracts' : 'shares'; w.id = 'jr-sell';
+  w.style.cssText = 'position:fixed;inset:0;z-index:9850;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;';
+  const f = 'width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:6px 8px;border-radius:4px;font-family:inherit;', lb = 'display:block;font-size:10.5px;letter-spacing:.5px;color:var(--text3);margin-bottom:3px;';
+  w.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--amber);border-radius:10px;padding:16px 18px;width:min(380px,94vw);">
+    <div style="font-weight:700;color:var(--amber);letter-spacing:.5px;margin-bottom:4px;">SELL PART · ${jrEsc(String(t.symbol).toUpperCase())}</div>
+    <div style="font-size:11.5px;color:var(--text2);margin-bottom:10px;">${info.open} of ${v.qty} ${unit} still open</div>
+    <div style="display:flex;gap:8px;margin-bottom:8px;"><div style="flex:1;"><label style="${lb}">${unit.toUpperCase()} SOLD</label><input id="jr-sl-q" type="number" step="any" min="0" max="${info.open}" style="${f}"></div>
+      <div style="flex:1;"><label style="${lb}">${t.kind === 'option' ? 'PREMIUM OUT' : 'PRICE'}</label><input id="jr-sl-p" type="number" step="any" min="0" value="${px != null ? px : ''}" style="${f}"></div></div>
+    <div style="display:flex;gap:8px;"><div style="flex:1;"><label style="${lb}">DATE</label><input id="jr-sl-d" type="date" value="${jrToday()}" style="${f}"></div>
+      <div style="flex:1;"><label style="${lb}">TIME</label><input id="jr-sl-t" type="time" value="${jrNowHM()}" style="${f}"></div></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="jr-btn" onclick="document.getElementById('jr-sell').remove()">Cancel</button><button class="jr-btn g" id="jr-sl-go" onclick="jrSellSave(${id})">Sell</button></div></div>`;
+  document.body.appendChild(w); setTimeout(() => document.getElementById('jr-sl-q')?.focus(), 30);
+}
+async function jrSellSave(id) {
+  const t = (JR.trades || []).find(x => x.id === id), w = document.getElementById('jr-sell'); if (!t || !w) return;
+  const e = JR.edit['t' + id] || (JR.edit['t' + id] = jrEditOf(t)), v = jrCardVals(e), info = jrSellInfo(e.sells, v.qty, v.entry, e.kind);
+  const qty = jrNum(document.getElementById('jr-sl-q').value), price = jrNum(document.getElementById('jr-sl-p').value), date = document.getElementById('jr-sl-d').value, time = document.getElementById('jr-sl-t').value;
+  if (!(qty > 0) || qty > info.open + 1e-9) { showToast('Journal', `Enter how many to sell (1 to ${info.open} still open)`, 'error'); return; }
+  if (price == null || price < 0) { showToast('Journal', 'Enter the sell price', 'error'); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < t.d) { showToast('Journal', 'Check the sale date (it cannot be before the entry date)', 'error'); return; }
+  if (JR._closing) return; JR._closing = true;
+  try {
+    e.sells = [...info.list.map(s => ({ qty: jrNum(s.qty), price: jrNum(s.price), date: s.date || null, time: s.time || null })), { qty, price, date, time: time || jrNowHM() }];
+    jrApplySells(e); e._dirty = true; e._keepOpen = true; w.remove();   // _keepOpen: a saved Today card folds to one line, but after a sale it stays open
+    await jrSaveCard('t' + id);
+  } finally { JR._closing = false; }
+}
 // ══ OPEN POSITIONS (STEP 287) ═══════════════════════════════════════════════
 // Every jr_trades row with no exit, newest first. Stocks: price_live (price-scan, every 5 min; extended-hours price outside the session, same as the Telegram position updates).
 // Options: option_quotes = mid of bid/ask (else last) of that exact contract, written by the option-quotes function every 15 min in market hours and on page load.
@@ -18636,8 +18703,10 @@ function jrOpenInner() {
   let total = 0, priced = 0;
   const body = rows.map(t => {
     const opt = t.kind === 'option', px = jrOpenPrice(t), stop = jrNum(t.plan_stop), target = jrNum(t.plan_target);
-    const pnl = px == null ? null : jrPnl({ kind: t.kind, qty: t.qty, entry: t.entry, exit: px });
-    if (pnl != null) { total += pnl; priced++; }
+    const si = jrSellInfo(t.sells, t.qty, t.entry, t.kind), sold = si.list.length > 0;
+    const openPnl = px == null ? null : jrPnl({ kind: t.kind, qty: si.open, entry: t.entry, exit: px });
+    const pnl = !sold ? openPnl : (px == null ? si.realized : Math.round((si.realized + openPnl) * 100) / 100);   // with partial sales: realized + open
+    if (pnl != null) { total += pnl; if (px != null) priced++; }
     const hitStop = px != null && stop != null && px <= stop, hitTarget = px != null && target != null && px >= target;
     const col = hitStop ? 'var(--red)' : hitTarget ? 'var(--green)' : '';
     const dte = opt && t.expiry ? jrDaysBetween(today, String(t.expiry).slice(0, 10)) : null;
@@ -18648,17 +18717,19 @@ function jrOpenInner() {
     return `<tr data-open-id="${t.id}" onclick="jrOpenCardModal(${t.id})" title="Open the full trade card" style="cursor:pointer;${hitStop ? 'background:rgba(255,80,80,.10);' : hitTarget ? 'background:rgba(34,197,94,.10);' : ''}">
       <td><b>${jrEsc(String(t.symbol).toUpperCase())}</b></td>
       <td>${type}${dte != null && dte >= 0 && dte <= 14 ? `<div style="font-size:10px;color:var(--amber);">Expires in ${dte} day${dte === 1 ? '' : 's'}</div>` : ''}</td>
-      <td>${t.qty}</td><td>${fp(t.entry)}</td>
+      <td>${sold ? `${si.open} of ${t.qty}` : t.qty}</td><td>${fp(t.entry)}</td>
       <td class="open-now" style="${col ? `color:${col};font-weight:700;` : ''}">${fp(px)}</td>
       <td class="open-pnl ${pnl > 0 ? 'jr-pos' : pnl < 0 ? 'jr-neg' : ''}">${pnl == null ? '—' : jrMoney(pnl)}</td>
-      <td class="${pnl > 0 ? 'jr-pos' : pnl < 0 ? 'jr-neg' : ''}">${px == null ? '—' : pc((px / t.entry - 1) * 100)}</td>
+      <td class="${pnl > 0 ? 'jr-pos' : pnl < 0 ? 'jr-neg' : ''}">${pnl == null ? '—' : sold ? pc(pnl / (t.entry * t.qty * si.m) * 100) : pc((px / t.entry - 1) * 100)}</td>
+      <td class="open-real ${si.realized > 0 ? 'jr-pos' : si.realized < 0 ? 'jr-neg' : ''}">${sold ? jrMoney(si.realized) : '—'}</td>
+      <td class="open-openpnl ${openPnl > 0 ? 'jr-pos' : openPnl < 0 ? 'jr-neg' : ''}">${sold ? (openPnl == null ? '—' : jrMoney(openPnl)) : '—'}</td>
       <td>${Math.max(0, jrDaysBetween(t.d, today))}</td>
       <td class="open-stop">${dist(stop)}</td><td class="open-target">${dist(target)}</td>
       <td>${closeBtn}</td></tr>`;
   }).join('');
   return `<div class="jr-card" id="jr-open-card" style="margin-bottom:12px;"><h3>Open positions · ${rows.length}</h3>
-    <div style="overflow-x:auto;"><table class="jr-tbl"><tr><th>Symbol</th><th>Type</th><th>Qty</th><th>Entry</th><th>Now</th><th>P&amp;L $</th><th>P&amp;L %</th><th>Days</th><th>Stop</th><th>Target</th><th></th></tr>${body}
-      <tr><td colspan="5" style="text-align:right;color:var(--text3);">Total unrealized${priced < rows.length ? ` (${priced} of ${rows.length} priced)` : ''}</td><td id="jr-open-total" class="${total > 0 ? 'jr-pos' : total < 0 ? 'jr-neg' : ''}"><b>${priced ? jrMoney(Math.round(total * 100) / 100) : '—'}</b></td><td colspan="5"></td></tr></table></div></div>`;
+    <div style="overflow-x:auto;"><table class="jr-tbl"><tr><th>Symbol</th><th>Type</th><th>Qty</th><th>Entry</th><th>Now</th><th>P&amp;L $</th><th>P&amp;L %</th><th>Realized</th><th>Open P&amp;L</th><th>Days</th><th>Stop</th><th>Target</th><th></th></tr>${body}
+      <tr><td colspan="5" style="text-align:right;color:var(--text3);">Total unrealized${priced < rows.length ? ` (${priced} of ${rows.length} priced)` : ''}</td><td id="jr-open-total" class="${total > 0 ? 'jr-pos' : total < 0 ? 'jr-neg' : ''}"><b>${priced || rows.some(r => (r.sells || []).length) ? jrMoney(Math.round(total * 100) / 100) : '—'}</b></td><td colspan="7"></td></tr></table></div></div>`;
 }
 const jrOpenHtml = () => `<div id="jr-open">${jrOpenInner()}</div>`;
 function jrOpenPaint() { const el = document.getElementById('jr-open'); if (el) el.innerHTML = jrOpenInner(); }
@@ -18704,7 +18775,7 @@ async function jrOpenCardModal(id) {
       <b style="color:var(--cyan);letter-spacing:.5px;font-size:15px;">${jrEsc(sym)}${t.kind === 'option' ? ` ${jrEsc((t.opt_type || '').toUpperCase())} $${jrEsc(t.strike ?? '')}` : ''}</b>
       <span style="color:var(--text3);font-size:11px;">entered ${jrShowMDY(t.d)}</span><span style="flex:1;"></span>
       <button class="jr-btn" onclick="jcOpenFull('${jrEsc(sym)}')" title="Full chart: zoom, drawings, volume">⤢ Full chart</button>
-      ${t.scalp_group ? '' : `<button class="jr-btn" onclick="jrClosePop(${t.id})">Close trade</button>`}
+      ${t.scalp_group ? '' : `<button class="jr-btn" onclick="jrSellPop(${t.id})" title="Sell part of the position">Sell part</button><button class="jr-btn" onclick="jrClosePop(${t.id})">Close trade</button>`}
       <button class="jr-btn" onclick="jrCmClose(false)">✕</button></div>
     <div id="jr-cm-chart" style="height:220px;margin-bottom:8px;"></div>
     <div id="jr-cm-card"></div></div>`;
@@ -18757,8 +18828,12 @@ async function jrCloseSave(id) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < t.d) { showToast('Journal', 'Check the exit date (it cannot be before the entry date)', 'error'); return; }
   if (JR._closing) return; JR._closing = true;
   try {
-    const k = 't' + t.id, e = JR.edit[k] || (JR.edit[k] = jrEditOf(t));
-    e.exit = price; e.exit_date = date; e.exit_time = time || jrNowHM(); e._dirty = true;
+    const k = 't' + t.id, e = JR.edit[k] || (JR.edit[k] = jrEditOf(t)), v0 = jrCardVals(e), si = jrSellInfo(e.sells, v0.qty, v0.entry, e.kind);
+    if (si.list.length && si.open > 0) {   // partial sales exist: Close sells everything that is left at this one price (exit = weighted average of all sales)
+      e.sells = [...si.list.map(s => ({ qty: jrNum(s.qty), price: jrNum(s.price), date: s.date || null, time: s.time || null })), { qty: si.open, price, date, time: time || jrNowHM() }];
+      jrApplySells(e);
+    } else { e.exit = price; e.exit_date = date; e.exit_time = time || jrNowHM(); }
+    e._dirty = true;
     w.remove();
     await jrSaveCard(k);
   } finally { JR._closing = false; }
@@ -19167,11 +19242,12 @@ function jrCardHtml(k, n) {
   return `<div class="jr-card jr-tc ${e.kind}" id="jr-card-${k}">
     <h3>#${n}${e.source === 'sheet' ? ' · <span style="text-transform:none;">imported from your sheet</span>' : ''}${jrCardSwitchHtml(k)}<span style="margin-left:8px;text-transform:none;letter-spacing:0;">${jrBrokerHtml(k)}</span>
       <span class="jr-sp" id="jr-st-${k}" style="text-transform:none;letter-spacing:0;"></span>
+      ${e.id && !e.scalp && jrNum(e.exit) == null && !(JR._cm && JR._cm.k === k) ? `<button class="jr-btn sm" onclick="jrSellPop(${e.id})" title="Sell part of the position: shares sold, price, date, time">Sell part</button>` : ''}
       <button class="jr-btn g sm" onclick="jrSaveCard('${k}')">Save</button>
       <button class="jr-btn sm" onclick="jrCardToggle('${k}')" title="Fold this trade to one line">▾ Collapse</button>
       <button class="jr-btn del sm" onclick="jrDeleteCard('${k}')" title="Delete this trade">✕</button></h3>
     <div class="jr-row">${top}</div>
-    ${e.scalp ? `<div id="jr-rounds-${k}" style="margin-top:6px;">${jrRoundsHtml(k)}</div>` : `<div id="jr-adds-${k}" data-shape="${jrEsc(jrAddsShape(e))}" style="margin-top:6px;">${jrCardAddsHtml(k)}</div>`}
+    ${e.scalp ? `<div id="jr-rounds-${k}" style="margin-top:6px;">${jrRoundsHtml(k)}</div>` : `<div id="jr-adds-${k}" data-shape="${jrEsc(jrAddsShape(e))}" style="margin-top:6px;">${jrCardAddsHtml(k)}</div>`}${e.scalp ? '' : jrSellsHtml(k)}
     <div class="jr-row" style="margin-top:8px;">${mid}</div>
     <div class="jr-row" style="margin-top:10px;align-items:flex-start;">
       <div style="flex:1;min-width:280px;"><div style="font-size:10px;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px;">Rules — tick each rule you kept</div>${rules}</div>
@@ -19434,7 +19510,8 @@ function jrTradeRow(e, v, sym, quick) {
     plan_target: lv.target ?? (e.kind === 'penny' && n(e.plan_target_pct) == null && !e._u_plan_target_pct ? n(e.plan_target) : null),
     broker: e.broker || null, stop_used: e.stop_used || null, opt_type: e.opt_type || null, expiry: e.expiry || null, strike: e.strike ? String(e.strike) : null, stock_entry: n(e.stock_entry),
     setup: e.setup || null, rules: { ...e.rules, ...(ecs ? { expiry: ecs.ok } : {}), ...(jrSizeCheck(v) && (e.rules || {}).size !== 'na' ? { size: jrSizeCheck(v).ok } : {}), ...(e._ovr ? { _ovr: e._ovr } : {}) }, result: quick ? null : v.res, notes: String(e.notes || '').trim() || null,
-    buys: v.buys.length > 1 ? v.buys : null, scalp_group: null, updated_at: new Date().toISOString() };
+    buys: v.buys.length > 1 ? v.buys : null, scalp_group: null, updated_at: new Date().toISOString(),
+    ...(('sells' in e) || (Array.isArray(e.sells) && e.sells.length) ? { sells: Array.isArray(e.sells) && e.sells.length ? e.sells : null } : {}) };   // STEP 290: never sent before the column exists unless a sale is being saved
 }
 async function jrSaveCardDone(k, e, v, sym, wasNew, q) {
   const n = jrNum;
@@ -19444,6 +19521,7 @@ async function jrSaveCardDone(k, e, v, sym, wasNew, q) {
   JR.trades = JR.trades.filter(t => t.id !== saved.id).concat(saved).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.id - b.id);
   delete JR.edit[k];
   JR.edit['t' + saved.id] = jrEditOf(saved);
+  if (e._keepOpen) JR.edit['t' + saved.id]._open = true;   // STEP 290: after "Sell part" the card stays expanded
   await jrTradeToPlan(saved, v.buys, wasNew);
   if (saved.d !== JR.d && JR.tab !== 'open') { showToast(sym, `Trade saved ✓ — moved to its entry date ${jrShowMD(saved.d)}`, 'info'); JR.d = saved.d; }   // closing from Open positions stays on that tab
   else showToast(sym, 'Trade saved ✓', 'info');
