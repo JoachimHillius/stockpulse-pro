@@ -21665,13 +21665,35 @@ const tgEsc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 
 // One Telegram message → one entry per ticker it names.
 function tgParse(m) {
-  const text = String(m.text || ''), lines = text.split('\n'), first = lines[0] || '', out = [];
+  const text = String(m.text || '').replace(/<\/?[a-z][^>]*>/gi, ''), lines = text.split('\n'), first = lines[0] || '', out = [];   // STEP 300: the stored texts are HTML (<b>, <blockquote>) — read them as plain text
   const vol = (s) => { const v = s.match(/Volume today ([\d.,]+[KMB]?)/i) || s.match(/Pre-market volume ([\d.,]+[KMB]?)/i); return v ? tgNum(v[1]) : null; };
   const volPct = (s) => { const v = s.match(/= (\d+)% of yesterday/); return v ? Number(v[1]) : null; };
   const volPrev = (s) => { const v = s.match(/of yesterday's ([\d.,]+[KMB]?)/i); return v ? tgNum(v[1]) : null; };
   if (/^RSI alerts/.test(first)) {
     lines.forEach(l => { const x = l.match(new RegExp(`^([▲▼])\\s+(${TG_SYM})\\s.*\\(price ([\\d.]+)\\)`)); if (x) out.push({ sym: x[2], price: +x[3], type: x[1] === '▲' ? 'RSI high' : 'RSI low', line: l.trim() }); });
     return out;
+  }
+  // STEP 300: runner alerts, strength meters, 50-50 candles and A-B-C-D setups
+  { const price = s => { const q = s.match(/\$([\d.,]+)/); return q ? +q[1].replace(/,/g, '') : null; }, chgOf = s => { const q = s.match(/([+-]\d+(?:\.\d+)?)% (?:today|vs close)/); return q ? +q[1] : null; };
+    const rl = lines.find(l => /RUNNER\b/.test(l)), rx = rl && rl.match(new RegExp(`(🔥+)\\s*RUNNER\\s+(?:[^\\w\\s]+\\s+)*(${TG_SYM})(?![\\w])`, 'u'));
+    if (rx) {   // "🟩🟩 ⏎ 🔥🔥 RUNNER 🚀 ARAY +8% …" / "🟨 ⏎ 🔥🔥 RUNNER GIPR · $0.2750 · +42% today"
+      const sq = (first.match(/^((?:🟩|🟨|🟧|🟥)+)\s*$/u) || [])[1] || null, fire = [...rx[1]].length >= 2 ? 2 : 1;
+      out.push({ sym: rx[2], price: price(rl), chg: chgOf(rl), vol: vol(text), volPct: volPct(text), volPrev: volPrev(text), tier: null, type: fire === 2 ? '🔥🔥 Runner' : '🔥 Runner', runner: fire,
+        meter: sq ? { sq, runner: true } : null, line: rl.trim() });
+      return out;
+    }
+    const mm = first.match(new RegExp(`^((?:🟩|🟨|🟧|🟥)+|🌟+|⬜)\\s+(${TG_SYM})(?![\\w])`, 'u'));
+    if (mm) {   // the Telegram strength meter: MAG 7+ ("🟨🟨 MU +5.8% · $730.34") and the penny ladder ("🟩🟩 TWG $1.88 · +10% from the 4:08 PM runner alert")
+      const mag = /MAG 7\+/.test(text), pace = (text.match(/volume pace ([\d.]+)×/) || text.match(/Volume ([\d.]+)× its/) || [])[1] || null, pc = first.slice(mm[0].length).match(/^\s*([+-]\d+(?:\.\d+)?)%/);
+      out.push({ sym: mm[2], price: price(first), chg: mag && pc ? +pc[1] : pc && !/from the/.test(first) ? +pc[1] : null, move: pc ? +pc[1] : null, vol: vol(text), tier: null, type: mm[1].startsWith('🌟') ? '🌟 Meter' : '🟩 Meter',
+        meter: { sq: mm[1], mag, pace }, line: first.trim() });
+      return out;
+    }
+    const ff = first.match(new RegExp(`^🟠\\s+(${TG_SYM})\\s+—\\s+(50-50 candle|already above the 50-50 high)`, 'u'));
+    if (ff) { const pre = first.match(/in pre-market \(\$([\d.,]+)/), cm = first.match(/· ([+-]\d+(?:\.\d+)?)%/);
+      out.push({ sym: ff[1], price: pre ? +pre[1].replace(/,/g, '') : null, chg: pre && cm ? +cm[1] : null, tierPx: (first.match(/50-50 high \$([\d.,]+)/) || [])[1] ? +first.match(/50-50 high \$([\d.,]+)/)[1].replace(/,/g, '') : null, tier: null, type: ff[2] === '50-50 candle' ? '🟠 50-50' : "🟠 Don't chase", line: first.trim() }); return out; }
+    const ab = first.match(new RegExp(`^(📐|🚀)\\s+(${TG_SYM})\\s+—\\s+(A-B-C-D setup|D breakout)`, 'u'));
+    if (ab) { const q = first.match(/\(\$([\d.,]+) at/); const bs = text.match(/base \$([\d.,]+)/); out.push({ sym: ab[2], price: q ? +q[1].replace(/,/g, '') : null, tierPx: bs ? +bs[1].replace(/,/g, '') : null, chg: null, tier: null, type: ab[3] === 'D breakout' ? '🚀 D breakout' : '📐 A-B-C setup', line: first.trim() }); return out; }
   }
   const emo = [...first][0], type = TG_TYPES[emo] || 'Alert';
   const tier = /SINGLE PATTERN PENNY/.test(first) ? 'penny' : /SINGLE PATTERN LARGE/.test(first) ? 'large' : null;
@@ -21705,6 +21727,7 @@ async function tgLoad(force) {
         if (!data || data.length < 1000) break;
       }
       TG.rows = all; TG.at = Date.now(); TG.err = ''; TG.hist = {};
+      tgLoadStars();
       const { data: vol, error: ve } = await supa.rpc('tg_vol', { p_days: 9 });   // running volume per ticker (fast-scan)
       if (ve) console.warn('[tg_vol]', ve); else { TG.vol = {}; (vol || []).forEach(v => { TG.vol[v.symbol] = v; }); }
     } catch (e) { console.warn('[tg_feed]', e); TG.err = 'Could not load the Telegram alerts'; TG.rows = TG.rows || []; }
@@ -21729,6 +21752,7 @@ function tgGroups() {
     const lp = g.ev.find(e => e.price != null);
     g.price = lp ? lp.price : null;
     if (!g.tier && g.price != null) g.tier = g.price < 10 ? 'penny' : 'large';
+    if (!g.tier) { const tp = g.ev.find(e => e.tierPx != null); if (tp) g.tier = tp.tierPx < 10 ? 'penny' : 'large'; }   // STEP 300: a 50-50 / A-B-C alert carries no live price — its levels pick the tab
     g.n = g.ev.length; g.perDay = days.map(d => g.ev.filter(e => e.d === d).length);
     g.last = g.ev[0]; g.lastDay = g.last.d;
     const dayEv = g.ev.filter(e => e.d === g.lastDay);
@@ -21745,12 +21769,29 @@ function tgGroups() {
     }
     const ch = dayEv.find(e => e.chg != null); g.chg = ch ? ch.chg : null;
     g.types = {}; g.ev.forEach(e => g.types[e.type] = (g.types[e.type] || 0) + 1);
+    // STEP 300: today's latest meter (the squares exactly as sent) + the runner fire; badges for a 50-50 / A-B-C-D alert in the last 2 days
+    const today = days[days.length - 1], recent = new Set(days.slice(-2));
+    const me = g.ev.find(e => e.meter && e.d === today); g.meter = me ? { ...me.meter, at: me.at, chg: me.move ?? me.chg, type: me.type } : null;
+    g.fire = Math.max(0, ...g.ev.filter(e => e.runner && e.d === today).map(e => e.runner));
+    g.b5050 = g.ev.some(e => (e.type === '🟠 50-50' || e.type === "🟠 Don't chase") && recent.has(e.d)); g.babcd = g.ev.some(e => (e.type === '📐 A-B-C setup' || e.type === '🚀 D breakout') && recent.has(e.d));
     return g;
   }).filter(g => g.tier);
   const chg = g => g.chg == null ? -1e9 : g.chg;
   groups.sort((a, b) => (a.lastDay < b.lastDay ? 1 : a.lastDay > b.lastDay ? -1 : 0) || chg(b) - chg(a) || b.n - a.n);   // today first, biggest change on top
   TG._groups = { days, groups };
   return TG._groups;
+}
+// STEP 300: ⭐ = on the Journal Watchlist (Tomorrow lists) or in today's 🔎 Scan top 20 (jr_eod_scan, penny + large). Read once per 10 minutes; a failure just leaves the stars out.
+TG.star = new Map(); TG.starAt = 0;
+async function tgLoadStars() {
+  if (Date.now() - TG.starAt < 600e3) return; TG.starAt = Date.now();
+  try {
+    const star = new Map(), add = (s, why) => { const x = star.get(s) || []; if (!x.includes(why)) x.push(why); star.set(s, x); };
+    if (typeof jrWatchLoad === 'function') { await jrWatchLoad(); const nx = jrNextTD(); (JR.watch || []).filter(w => w.d === nx).forEach(w => add(w.symbol, 'on your Journal Watchlist for ' + jrShowMD(nx))); }
+    const supa = await getSupabaseAsync();
+    for (const k of ['penny', 'large']) { const { data } = await supa.rpc('jr_eod_scan', { p_kind: k, p_n: 20 }); (data || []).forEach(r => add(r.symbol, "in today's 🔎 Scan top 20")); }
+    TG.star = star; if (document.getElementById('page-telegram')?.classList.contains('active')) tgRender();
+  } catch (e) { console.warn('[tg stars]', e && e.message || e); }
 }
 function tgCount(sym) { if (!TG.rows) return 0; const g = tgGroups().groups.find(x => x.sym === sym); return g ? g.n : 0; }
 
@@ -21828,28 +21869,38 @@ function tgRender() {
     || (TG.sort === 'vol' ? vNum(b) - vNum(a) || cNum(b) - cNum(a) : cNum(b) - cNum(a) || vNum(b) - vNum(a)) || b.n - a.n);
   const cnt = t => groups.filter(g => g.tier === t).length;
   const dl = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', timeZone: 'UTC' });
-  const th = (t, a = 'right') => `<th style="padding:6px 8px;text-align:${a};font-size:10px;letter-spacing:.5px;color:#c0c8d4;font-weight:700;white-space:nowrap;border-bottom:1px solid var(--border2);">${t}</th>`;
-  const td = (h, a = 'right', x = '') => `<td style="padding:6px 8px;text-align:${a};white-space:nowrap;border-bottom:1px solid var(--border);${x}">${h}</td>`;
+  const th = (t, a = 'right', x = '') => `<th style="padding:6px 6px;text-align:${a};font-size:10px;letter-spacing:.5px;color:#c0c8d4;font-weight:700;white-space:nowrap;border-bottom:1px solid var(--border2);${x}">${t}</th>`;
+  const td = (h, a = 'right', x = '') => `<td style="padding:6px 5px;text-align:${a};white-space:nowrap;border-bottom:1px solid var(--border);${x}">${h}</td>`;
+  const thDay = d => `<th title="${dl(d)}" style="padding:6px 1px;width:1%;font-size:10px;letter-spacing:.5px;color:#c0c8d4;font-weight:700;white-space:nowrap;border-bottom:1px solid var(--border2);vertical-align:bottom;"><span class="tg-dayh" style="writing-mode:vertical-rl;transform:rotate(180deg);display:inline-block;">${dl(d)}</span></th>`;
+  const meterCell = g => {   // today's latest meter exactly as on Telegram + 🔥🔥 / 🔥 for runners
+    const m = g.meter, fire = g.fire ? (g.fire >= 2 ? '🔥🔥' : '🔥') : '';
+    if (!m && !fire) return '';
+    const n = m ? [...m.sq.replace(/⬜/g, '·')].length : 0, star = m && m.sq.startsWith('🌟'), up = m ? !/🟧|🟥/.test(m.sq) : null, strong = m ? /🟩|🟥/.test(m.sq) : null;
+    const tip = [m ? (star ? 'Beyond its top-5% day' : m.sq.startsWith('⬜') ? 'Flat' : `Level ${n} ${up ? 'up' : 'down'}`) : '', m && m.chg != null ? (m.chg > 0 ? '+' : '') + m.chg + '%' : '', m && m.pace ? `volume pace ${m.pace}× (${strong ? 'strong, ≥ 1×' : 'weak, < 1×'})` : m && !star && !m.sq.startsWith('⬜') ? (strong ? 'strong volume' : 'weak volume') : '',
+      g.fire ? (g.fire >= 2 ? '🔥🔥 runner' : '🔥 runner') : '', m ? 'at ' + tgTime(m.at) : ''].filter(Boolean).join(' · ');
+    return `<span class="tg-meter" title="${tgEsc(tip)}" style="letter-spacing:-1px;">${m ? tgEsc(m.sq) : ''}${fire ? `<span style="letter-spacing:0;margin-left:${m ? 3 : 0}px;">${fire}</span>` : ''}</span>`;
+  };
   const pct = v => v == null ? '—' : `<span style="color:${v >= 0 ? 'var(--green)' : 'var(--red)'};">${v > 0 ? '+' : ''}${v}%</span>`;
   const money = v => v == null ? '—' : '$' + (v < 1 ? v.toFixed(4) : v.toFixed(2));
   const maxN = Math.max(1, ...list.map(g => Math.max(...g.perDay)));
   const body = list.map(g => {
-    const bars = g.perDay.map((n, i) => `<td style="padding:6px 4px;text-align:center;border-bottom:1px solid var(--border);"><div title="${dl(days[i])}: ${n} alert${n === 1 ? '' : 's'}" style="display:inline-flex;flex-direction:column;align-items:center;gap:2px;"><span style="width:16px;height:${n ? 4 + Math.round(n / maxN * 18) : 2}px;background:${n ? 'var(--cyan)' : 'var(--border2)'};border-radius:2px;"></span><span style="font-size:10px;color:${n ? 'var(--text)' : '#5a708a'};">${n || '·'}</span></div></td>`).join('');
+    const bars = g.perDay.map((n, i) => `<td style="padding:6px 1px;width:1%;text-align:center;border-bottom:1px solid var(--border);"><div title="${dl(days[i])}: ${n} alert${n === 1 ? '' : 's'}" style="display:inline-flex;flex-direction:column;align-items:center;gap:2px;"><span style="width:16px;height:${n ? 4 + Math.round(n / maxN * 18) : 2}px;background:${n ? 'var(--cyan)' : 'var(--border2)'};border-radius:2px;"></span><span style="font-size:10px;color:${n ? 'var(--text)' : '#5a708a'};">${n || '·'}</span></div></td>`).join('');
     const vol = g.volNow == null ? '—' : `<b>${tgVol(g.volNow)}</b>${g.volAt ? ` <span style="font-size:10px;color:#8090a0;">at ${tgTime(g.volAt)}</span>` : ''}${g.volPrev != null ? ` <span style="color:#8090a0;" title="Yesterday's full-day volume">· yesterday ${tgVol(g.volPrev)}</span>` : ''}${g.volPct != null ? `<div style="font-size:10px;color:${g.volPct >= 100 ? 'var(--green)' : g.volPct >= 50 ? 'var(--amber)' : '#8090a0'};">${g.volPct}% of yesterday</div>` : g.volSplit && g.volSplit.length ? `<div style="font-size:10px;color:#8090a0;">${g.volSplit.map(x => `${x[0]} ${tgVol(Number(x[1]))}`).join(' · ')}</div>` : ''}`;
-    const types = Object.entries(g.types).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<span style="font-size:10px;padding:1px 6px;border:1px solid var(--border2);border-radius:9px;margin-right:3px;">${t} ${n}</span>`).join('');
+    const types = Object.entries(g.types).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<span style="display:inline-block;white-space:nowrap;font-size:10px;padding:1px 6px;border:1px solid var(--border2);border-radius:9px;margin:1px 3px 1px 0;">${t} ${n}</span>`).join('');
     const open = TG.open === g.sym;
-    const tl = open ? `<tr><td colspan="${9 + days.length}" style="padding:4px 10px 12px 30px;border-bottom:1px solid var(--border2);background:rgba(0,212,255,.04);">
+    const tl = open ? `<tr><td colspan="${10 + days.length}" style="padding:4px 10px 12px 30px;border-bottom:1px solid var(--border2);background:rgba(0,212,255,.04);">
       <div style="padding:6px 0 8px;border-bottom:1px solid var(--border2);margin-bottom:4px;white-space:normal;">${TI[g.sym] ? tiHtml(TI[g.sym].d) : '<div style="font-size:11px;color:#8090a0;">Company info · loading…</div>'}</div>
       ${(() => { const h = TG.hist[g.sym]; if (!h) return '<div style="font-size:11px;color:#8090a0;padding:4px 0;">Loading volume…</div>'; if (!h.length) return '';
         return `<div style="font-size:11px;padding:6px 0 8px;"><span style="color:#c0c8d4;font-weight:700;letter-spacing:.5px;font-size:10px;">VOLUME BUILD-UP ${dl(tgDate(h[0].at))}:</span> ${h.map((x, i) => `<span style="white-space:nowrap;">${i ? '<span style="color:#5a708a;"> → </span>' : ''}<b>${tgVol(Number(x.today_vol))}</b> <span style="color:#8090a0;">${tgTime(x.at)}</span></span>`).join('')}</div>`; })()}
       <table style="border-collapse:collapse;font-size:11.5px;width:100%;"><tr>${['When', 'Alert', 'Price', 'Chg today', 'Volume today', 'Message'].map((t, i) => th(t, i > 1 && i < 5 ? 'right' : 'left')).join('')}</tr>
       ${g.ev.map(e => `<tr>${td(`${dl(e.d)} · ${tgTime(e.at)}`, 'left')}${td(e.type, 'left')}${td(money(e.price))}${td(pct(e.chg))}${td(e.vol == null ? '—' : tgVol(e.vol) + (e.volPct != null ? ` <span style="color:#8090a0;">(${e.volPct}%)</span>` : ''))}${td(tgEsc(e.line), 'left', 'white-space:normal;color:#a8b8c8;')}</tr>`).join('')}</table></td></tr>` : '';
     return `<tr onclick="tgToggle('${g.sym}')" style="cursor:pointer;${open ? 'background:rgba(0,212,255,.06);' : ''}">
-      ${td(`<span style="color:#8090a0;">${open ? '▾' : '▸'}</span> <b style="color:var(--text);font-size:13px;">${g.sym}</b>${tgOnWl(g.sym) ? '' : ` <button class="fbtn" onclick="event.stopPropagation();tgAddWl('${g.sym}')" title="Not on your Watchlist yet — add it" style="padding:0 6px;font-size:11px;line-height:16px;color:var(--green);border-color:var(--green);">+ Add</button>`}${TG.q ? ` <span style="font-size:9.5px;color:#8090a0;">${g.tier === 'penny' ? 'PENNY' : 'LARGE'}</span>` : ''}`, 'left')}
+      ${td(`<span style="color:#8090a0;">${open ? '▾' : '▸'}</span> <b style="color:var(--text);font-size:13px;">${g.sym}</b>${g.b5050 ? ' <span title="A 50-50 candle / don\'t-chase alert in the last 2 days — a watch-out" style="font-size:11px;">🟠</span>' : ''}${g.babcd ? ' <span title="An A-B-C-D setup / D breakout alert in the last 2 days" style="font-size:11px;">📐</span>' : ''}${TG.star.get(g.sym) ? ` <span title="${tgEsc(TG.star.get(g.sym).join(' · '))}" style="font-size:11px;">⭐</span>` : ''}${tgOnWl(g.sym) ? '' : ` <button class="fbtn" onclick="event.stopPropagation();tgAddWl('${g.sym}')" title="Not on your Watchlist yet — add it" style="padding:0 6px;font-size:11px;line-height:16px;color:var(--green);border-color:var(--green);">+ Add</button>`}${TG.q ? ` <span style="font-size:9.5px;color:#8090a0;">${g.tier === 'penny' ? 'PENNY' : 'LARGE'}</span>` : ''}`, 'left')}
+      ${td(meterCell(g), 'left', 'padding:6px 4px;')}
       ${td(`<b style="font-size:15px;color:var(--cyan);">${g.n}</b>`)}${bars}
-      ${td(money(g.price))}${td(pct(g.chg))}${td(vol)}
-      ${td(`${tgTime(g.last.at)}<div style="font-size:10px;color:#8090a0;">${dl(g.lastDay)} · ${g.last.type}</div>`)}
-      ${td(types, 'left', 'white-space:normal;')}</tr>${tl}`;
+      ${td(money(g.price), 'right', 'padding:6px 4px;')}${td(pct(g.chg), 'right', 'padding:6px 4px;')}${td(vol, 'right', 'padding:6px 4px;')}
+      ${td(`${tgTime(g.last.at)}<div style="font-size:10px;color:#8090a0;">${dl(g.lastDay)} · ${g.last.type}</div>`, 'right', 'padding:6px 4px;')}
+      ${td(types, 'left', 'white-space:normal;max-width:230px;min-width:130px;')}</tr>${tl}`;
   }).join('');
   const tab = (t, l) => `<button class="fbtn${TG.tier === t && !TG.q ? ' active' : ''}" onclick="TG.q='';tgSetTier('${t}')">${l} <span style="color:#8090a0;">(${cnt(t)})</span></button>`;
   const upd = TG.at ? new Date(TG.at).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '';
@@ -21870,8 +21921,8 @@ function tgRender() {
     </div>
     <div style="font-size:10.5px;color:#8090a0;margin-bottom:8px;">Every alert sent to your Telegram, one row per ticker — today's tickers first, sorted by your choice: biggest change or highest volume today (then earlier days). Click a row for its full alert timeline and volume build-up. Volume today = the scanner's running volume (first → latest reading, with the time of the latest).</div>
     <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;">
-      <thead><tr>${th('TICKER', 'left')}${th('ALERTS')}${days.map(d => th(dl(d), 'center')).join('')}${th('PRICE')}${th('CHG TODAY')}${th('VOLUME TODAY')}${th('LAST ALERT')}${th('ALERT TYPES', 'left')}</tr></thead>
-      <tbody>${body || `<tr><td colspan="${8 + days.length}" style="padding:24px;text-align:center;color:#8090a0;">${!TG.rows ? 'Loading…' : TG.q ? `No Telegram alerts for "${tgEsc(TG.q)}" in the last 5 trading days — <a href="#" onclick="tgSearch('');return false;" style="color:var(--cyan);">back to the full list</a>` : 'No alerts in the last 5 trading days'}</td></tr>`}</tbody>
+      <thead><tr>${th('TICKER', 'left')}${th('METER', 'left', 'padding:6px 4px;')}${th('ALERTS')}${days.map(thDay).join('')}${th('PRICE', 'right', 'padding:6px 4px;')}${th('CHG TODAY', 'right', 'padding:6px 4px;')}${th('VOLUME TODAY', 'right', 'padding:6px 4px;')}${th('LAST ALERT', 'right', 'padding:6px 4px;')}${th('ALERT TYPES', 'left')}</tr></thead>
+      <tbody>${body || `<tr><td colspan="${9 + days.length}" style="padding:24px;text-align:center;color:#8090a0;">${!TG.rows ? 'Loading…' : TG.q ? `No Telegram alerts for "${tgEsc(TG.q)}" in the last 5 trading days — <a href="#" onclick="tgSearch('');return false;" style="color:var(--cyan);">back to the full list</a>` : 'No alerts in the last 5 trading days'}</td></tr>`}</tbody>
     </table></div></div>`;
   if (typing) { const el = document.getElementById('tg-q'); if (el) { el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n); } catch (e) {} } }
 }
