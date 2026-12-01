@@ -1,3 +1,4 @@
+-- ALREADY APPLIED — do not run again (DELETEs not run).
 -- STEP 294 — RECORD-ONLY: written, NOT applied. Run it in the Supabase SQL editor after you have read it, then tell me and I will mark it applied.
 -- "50-50 candle after a run" watch alert + holiday-safe price history.
 -- No keys or tokens are stored in this file: the Telegram flush reads the key at run time from an existing function, exactly as eod_scan_tg does

@@ -21979,7 +21979,19 @@ async function jcDraw(el, sym, tf, yrs, big) {
   // support / resistance
   jcLevels(sym).then(v => { H.lv = v; if (H.alive) { jcSrApply(H); jcPatApply(H); } }).catch(e => { console.warn('[chart s/r]', e); if (H.alive) jcPatApply(H); });
   if (big) { jcPatApply(H); jcFiftyLoad(H); ch.subscribeCrosshairMove(p => jcFiftyTip(H, p));
-    ch.subscribeClick(p => { if (JC.tool || !p || p.time == null) return; const o = H.patBy && H.patBy.get(typeof p.time === 'object' ? JSON.stringify(p.time) : p.time);
+    // phone: the chart sends a click for the first tap only (later taps just leave its touch-tracking mode), so read the tapped candle from the touch itself.
+    // A new press clears the label; a short tap (no drag) shows it again if that candle is a 50-50.
+    let tapAt = null;
+    top.addEventListener('pointerdown', e => { const t = top.querySelector('.jc-5050'); if (t) t.style.display = 'none'; tapAt = e.pointerType === 'touch' ? { x: e.clientX, y: e.clientY } : null; });
+    top.addEventListener('pointerup', e => {
+      if (e.pointerType !== 'touch' || !tapAt || JC.tool || Math.hypot(e.clientX - tapAt.x, e.clientY - tapAt.y) > 8) return;
+      const r = top.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, t = ch.timeScale().coordinateToTime(x);
+      if (t == null) return;
+      const key = typeof t === 'object' ? `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}` : t, i = H.rows.findIndex(c => c.time === key);   // a fingertip is wider than a candle: the 50-50 candle within 1 bar counts
+      const hit = [i, i - 1, i + 1].map(k => H.rows[k] && H.rows[k].time).find(k => k && H.f5050 && H.f5050.has(k));
+      jcFiftyTip(H, { time: hit || key, point: { x, y } }); });
+    ch.subscribeClick(p => { if (JC.tool || !p || p.time == null) return; jcFiftyTip(H, p);   // a phone tap is a click, not a crosshair move
+      const o = H.patBy && H.patBy.get(typeof p.time === 'object' ? JSON.stringify(p.time) : p.time);
       if (o) jcPatCard(H, o, p.point ? p.point.x : 0); else document.getElementById('jc-patcard')?.remove(); }); }
   if (big) {
     // hover read-out
