@@ -18618,6 +18618,10 @@ function jrDayTrades(d) { return JR.trades.filter(t => t.d === d); }
 // jr_trades.sells = [{ qty, price, date, time }]. qty / entry stay the TOTAL bought and the average of all buys; shares still open = qty − Σ sold.
 // Each sale's P&L = (price − average entry) × qty (×100 for options) — so when the last share is sold the sum of the sales equals the generated pnl:
 // exit = quantity-weighted average of all sell prices, exit date / time = the last sale.
+function jrBuyField(e, k, field) {   // STEP 292: with several buys SHARES / ENTRY are the total and the weighted average (read-only); the lots are edited in BUYS
+  const nb = jrCardBuys(e).length, multi = nb > 1 && !e.scalp, v = multi ? jrCardVals(e) : null;
+  return { multi, val: multi ? (field === 'qty' ? v.qty : jrPx2(v.entry)) : null, id: `jr-f-${k}-${field}`, note: multi ? (field === 'qty' ? `total of ${nb} buys` : `average of ${nb} buys`) : '' };
+}
 const jrAvgFmt = x => { let s = Number(x).toFixed(4).replace(/0+$/, ''); if ((s.split('.')[1] || '').length < 2) s = Number(x).toFixed(2); return '$' + s; };   // 1.608 · 0.71 · 2.00
 const jrSaleWhen = (d, t) => { const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']; if (!d) return ''; const [, m, day] = String(d).split('-').map(Number); return `${MON[m - 1]} ${day}${t ? ' ' + String(t).slice(0, 5).replace(/^0/, '') : ''}`; };   // Dec 1 9:45
 // STEP 291: the card's top line — total shares / contracts and the average price of all buys
@@ -19210,7 +19214,8 @@ function jrCardHtml(k, n) {
   const e = JR.edit[k], P = e.kind === 'penny';
   if (!e._open) return jrCardQuickHtml(k, n);
   const PX = ['entry', 'exit', 'stock_entry', 'plan_target', 'plan_entry', 'plan_stop'];
-  const f = (field, label, type = 'number', ph = '', extra = '') => `<div class="jr-f" ${extra}><label>${label}</label><input type="${type}" ${type === 'number' ? 'step="any"' : ''} value="${jrEsc(PX.includes(field) ? jrPx2(e[field]) : (e[field] ?? ''))}" placeholder="${ph}" oninput="jrSet('${k}','${field}',this.value)"${PX.includes(field) ? ` onblur="jrPxBlur(this,'${k}','${field}')"` : ''}></div>`;
+  const f = (field, label, type = 'number', ph = '', extra = '') => { const bf = field === 'qty' || field === 'entry' ? jrBuyField(e, k, field) : null;
+    return `<div class="jr-f" ${extra}><label>${label}</label><input ${bf ? `id="${bf.id}"` : ''} type="${type}" ${type === 'number' ? 'step="any"' : ''} value="${jrEsc(bf && bf.multi ? bf.val : PX.includes(field) ? jrPx2(e[field]) : (e[field] ?? ''))}" placeholder="${ph}" ${bf && bf.multi ? 'readonly tabindex="-1" style="opacity:.75;" title="Total of all buys — change the lots in BUYS below"' : ''} oninput="jrSet('${k}','${field}',this.value)"${PX.includes(field) ? ` onblur="jrPxBlur(this,'${k}','${field}')"` : ''}>${bf ? `<div id="jr-fn-${k}-${field}" style="font-size:9.5px;color:var(--text3);margin-top:2px;">${bf.note}</div>` : ''}</div>`; };
   const ec = jrExpiryCheck({ ...e, exit: jrNum(e.exit) });
   const naOk = rk => (JR_NA[e.kind] || []).includes(rk), anyNa = (JR_NA[e.kind] || []).length > 0;
   const na = rk => naOk(rk) ? jrNaBox(e.rules[rk] === 'na', `jrRule('${k}','${rk}',this.checked?'na':false)`) : anyNa ? JR_NA_SP : '';   // ✓ | N/A | rule
@@ -19269,7 +19274,7 @@ function jrCardHtml(k, n) {
 function jrCardQuickHtml(k, n) {   // the one-line card
   const e = JR.edit[k], P = e.kind === 'penny';
   const f = (field, ph, w) => `<div class="jr-f" style="flex:none;"><label>${{ qty: P ? 'Shares' : 'Contracts', entry: P ? 'Entry' : 'Premium in $', exit: P ? 'Exit' : 'Premium out $' }[field]}</label>
-    <input type="number" step="any" style="width:${w}px;" value="${jrEsc(field === 'qty' ? (e[field] ?? '') : jrPx2(e[field]))}" placeholder="${ph}" oninput="jrSet('${k}','${field}',this.value)"${field !== 'qty' ? ` onblur="jrPxBlur(this,'${k}','${field}')"` : ''}></div>`;
+    ${(() => { const bf = field === 'qty' || field === 'entry' ? jrBuyField(e, k, field) : null; return `<input ${bf ? `id="${bf.id}"` : ''} type="number" step="any" style="width:${w}px;${bf && bf.multi ? 'opacity:.75;' : ''}" ${bf && bf.multi ? `readonly tabindex="-1" title="${bf.note} — expand the card to change the lots"` : ''} value="${jrEsc(bf && bf.multi ? bf.val : field === 'qty' ? (e[field] ?? '') : jrPx2(e[field]))}" placeholder="${ph}" oninput="jrSet('${k}','${field}',this.value)"${field !== 'qty' ? ` onblur="jrPxBlur(this,'${k}','${field}')"` : ''}>${bf && bf.note ? `<div id="jr-fn-${k}-${field}" style="font-size:9.5px;color:var(--text3);margin-top:2px;">${bf.note}</div>` : ''}`; })()}</div>`;
   const sym = `<div class="jr-f" style="flex:none;width:86px;"><label>Ticker</label><input id="jr-sym-${k}" type="text" autocomplete="off" value="${jrEsc(e.symbol)}" placeholder="type A…"
      style="text-transform:uppercase;font-weight:700;" oninput="jrSymInput('${k}',this.value)" onkeydown="jrSymKey(event,'${k}')" onblur="setTimeout(()=>jrSymClose('${k}'),180)"><div class="jr-dd" id="jr-dd-${k}" style="display:none;"></div></div>`;
   const filledAdds = (e.adds || []).some(a => a && jrNum(a.qty) && jrNum(a.price) != null);
@@ -19301,7 +19306,12 @@ function jrCardAddsHtml(k, noBlank) {
   const full = a => a && jrNum(a.qty) && jrNum(a.price) != null, show = noBlank ? adds.filter(full) : adds.length < 5 && (!adds.length || full(adds[adds.length - 1])) ? adds.concat([{}]) : adds;   // STEP 289: a half-filled line stays (it used to vanish after typing the qty)
   const v = jrCardVals(e), pxf = x => x == null ? '—' : '$' + (x < 1 ? Number(x).toFixed(4) : Number(x).toFixed(2));
   const inp = (i, f, val, ph) => `<input type="number" step="any" value="${jrEsc(val == null ? '' : val)}" placeholder="${ph}" style="width:90px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" onchange="jrCardAddSet('${k}',${i},'${f}',this.value)">`;
-  const lot1 = jrNum(e.qty) && jrNum(e.entry) != null ? `<div style="font-size:11.5px;"><span style="width:78px;display:inline-block;color:var(--text2);">Buy 1</span> <b>${jrNum(e.qty)}</b> @ ${jrAvgFmt(jrNum(e.entry))} <span style="color:var(--text2);">· $${(jrNum(e.qty) * jrNum(e.entry) * mult).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span></div>` : '';
+  const cost1 = x => `· $${(jrNum(e.qty) * jrNum(e.entry) * mult).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  const inp1 = (f, val, ph) => `<input type="number" step="any" value="${jrEsc(val == null ? '' : val)}" placeholder="${ph}" style="width:90px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" oninput="jrSet('${k}','${f}',this.value)">`;
+  const lot1 = v.multi
+    ? `<div style="display:flex;gap:8px;align-items:center;font-size:11.5px;"><span style="width:78px;color:var(--text2);">Buy 1</span>${inp1('qty', e.qty, unit)}<span style="color:var(--text3);">@</span>${inp1('entry', e.entry, P ? 'price' : 'premium')}
+        <span id="jr-b1c-${k}" style="color:var(--text2);">${jrNum(e.qty) && jrNum(e.entry) != null ? cost1() : ''}</span><button class="jr-btn del sm" onclick="jrCardBuy1Del('${k}')" title="Remove this buy (the next lot becomes Buy 1)">✕</button></div>`
+    : jrNum(e.qty) && jrNum(e.entry) != null ? `<div style="font-size:11.5px;"><span style="width:78px;display:inline-block;color:var(--text2);">Buy 1</span> <b>${jrNum(e.qty)}</b> @ ${jrAvgFmt(jrNum(e.entry))} <span style="color:var(--text2);">${cost1()}</span></div>` : '';
   return `<div style="display:flex;flex-direction:column;gap:4px;padding:6px 8px;border:1px dashed var(--border2);border-radius:6px;background:rgba(0,212,255,.035);">
     ${noBlank ? '' : `<div style="font-weight:700;color:var(--cyan);letter-spacing:.5px;font-size:10.5px;">BUYS</div>${lot1}`}
     ${show.map((a, i) => `<div style="display:flex;gap:8px;align-items:center;font-size:11.5px;"><span style="width:78px;color:var(--text2);">${full(a) ? '' : '+ '}Add-on ${i + 1}</span>
@@ -19322,6 +19332,12 @@ function jrCardAddSet(k, i, f, val) {
 }
 document.addEventListener('keydown', ev => { if (ev.key === 'Tab' && !ev.shiftKey) JR._tabAt = Date.now(); }, true);   // STEP 289: tells the add-on box the change came from Tab
 const jrAddsShape = e => { const a = Array.isArray(e.adds) ? e.adds : []; return `${jrNum(e.qty)}|${jrNum(e.entry)}|${e._open ? 1 : 0}|` + a.filter(x => x && jrNum(x.qty) && jrNum(x.price) != null).map(x => `${jrNum(x.qty)}@${jrNum(x.price)}`).join(','); };   // STEP 289: only FULL lines count, so typing into a half-filled line never redraws the box
+function jrCardBuy1Del(k) {   // STEP 292: Buy 1 can go only while another lot exists; that lot becomes Buy 1
+  const e = JR.edit[k]; if (!e) return;
+  const adds = Array.isArray(e.adds) ? e.adds : [], i = adds.findIndex(a => a && jrNum(a.qty) && jrNum(a.price) != null); if (i < 0) return;
+  e.qty = jrNum(adds[i].qty); e.entry = jrNum(adds[i].price); e.adds = adds.filter((_, n) => n !== i); e._dirty = true;
+  jrCardAddsRedraw(k); jrRefreshCard(k); jrMarkDirty(k);
+}
 function jrCardAddDel(k, i) { const e = JR.edit[k]; if (!e) return; e.adds = (e.adds || []).filter((_, n) => n !== i); e._dirty = true; jrCardAddsRedraw(k); jrRefreshCard(k); jrMarkDirty(k); }
 function jrCardAddsRedraw(k, nextLine) {   // redraw now (a filled line opens the next one) and keep the cursor where it was; nextLine = the line whose quantity box should get the cursor
   const ab = document.getElementById('jr-adds-' + k); if (!ab) return;
@@ -19390,6 +19406,15 @@ function jrRefreshCard(k) {
   if (ab && ab.dataset.shape !== shp && !ab.contains(document.activeElement)) { ab.innerHTML = jrCardAddsHtml(k, !e._open); ab.dataset.shape = shp; }   // STEP 289
   ['entry_time', 'exit_time'].forEach(tf => { const el = document.getElementById(`jr-tm-${k}-${tf}`); if (el && el !== document.activeElement) el.value = e[tf] ? String(e[tf]).slice(0, 5) : ''; });
   const te = document.getElementById('jr-total-' + k); if (te) te.innerHTML = jrTotalInner(e);   // STEP 291
+  ['qty', 'entry'].forEach(fd => {   // STEP 292: SHARES / ENTRY = total / average while there are several buys, editable again with one
+    const bf = jrBuyField(e, k, fd), el = document.getElementById(bf.id), nt = document.getElementById(`jr-fn-${k}-${fd}`);
+    if (el) {
+      if (bf.multi) { el.readOnly = true; el.tabIndex = -1; el.style.opacity = '.75'; el.value = bf.val; }
+      else if (el.readOnly) { el.readOnly = false; el.tabIndex = 0; el.style.opacity = ''; el.value = fd === 'qty' ? (e.qty ?? '') : jrPx2(e.entry); }
+    }
+    if (nt) nt.textContent = bf.note;
+  });
+  const c1 = document.getElementById('jr-b1c-' + k); if (c1) c1.textContent = jrNum(e.qty) && jrNum(e.entry) != null ? `· $${(jrNum(e.qty) * jrNum(e.entry) * (e.kind === 'option' ? 100 : 1)).toLocaleString('en-US', { maximumFractionDigits: 2 })}` : '';
   const pe = document.getElementById('jr-pnl-' + k);
   if (pe) { pe.textContent = jrMoney(v.pnl); pe.className = 'jr-auto ' + (v.pnl > 0 ? 'jr-pos' : v.pnl < 0 ? 'jr-neg' : ''); }
   const lv = jrPlanLevels({ ...e, entry: v.entry, qty: v.qty }), px = x => x == null ? '—' : '$' + (x < 1 ? x.toFixed(4) : x.toFixed(2));
