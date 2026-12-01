@@ -18584,6 +18584,7 @@ function jrRender() {
     <input type="date" value="${JR.d}" onchange="jrSetDate(this.value)" style="background:var(--bg3);border:1px solid var(--border2);border-radius:5px;color:var(--text);padding:4px 7px;font-family:inherit;">
     <button class="jr-btn g" onclick="jrNewCard('penny')">+ Stock trade</button><button class="jr-btn" style="border-color:var(--orange);color:var(--orange);" onclick="jrNewCard('option')">+ Options trade</button>
     <button class="jr-btn" onclick="jrCardAll(true)" title="Open every trade of this day">▸ Expand all</button><button class="jr-btn" onclick="jrCardAll(false)" title="Fold every trade to one line">▾ Collapse all</button><button class="jr-btn g" id="jr-saveall" onclick="jrSaveAll()" style="display:none;">Save all</button>` : JR.tab === 'plan' || JR.tab === 'watch' ? '' : '<span class="jr-sp"></span>'}<button class="jr-btn" onclick="jrDlMenu(this)">⬇ Download PDF ▾</button></div>${body}</div>${rest}`;  if (JR.tab === 'today') { Object.keys(JR.edit).forEach(jrRefreshCard); jrSaveAllBtn(); }
+  if (JR._cm) jrCmPaint();   // STEP 288: the open card window follows every change
   if (JR.tab === 'analytics') setTimeout(jrAnCharts, 0); else if (JR.charts && JR.charts.length) { JR.charts.forEach(c => { try { c.destroy(); } catch (_) { } }); JR.charts = []; }
 }
 function jrSetDate(d) {
@@ -18642,8 +18643,9 @@ function jrOpenInner() {
     const dte = opt && t.expiry ? jrDaysBetween(today, String(t.expiry).slice(0, 10)) : null;
     const type = opt ? `${jrEsc((t.opt_type || 'option').toUpperCase())} $${jrEsc(t.strike ?? '')} · ${t.expiry ? jrShowMDY(String(t.expiry).slice(0, 10)) : ''}` : 'Stock';
     const dist = lvl => lvl == null ? '—' : `${fp(lvl)}${px != null ? ` <span style="color:var(--text3);">(${pc((lvl / px - 1) * 100)})</span>` : ''}`;
-    const closeBtn = t.scalp_group ? `<button class="jr-btn" onclick="jrOpenGo(${t.id})" title="Scalping rounds are closed on their card">Open card</button>` : `<button class="jr-btn" onclick="jrClosePop(${t.id})">Close</button>`;
-    return `<tr data-open-id="${t.id}" style="${hitStop ? 'background:rgba(255,80,80,.10);' : hitTarget ? 'background:rgba(34,197,94,.10);' : ''}">
+    const closeBtn = t.scalp_group ? `<button class="jr-btn" onclick="event.stopPropagation();jrOpenCardModal(${t.id})" title="Scalping rounds are closed on their card">Open card</button>`
+      : `<button class="jr-btn" onclick="event.stopPropagation();jrOpenCardModal(${t.id})" title="Full trade card: plan, rules, buys, notes, chart">Open</button> <button class="jr-btn" onclick="event.stopPropagation();jrClosePop(${t.id})">Close</button>`;
+    return `<tr data-open-id="${t.id}" onclick="jrOpenCardModal(${t.id})" title="Open the full trade card" style="cursor:pointer;${hitStop ? 'background:rgba(255,80,80,.10);' : hitTarget ? 'background:rgba(34,197,94,.10);' : ''}">
       <td><b>${jrEsc(String(t.symbol).toUpperCase())}</b></td>
       <td>${type}${dte != null && dte >= 0 && dte <= 14 ? `<div style="font-size:10px;color:var(--amber);">Expires in ${dte} day${dte === 1 ? '' : 's'}</div>` : ''}</td>
       <td>${t.qty}</td><td>${fp(t.entry)}</td>
@@ -18683,7 +18685,51 @@ if (!JR._openTimer) { JR._openTimer = setInterval(() => {
   const opt = Date.now() - (JR._optAt || 0) >= 14.5 * 60e3; if (opt) JR._optAt = Date.now();
   jrOpenRefresh(opt);
 }, 5 * 60e3); }
-function jrOpenGo(id) { const t = (JR.trades || []).find(x => x.id === id); if (!t) return; JR.d = t.d; JR.tab = 'today'; jrRender(); }
+// STEP 288 — the full trade card (the same card as on Today) in a window over the Open positions tab, for a trade of any day.
+// The Today date never changes; notes and every field save with the card's own Save. When the trade is closed (exit saved) the window closes and the row leaves the list.
+function jrCmKey(t) {
+  if (t.scalp_group) { const gk = 'g' + t.scalp_group; if (!JR.edit[gk]) JR.edit[gk] = jrScalpEditOf(JR.trades.filter(x => x.scalp_group === t.scalp_group)); return gk; }
+  const k = 't' + t.id; if (!JR.edit[k]) JR.edit[k] = jrEditOf(t); return k;
+}
+async function jrOpenCardModal(id) {
+  const t = (JR.trades || []).find(x => x.id === id); if (!t) return;
+  jrCmClose(true);
+  const k = jrCmKey(t), sym = String(t.symbol).toUpperCase();
+  JR._cm = { k, id, group: t.scalp_group || null, sym, chart: null };
+  const w = document.createElement('div'); w.id = 'jr-cm';
+  w.style.cssText = 'position:fixed;inset:0;z-index:9300;background:rgba(0,0,0,.55);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:12px;';
+  w.onclick = ev => { if (ev.target === w) jrCmClose(false); };
+  w.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--cyan);border-radius:10px;width:min(1100px,100%);padding:12px 14px;">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+      <b style="color:var(--cyan);letter-spacing:.5px;font-size:15px;">${jrEsc(sym)}${t.kind === 'option' ? ` ${jrEsc((t.opt_type || '').toUpperCase())} $${jrEsc(t.strike ?? '')}` : ''}</b>
+      <span style="color:var(--text3);font-size:11px;">entered ${jrShowMDY(t.d)}</span><span style="flex:1;"></span>
+      <button class="jr-btn" onclick="jcOpenFull('${jrEsc(sym)}')" title="Full chart: zoom, drawings, volume">⤢ Full chart</button>
+      ${t.scalp_group ? '' : `<button class="jr-btn" onclick="jrClosePop(${t.id})">Close trade</button>`}
+      <button class="jr-btn" onclick="jrCmClose(false)">✕</button></div>
+    <div id="jr-cm-chart" style="height:220px;margin-bottom:8px;"></div>
+    <div id="jr-cm-card"></div></div>`;
+  document.body.appendChild(w);
+  jrCmPaint();
+  try { JR._cm.chart = await jcDraw(document.getElementById('jr-cm-chart'), sym, 'D', 1, false); } catch (_) { /* the card still works without the chart */ }
+}
+// repaint only the card (jrRender calls this after every card change); closes the window once the trade has an exit
+function jrCmPaint() {
+  const m = JR._cm; if (!m) return; const el = document.getElementById('jr-cm-card'); if (!el) return;
+  const stillOpen = (JR.trades || []).some(x => (m.group ? x.scalp_group === m.group : x.id === m.id) && x.exit == null);
+  if (!stillOpen) { jrCmClose(true); return; }
+  const t = JR.trades.find(x => x.id === m.id) || JR.trades.find(x => x.scalp_group === m.group); if (!t) { jrCmClose(true); return; }
+  const k = jrCmKey(t); m.k = k;
+  JR.edit[k]._open = true;
+  el.innerHTML = jrCardHtml(k, 1);
+  jrRefreshCard(k);
+}
+function jrCmClose(force) {
+  const m = JR._cm, w = document.getElementById('jr-cm');
+  if (m && !force && JR.edit[m.k] && JR.edit[m.k]._dirty && !confirm('This card has unsaved changes. Close it and discard them?')) return;
+  if (m && JR.edit[m.k] && (force !== true || !JR.edit[m.k]._dirty)) delete JR.edit[m.k];   // the Today cards of other days are untouched
+  try { m && m.chart && m.chart.remove(); } catch (_) { /* ignore */ }
+  w && w.remove(); JR._cm = null;
+}
 // Close: exit price + date + time (default now). Saves through the same card save as closing on Today (jrSaveCard): result, rules, plan link, generated pnl.
 function jrClosePop(id) {
   const t = (JR.trades || []).find(x => x.id === id); if (!t) return;
