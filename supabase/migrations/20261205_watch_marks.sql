@@ -1,3 +1,4 @@
+-- ALREADY APPLIED — do not run again.
 -- STEP 301 — RECORD-ONLY: written, NOT applied. Read it, run it in the Supabase SQL editor, then tell me and I will mark it applied and run the tests.
 -- Watch-out markers for the app: 🟠 50-50 · 📐 A-B-C-D · meter squares.
 --  1) meter_state gets the volume colour (strong = volume pace at or above the alert's limit), set by meter_check and runner_check. Their Telegram messages do not change.
@@ -9,6 +10,7 @@
 -- ===== 1) the colour =====
 alter table public.meter_state add column if not exists strong boolean;   -- true = 🟩/🟥 (strong volume), false = 🟨/🟧 (weak), null = not recorded yet
 
+-- (applied live by patching the live definitions in place; this file matches them — incl. the first 'run' row insert, which now also sets strong)
 -- meter_check: the only changes are  #variable_conflict use_variable  (the variable "strong" now shares its name with the new column), and "strong" in the
 -- insert / update of the MAG branch and in the update of the penny-ladder branch.
 CREATE OR REPLACE FUNCTION public.meter_check()
@@ -55,7 +57,7 @@ begin
            where not exists (select 1 from tg_mute m where m.symbol = a.symbol)
              and a.symbol not in (select symbol from sp_compare where list = 'mag7') loop
     select * into st from meter_state where symbol = r.symbol and d = v_today and kind = 'run';
-    if st.symbol is null then insert into meter_state(symbol, d, kind, level, base_px, lvl_px) values (r.symbol, v_today, 'run', 1, r.base, r.base); continue; end if;
+    if st.symbol is null then insert into meter_state(symbol, d, kind, level, base_px, lvl_px, strong) values (r.symbol, v_today, 'run', 1, r.base, r.base, coalesce(r.vol / nullif(r.av, 0), 0) >= 10); continue; end if;
     lvl := 1; for i in 1 .. 5 loop if r.px >= r.base * nxt[i] then lvl := i + 1; end if; end loop;
     if lvl > st.level then null;
     elsif lvl < st.level and r.px < st.lvl_px * 0.90 then lvl := st.level - 1;
