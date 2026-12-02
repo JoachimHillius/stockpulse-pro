@@ -555,6 +555,12 @@ select option{background:var(--bg2);}
   .wl-scrollrow{overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
   .wl-scrollrow::-webkit-scrollbar{display:none;}
   .wl-scrollrow>*{flex:0 0 auto;}
+  .wm-row{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;}   /* STEP 301: the alert chips swipe on one line instead of stacking */
+  .wm-row::-webkit-scrollbar{display:none;}
+  .wm-row>*,.wm-row .wm-chips>*{flex:0 0 auto;}
+  .wm-row .wm-chips{flex-wrap:nowrap!important;}
+  #page-singlepattern>div:first-child{flex-wrap:wrap!important;}   /* STEP 301: the Find / Compare-ticker row wrapped past the phone edge (it was 640–712 px wide) */
+  #page-singlepattern>div:first-child>span{flex-wrap:wrap!important;margin-left:0!important;padding:6px 12px!important;}
   #watchlist-body{overflow-x:auto!important;overflow-y:hidden!important;-webkit-overflow-scrolling:touch;}
   .wl-col-hdr,.wl-dense-row{width:max-content;min-width:100%;}
   .wl-col-hdr{transform:translateX(calc(var(--wl-sx,0px) * -1));}
@@ -17457,7 +17463,7 @@ function spSetFind(v) {
   const el = document.getElementById('sp-find');
   if (el) { el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n); } catch (e) {} }
 }
-const _spFindPass = r => !_spFind || String(r.symbol).includes(_spFind) || String(r.name || '').toUpperCase().includes(_spFind);
+const _spFindPass = r => (!_spFind || String(r.symbol).includes(_spFind) || String(r.name || '').toUpperCase().includes(_spFind)) && wmPass('sp', r.symbol);   // STEP 301: + the alert chips
 function _spFindNote(shownSyms) {
   if (!_spFind || !/^[A-Z][A-Z.\-]{0,6}$/.test(_spFind) || shownSyms.includes(_spFind)) return '';
   const where = [];
@@ -17470,9 +17476,11 @@ function _spFindNote(shownSyms) {
     </div>`;
 }
 function _spRenderCompare(page, tabs) {
+  wmEnsure();
   const rows = (_spCmp || []).filter(r => (r.list || 'mag7') === 'mag7').filter(_spFindPass);
   page.innerHTML = `${_spTabBar(tabs)}
     <div style="padding:12px 16px;">
+      <div id="sp-chips" class="wm-row" style="margin-bottom:8px;">${wmChipsHtml('sp')}</div>
       <div style="font-size:10.5px;color:#8090a0;margin-bottom:8px;">Your comparison list, measured on the latest trading day: today's move, the 3 days before, the intraday dip, volume vs the 20-day average, and where it closed in the day's range (100% = at the high). SIGNAL shows a Single Pattern signal from the last 10 trading days (Large rules: 5 straight down days · doji · volume above the 20-day average). Arrows: 5 days before | latest day. ✕ removes a stock; add one with "Compare ticker".</div>
       ${_spFindNote(rows.map(r => r.symbol))}
       ${_spCompareTable(rows, 'mag7')}
@@ -17486,7 +17494,7 @@ function _spCompareTable(rows, list) {
   rows = rows.slice().sort((a, b) => _spMaxVol(b.symbol) - _spMaxVol(a.symbol));
   rows.forEach(r => { _spPopRows[r.symbol] = Object.assign({}, r, { close: r.signal_date ? r.entry : r.close }); });
   const body = rows.map(r => `<tr onclick="spPopup('${r.symbol}',this)" style="cursor:pointer;">
-      ${td(`<span style="display:flex;align-items:center;gap:8px;"><button onclick="spRemoveCompare('${r.symbol}','${list}',event)" title="Remove ${r.symbol}" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:13px;padding:0;">✕</button><span><b style="color:var(--text);">${r.symbol}</b><div style="font-size:9.5px;color:#8090a0;max-width:150px;overflow:hidden;text-overflow:ellipsis;">${(r.name || '').replace(/</g, '&lt;')}</div></span></span>`, 'left')}
+      ${td(`<span style="display:flex;align-items:center;gap:8px;"><button onclick="spRemoveCompare('${r.symbol}','${list}',event)" title="Remove ${r.symbol}" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:13px;padding:0;">✕</button><span><b style="color:var(--text);">${r.symbol}</b>${wmMarks(r.symbol)}<div style="font-size:9.5px;color:#8090a0;max-width:150px;overflow:hidden;text-overflow:ellipsis;">${(r.name || '').replace(/</g, '&lt;')}</div></span></span>`, 'left')}
       ${td(_spSector(r), 'left')}
       ${td(_spNewsBadge(r.symbol, list + ':' + r.symbol), 'left')}
       ${td(_spOptCell(r.symbol), 'left')}
@@ -17535,8 +17543,9 @@ function _spRender() {
   const byNum = (x, y) => x == null || y == null ? (x == null) - (y == null) : dir * (y - x);   // no number → bottom
   merged.sort((a, b) => sb === 'az' ? dir * a.symbol.localeCompare(b.symbol) : sb === 'chg' ? byNum(cday(a), cday(b)) : sb === 'vol' ? byNum(vday(a.symbol), vday(b.symbol))                                                     // High → Low on → highest volume first
     : tgCount(b.symbol) - tgCount(a.symbol) || _spMaxVol(b.symbol) - _spMaxVol(a.symbol));                          // otherwise most Telegram alerts first
-  const pass = merged.filter(_spCandlePass).filter(_spVolChgPass);
-  const rows = _spFind ? pass.filter(_spFindPass) : pass.filter((r, i) => i < SP_MAX_ROWS || r._added);
+  wmEnsure();
+  const pass = merged.filter(_spCandlePass).filter(_spVolChgPass).filter(r => wmPass('sp', r.symbol));
+  const rows = _spFind ? pass.filter(_spFindPass) : pass.filter((r, i) => i < SP_MAX_ROWS || r._added);   // (the alert chips are already applied to pass)
   { const want = typeof lfLoad === 'function' ? merged.map(r => r.symbol).filter(x => !LF_DATA[x]) : []; if (want.length && !_spRender._busy) { _spRender._busy = true; lfLoad(merged.map(r => r.symbol)).then(() => { _spRender._busy = false; if (document.getElementById('page-singlepattern')?.classList.contains('active')) _spRender(); }); } }
   rows.forEach(r => { _spPopRows[r.symbol] = r; });
   _spShown = rows;
@@ -17548,7 +17557,7 @@ function _spRender() {
   const th = (t, extra) => `<th style="padding:6px 6px;text-align:${extra || 'right'};font-size:10px;letter-spacing:0.5px;color:#c0c8d4;font-weight:700;white-space:nowrap;border-bottom:1px solid var(--border2);">${t}</th>`;
   const td = (h, extra) => `<td style="padding:5px 6px;text-align:${extra || 'right'};white-space:nowrap;border-bottom:1px solid var(--border);">${h}</td>`;
   const body = rows.map(r => `<tr onclick="spPopup('${r.symbol}',this)" style="cursor:pointer;">
-      ${td(`<span style="display:flex;align-items:center;gap:6px;">${r._added ? `<button onclick="spRemoveCompare('${r.symbol}','${r._added}',event)" title="Remove ${r.symbol} from your added stocks" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:12px;padding:0;">✕</button>` : ''}<span><b style="color:var(--text);">${r._added ? '<span style="color:var(--amber);" title="Your added stock">★</span> ' : ''}${r.symbol}</b>${tgCount(r.symbol) ? ` <span title="Telegram alerts in the last 5 trading days" style="font-size:10px;color:var(--cyan);">🔔${tgCount(r.symbol)}</span>` : ''}<div style="font-size:9.5px;color:#8090a0;max-width:150px;overflow:hidden;text-overflow:ellipsis;">${(r.name || '').replace(/</g, '&lt;')}</div></span></span>`, 'left')}
+      ${td(`<span style="display:flex;align-items:center;gap:6px;">${r._added ? `<button onclick="spRemoveCompare('${r.symbol}','${r._added}',event)" title="Remove ${r.symbol} from your added stocks" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:12px;padding:0;">✕</button>` : ''}<span><b style="color:var(--text);">${r._added ? '<span style="color:var(--amber);" title="Your added stock">★</span> ' : ''}${r.symbol}</b>${wmMarks(r.symbol)}${tgCount(r.symbol) ? ` <span title="Telegram alerts in the last 5 trading days" style="font-size:10px;color:var(--cyan);">🔔${tgCount(r.symbol)}</span>` : ''}<div style="font-size:9.5px;color:#8090a0;max-width:150px;overflow:hidden;text-overflow:ellipsis;">${(r.name || '').replace(/</g, '&lt;')}</div></span></span>`, 'left')}
       ${td(_spSector(r), 'left')}
       ${td(_spNewsBadge(r.symbol, 'scan:' + r.symbol), 'left')}
       ${td(_spOptCell(r.symbol), 'left')}
@@ -17569,6 +17578,7 @@ function _spRender() {
   page.innerHTML = `
     ${_spTabBar(tabs)}
     <div style="padding:12px 16px;">
+      <div id="sp-chips" class="wm-row" style="margin-bottom:8px;">${wmChipsHtml('sp')}</div>
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;">
         <span style="color:#e0e0e0;letter-spacing:1px;text-transform:uppercase;font-size:11px;">Down days (of 5 before):</span>
         ${btn(_spDown === 0, 'All', 'spSetDown(0)')}${btn(_spDown === 3, '3+', 'spSetDown(3)')}${btn(_spDown === 4, '4+', 'spSetDown(4)')}${btn(_spDown === 5, '5', 'spSetDown(5)')}
@@ -20721,7 +20731,7 @@ function jrEodRowHtml(r, i, opt) {
     const lv = r.level || 0, n = Math.min(Math.abs(lv), 6), strong = (r.rv || 0) >= 1;
     const sq = !n ? '<span style="color:var(--text3);">⬜ flat</span>' : n >= 6 ? '🌟🌟🌟🌟🌟' : (lv > 0 ? (strong ? '🟩' : '🟨') : (strong ? '🟥' : '🟧')).repeat(n);
     return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
-    <td>${pick}</td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b></td><td>${px(r.close)}</td>
+    <td>${pick}</td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${wmMarks(r.symbol, { noMeter: true })}</td><td>${px(r.close)}</td>
     <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
     <td style="white-space:nowrap;letter-spacing:-1px;" title="1 square = ${r.step ?? '?'}% for ${r.symbol} (5 squares = one of its top-5% days)">${sq}</td>
     <td title="Volume today ÷ (20-day average × the share of a normal day done by now)">${r.rv == null ? '—' : r.rv + '×'}${r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
@@ -20730,7 +20740,7 @@ function jrEodRowHtml(r, i, opt) {
     <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
   }
   return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
-    <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b></td><td>${px(r.close)}</td>
+    <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${wmMarks(r.symbol)}</td><td>${px(r.close)}</td>
     <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
     <td title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">${r.rv == null ? '—' : r.rv + '×'}${live && r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
     <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
@@ -20769,6 +20779,9 @@ function jrEodRender() {
   const keep = document.getElementById('jr-eod-sym')?.value || '';
   const headMag = `<tr><th></th><th>#</th><th>Ticker</th><th>Price</th><th>Change</th><th title="The Telegram strength meter">Meter</th><th title="Volume today ÷ (20-day average × share of a normal day done by now)">Vol. pace</th><th>$ traded</th><th title="Odds of one more square">Odds</th><th></th></tr>`;
   const head = `<tr><th></th><th>#</th><th>Ticker</th><th>${live ? 'Price' : 'Close'}</th><th>Change</th><th title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">Rel. vol</th><th>$ traded</th><th>Why</th><th title="Higher = more signals lined up">Score</th><th></th></tr>`;
+  wmEnsure();
+  const typingQ = document.activeElement && document.activeElement.id === 'jr-eod-q';
+  const qText = WM.q.scan, shown = tab === 'mag' ? rows.filter(r => (!qText || r.symbol.includes(qText)) && wmPass('scan', r.symbol)) : rows;   // STEP 301: MAG 7+ search + alert chips
   const SC = E.scanned || [];
   const one = SC.length ? `<div style="border:1px solid var(--cyan);border-radius:8px;padding:8px 10px;margin-bottom:10px;">
       <div style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:.5px;margin-bottom:4px;">SCANNED · ${SC.length} ticker${SC.length > 1 ? 's' : ''}
@@ -20802,13 +20815,17 @@ function jrEodRender() {
         <input id="jr-eod-sym" type="text" value="${jrEsc(keep)}" placeholder="Scan tickers… DKI, WHLR" title="One or more tickers (up to 10 at a time), separated by a comma or space — each stays in the box until you remove it" style="width:170px;text-transform:uppercase;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" onkeydown="if(event.key==='Enter')jrEodOne()">
         <button class="jr-btn sm" onclick="jrEodOne()" title="Score the tickers with the same code — live now and the last close (takes a few seconds)">Scan</button>
         <button class="jr-btn sm" onclick="JR.eod.data['${k}']=null;jrEodScan()" title="Run the scan again">↻ Rescan</button></span></div>
+    ${tab === 'mag' ? `<div class="wm-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;"><span style="position:relative;display:inline-flex;align-items:center;">
+        <input id="jr-eod-q" type="text" value="${jrEsc(qText)}" placeholder="🔍 Search ticker" title="Type to filter the list (Esc clears)" style="width:150px;padding-right:26px;text-transform:uppercase;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" oninput="WM.q.scan=this.value.trim().toUpperCase().replace(/^\\$/,'');jrEodRender()" onkeydown="if(event.key==='Escape'){event.stopPropagation();this.value='';WM.q.scan='';jrEodRender()}"/>
+        ${qText ? `<button type="button" onclick="WM.q.scan='';jrEodRender()" title="Clear (Esc)" style="position:absolute;right:3px;top:50%;transform:translateY(-50%);background:rgba(255,80,80,0.15);border:1px solid var(--red);border-radius:3px;color:var(--red);cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:1px 6px;">✕</button>` : ''}</span>${wmChipsHtml('scan')}</div>` : ''}
     ${live && tab !== 'mag' ? jrLiveFBar() : ''}
     <div style="overflow:auto;flex:1;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mag ? headMag : head}
-      ${rows.length ? rows.map((r, i) => jrEodRowHtml(r, i, { live, mag })).join('')
-        : `<tr><td colspan="10" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
+      ${shown.length ? shown.map((r, i) => jrEodRowHtml(r, i, { live, mag })).join('')
+        : `<tr><td colspan="10" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
       <button class="jr-btn" onclick="document.getElementById('jr-eod').remove()">Close</button>
       <button class="jr-btn g" ${E.sel.size ? '' : 'disabled'} onclick="jrEodAdd()">Add ${E.sel.size || ''} to the ${lk} list for ${jrShowMD(next)}</button></div></div>`;
+  if (typingQ) { const el = document.getElementById('jr-eod-q'); if (el) { el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n); } catch (e) {} } }   // keep the cursor while typing in the MAG 7+ search
 }
 function jrEodTog(s) {
   const E = JR.eod, lk = jrEodLk(), next = jrNextTD();
@@ -21652,8 +21669,73 @@ async function jrPdf(scope) {
 // Reads tg_feed(): every alert that reached Telegram (fast-scan, spike alerts, Single Pattern, RSI scan), grouped by ticker
 // over the last 5 trading days, most alerts on top. Penny = under $10, Large = $10+ (Single Pattern alerts keep their own tier).
 // Auto-updates every minute while the page is open; ↻ Refresh reloads now. Single Pattern uses the same 5-day counts for its order.
+// ══ WATCH-OUT MARKERS (STEP 301) ═══════════════════════════════════════════════════════════════════════════════
+// One helper for every list: today's meter squares (+ 🔥🔥 / 🔥), 🟠 = 50-50 candle, 📐 = A-B-C-D setup. Data: rpc sp_watch_marks (read-only),
+// loaded once and refreshed every 2 minutes while a page that shows it is open. If the call fails the markers just stay as they were.
+const WM = { map: new Map(), at: 0, ok: false, loading: false, timer: null, q: { scan: '' },
+  f: (() => { try { const s = JSON.parse(localStorage.getItem('wm_filters') || '{}'); return { sp: s.sp || 'all', scan: s.scan || 'all' }; } catch (_) { return { sp: 'all', scan: 'all' }; } })() };
+const WM_CHIPS = [['all', 'All'], ['5050', '🟠 50-50'], ['abcd', '📐 A-B-C-D'], ['runner', '🔥 Runner'], ['meter', '🟩 Meter']];
+const wmPx = v => v == null ? '?' : '$' + (Number(v) < 1 ? Number(v).toFixed(4) : Number(v).toFixed(2));
+const wmHM = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+function wmSquares(level, strong) {   // exactly as sp_meter_sq on Telegram
+  const n = Math.abs(Number(level) || 0); if (!n) return '⬜'; if (n >= 6) return '🌟🌟🌟🌟🌟';
+  return (level > 0 ? (strong ? '🟩' : '🟨') : (strong ? '🟥' : '🟧')).repeat(n);
+}
+function wmMarks(sym, opt = {}) {   // html to put right after a ticker ('' when it has no marks); opt.noMeter leaves the squares out (the page has its own Meter column)
+  const m = WM.map.get(sym); if (!m) return '';
+  const out = [];
+  if (!opt.noMeter && (m.meter_level != null || m.runner_tier)) {
+    const sq = m.meter_level != null ? wmSquares(m.meter_level, m.meter_strong === true) : '', fire = m.runner_tier ? (m.runner_tier === '15' ? '🔥🔥' : '🔥') : '';
+    const tip = [m.meter_level != null ? `Meter ${Math.abs(m.meter_level)} ${m.meter_level < 0 ? 'down' : 'up'}${m.meter_strong == null ? '' : m.meter_strong ? ' · strong volume' : ' · weak volume'}${m.meter_at ? ' · ' + wmHM(m.meter_at) + ' ET' : ''}` : '', fire ? `${fire} runner alert today` : ''].filter(Boolean).join(' · ');
+    out.push(`<span class="wm-meter" title="${tgEsc(tip)}" style="letter-spacing:-1px;white-space:nowrap;">${sq}${fire ? `<span style="letter-spacing:0;margin-left:${sq ? 3 : 0}px;">${fire}</span>` : ''}</span>`);
+  }
+  if (m.fifty_d) out.push(`<span class="wm-5050" title="${tgEsc(`50-50 candle · Day ${m.fifty_day_n} after the run · watch above ${wmPx(m.fifty_hi)} · stop below ${wmPx(m.fifty_lo)}`)}" style="font-size:11px;">🟠</span>`);
+  if (m.abcd_stage) out.push(`<span class="wm-abcd" title="${tgEsc(`A-B-C-D ${m.abcd_tf} min · base ${wmPx(m.abcd_c_low)}–${wmPx(m.abcd_c_high)}${m.abcd_stage === 'D' ? ' · D triggered ' + wmHM(m.abcd_at) : ' · forming'}`)}" style="font-size:11px;">📐</span>`);
+  return out.length ? ` <span class="wm" style="white-space:nowrap;">${out.join(' ')}</span>` : '';
+}
+function wmPass(page, sym) {   // the chip filter of a page (Single Pattern 'sp', Scan 'scan')
+  const f = WM.f[page]; if (!f || f === 'all') return true;
+  const m = WM.map.get(sym); if (!m) return false;
+  return f === '5050' ? !!m.fifty_d : f === 'abcd' ? !!m.abcd_stage : f === 'runner' ? !!m.runner_tier : f === 'meter' ? m.meter_level != null : true;
+}
+function wmChipsHtml(page) {
+  const f = WM.f[page] || 'all';
+  return `<span class="wm-chips" style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;"><span style="color:#e0e0e0;letter-spacing:1px;text-transform:uppercase;font-size:11px;">Alerts:</span>${WM_CHIPS.map(([k, l]) => `<button class="fbtn${f === k ? ' active' : ''}" data-wm="${k}" onclick="wmSetFilter('${page}','${k}')" title="${k === 'all' ? 'Show every stock' : 'Only stocks with this alert'}">${l}</button>`).join('')}</span>`;
+}
+function wmSetFilter(page, k) { WM.f[page] = k; try { localStorage.setItem('wm_filters', JSON.stringify(WM.f)); } catch (_) {} wmRedraw(page); }
+function wmShown() { const on = id => document.getElementById(id)?.classList.contains('active'); return { tg: on('page-telegram'), sp: on('page-singlepattern'), scan: !!document.getElementById('jr-eod') }; }
+function wmRedraw(only) {
+  const v = wmShown(), typing = !only && document.activeElement && ['sp-find', 'tg-q', 'jr-eod-q'].includes(document.activeElement.id) ? document.activeElement.id : '';   // a background reload never redraws under the user's cursor; a chip click always does
+  if (v.tg && (!only || only === 'tg') && typing !== 'tg-q') tgRender();
+  if (v.sp && (!only || only === 'sp') && typing !== 'sp-find' && typeof _spRender === 'function') _spRender();
+  if (v.scan && (!only || only === 'scan') && typeof jrEodRender === 'function') jrEodRender();
+}
+async function wmLoad(force) {
+  if (WM.loading || (!force && Date.now() - WM.at < 120e3)) return;
+  WM.loading = true;
+  try { const supa = await getSupabaseAsync(); const { data, error } = await supa.rpc('sp_watch_marks', { p_days: 2 }); if (error) throw error; WM.map = new Map((data || []).map(r => [r.symbol, r])); WM.ok = true; }
+  catch (e) { console.warn('[watch marks]', e && e.message || e); }
+  WM.at = Date.now(); WM.loading = false; wmRedraw();
+}
+function wmEnsure() {   // every list calls this when it draws: loads the marks the first time and every 2 minutes after
+  if (Date.now() - WM.at >= 120e3) wmLoad();
+  if (!WM.timer) WM.timer = setInterval(() => { const v = wmShown(); if (v.tg || v.sp || v.scan) wmLoad(true); }, 120e3);
+}
 const TG = { rows: null, at: 0, loading: null, tier: 'penny', open: '', timer: null, err: '', vol: {}, hist: {}, q: '', busy: false, flash: 0,
-  sort: (() => { try { return localStorage.getItem('tg_sort') || 'chg'; } catch (_) { return 'chg'; } })() };   // 'chg' = biggest change today, 'vol' = highest volume today
+  sort: (() => { try { return localStorage.getItem('tg_sort') || 'chg'; } catch (_) { return 'chg'; } })(),   // 'chg' = biggest change today, 'vol' = highest volume today
+  type: (() => { try { return localStorage.getItem('tg_type') || 'all'; } catch (_) { return 'all'; } })() };   // STEP 301: alert-type chip ('all' or a TG_CHIPS key), remembered in this browser
+// STEP 301: the type chips — a ticker passes when ANY of its alerts in the last 5 trading days has one of these types
+const TG_CHIPS = [['all', 'All', null], ['5050', '🟠 50-50', ['🟠 50-50', "🟠 Don't chase"]], ['abcd', '📐 A-B-C-D', ['📐 A-B-C setup', '🚀 D breakout']], ['dbrk', '🚀 D breakout', ['🚀 D breakout']],
+  ['runner', '🔥 Runner', ['🔥🔥 Runner', '🔥 Runner']], ['meter', '🟩 Meter', ['🟩 Meter', '🌟 Meter']],
+  ...[['🚀', 'Spike up'], ['🔻', 'Drop'], ['⚡', 'Jump'], ['📈', 'New high'], ['📉', 'New low'], ['👀', 'Watch'], ['🟠', 'SP Penny'], ['🟣', 'SP Large'], ['📎', 'SP list']].map(([e, n]) => ['t:' + n, e + ' ' + n, [n]]),
+  ['t:RSI high', '▲ RSI high', ['RSI high']], ['t:RSI low', '▼ RSI low', ['RSI low']]];
+function tgTypeOk(g) { const c = TG_CHIPS.find(x => x[0] === TG.type); return !c || !c[2] || g.ev.some(e => c[2].includes(e.type)); }
+function tgSetType(k) { TG.type = TG_CHIPS.some(x => x[0] === k) ? k : 'all'; try { localStorage.setItem('tg_type', TG.type); } catch (_) {} TG.open = ''; tgRender(); }
+function tgMarks(sym) {   // 🟠 / 📐 next to a ticker: from sp_watch_marks, or (if it has none there / that call failed) from the alerts on this page
+  const wm = wmMarks(sym, { noMeter: true }); if (wm) return wm;
+  const g = TG.rows ? tgGroups().groups.find(x => x.sym === sym) : null; if (!g) return '';
+  return (g.b5050 ? ' <span title="A 50-50 candle / don\'t-chase alert in the last 2 days — a watch-out" style="font-size:11px;">🟠</span>' : '') + (g.babcd ? ' <span title="An A-B-C-D setup / D breakout alert in the last 2 days" style="font-size:11px;">📐</span>' : '');
+}
 function tgSetSort(v) { TG.sort = v; try { localStorage.setItem('tg_sort', v); } catch (_) {} tgRender(); }
 const TG_TYPES = { '🚀': 'Spike up', '🔻': 'Drop', '⚡': 'Jump', '📈': 'New high', '📉': 'New low', '👀': 'Watch', '🟠': 'SP Penny', '🟣': 'SP Large', '📎': 'SP list' };
 const TG_SYM = '[A-Z][A-Z.\\-]{0,6}';
@@ -21862,7 +21944,8 @@ function tgRender() {
   const page = document.getElementById('page-telegram'); if (!page) return;
   const typing = document.activeElement && document.activeElement.id === 'tg-q';   // keep the cursor in the search box across re-draws
   const { days, groups } = TG.rows ? tgGroups() : { days: [], groups: [] };
-  const list0 = TG.q ? groups.filter(g => g.sym.includes(TG.q)).sort((a, b) => (b.sym === TG.q) - (a.sym === TG.q) || (b.sym.startsWith(TG.q)) - (a.sym.startsWith(TG.q))) : groups.filter(g => g.tier === TG.tier);
+  wmEnsure();
+  const list0 = TG.q ? groups.filter(g => g.sym.includes(TG.q) && tgTypeOk(g)).sort((a, b) => (b.sym === TG.q) - (a.sym === TG.q) || (b.sym.startsWith(TG.q)) - (a.sym.startsWith(TG.q))) : groups.filter(g => g.tier === TG.tier && tgTypeOk(g));
   // Sort: today's tickers first, then the chosen measure (search results keep their best-match order)
   const vNum = g => g.volNow == null ? -1 : g.volNow, cNum = g => g.chg == null ? -1e9 : g.chg;
   const list = TG.q ? list0 : list0.slice().sort((a, b) => (a.lastDay < b.lastDay ? 1 : a.lastDay > b.lastDay ? -1 : 0)
@@ -21895,7 +21978,7 @@ function tgRender() {
       <table style="border-collapse:collapse;font-size:11.5px;width:100%;"><tr>${['When', 'Alert', 'Price', 'Chg today', 'Volume today', 'Message'].map((t, i) => th(t, i > 1 && i < 5 ? 'right' : 'left')).join('')}</tr>
       ${g.ev.map(e => `<tr>${td(`${dl(e.d)} · ${tgTime(e.at)}`, 'left')}${td(e.type, 'left')}${td(money(e.price))}${td(pct(e.chg))}${td(e.vol == null ? '—' : tgVol(e.vol) + (e.volPct != null ? ` <span style="color:#8090a0;">(${e.volPct}%)</span>` : ''))}${td(tgEsc(e.line), 'left', 'white-space:normal;color:#a8b8c8;')}</tr>`).join('')}</table></td></tr>` : '';
     return `<tr onclick="tgToggle('${g.sym}')" style="cursor:pointer;${open ? 'background:rgba(0,212,255,.06);' : ''}">
-      ${td(`<span style="color:#8090a0;">${open ? '▾' : '▸'}</span> <b style="color:var(--text);font-size:13px;">${g.sym}</b>${g.b5050 ? ' <span title="A 50-50 candle / don\'t-chase alert in the last 2 days — a watch-out" style="font-size:11px;">🟠</span>' : ''}${g.babcd ? ' <span title="An A-B-C-D setup / D breakout alert in the last 2 days" style="font-size:11px;">📐</span>' : ''}${TG.star.get(g.sym) ? ` <span title="${tgEsc(TG.star.get(g.sym).join(' · '))}" style="font-size:11px;">⭐</span>` : ''}${tgOnWl(g.sym) ? '' : ` <button class="fbtn" onclick="event.stopPropagation();tgAddWl('${g.sym}')" title="Not on your Watchlist yet — add it" style="padding:0 6px;font-size:11px;line-height:16px;color:var(--green);border-color:var(--green);">+ Add</button>`}${TG.q ? ` <span style="font-size:9.5px;color:#8090a0;">${g.tier === 'penny' ? 'PENNY' : 'LARGE'}</span>` : ''}`, 'left')}
+      ${td(`<span style="color:#8090a0;">${open ? '▾' : '▸'}</span> <b style="color:var(--text);font-size:13px;">${g.sym}</b>${tgMarks(g.sym)}${TG.star.get(g.sym) ? ` <span title="${tgEsc(TG.star.get(g.sym).join(' · '))}" style="font-size:11px;">⭐</span>` : ''}${tgOnWl(g.sym) ? '' : ` <button class="fbtn" onclick="event.stopPropagation();tgAddWl('${g.sym}')" title="Not on your Watchlist yet — add it" style="padding:0 6px;font-size:11px;line-height:16px;color:var(--green);border-color:var(--green);">+ Add</button>`}${TG.q ? ` <span style="font-size:9.5px;color:#8090a0;">${g.tier === 'penny' ? 'PENNY' : 'LARGE'}</span>` : ''}`, 'left')}
       ${td(meterCell(g), 'left', 'padding:6px 4px;')}
       ${td(`<b style="font-size:15px;color:var(--cyan);">${g.n}</b>`)}${bars}
       ${td(money(g.price), 'right', 'padding:6px 4px;')}${td(pct(g.chg), 'right', 'padding:6px 4px;')}${td(vol, 'right', 'padding:6px 4px;')}
@@ -21919,11 +22002,14 @@ function tgRender() {
       </span>
       <span style="margin-left:auto;font-size:11px;color:#8090a0;">${TG.err ? `<span style="color:var(--red);">${TG.err}</span> · ` : ''}${TG.rows ? `${TG.q ? `<b style="color:var(--cyan);">${list.length} match${list.length === 1 ? '' : 'es'} for "${tgEsc(TG.q)}"</b> (both tabs)` : `${list.length} tickers · ${list.reduce((s, g) => s + g.n, 0)} alerts`} · last 5 trading days${days.length ? ` (${dl(days[0])} – ${dl(days[days.length - 1])})` : ''} · updated <span style="${fresh ? 'color:var(--green);font-weight:700;' : ''}">${upd} ET</span>` : 'Loading…'}</span>
     </div>
+    <div id="tg-chips" class="wm-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;"><span style="color:#e0e0e0;letter-spacing:1px;text-transform:uppercase;font-size:11px;">Alert type:</span>${TG_CHIPS.map(([k, l]) => `<button class="fbtn${TG.type === k ? ' active' : ''}" data-tgchip="${k}" onclick="tgSetType('${k}')" title="${k === 'all' ? 'Show every ticker' : 'Only tickers with this alert in the last 5 trading days'}">${l}</button>`).join('')}</div>
     <div style="font-size:10.5px;color:#8090a0;margin-bottom:8px;">Every alert sent to your Telegram, one row per ticker — today's tickers first, sorted by your choice: biggest change or highest volume today (then earlier days). Click a row for its full alert timeline and volume build-up. Volume today = the scanner's running volume (first → latest reading, with the time of the latest).</div>
     <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;">
       <thead><tr>${th('TICKER', 'left')}${th('METER', 'left', 'padding:6px 4px;')}${th('ALERTS')}${days.map(thDay).join('')}${th('PRICE', 'right', 'padding:6px 4px;')}${th('CHG TODAY', 'right', 'padding:6px 4px;')}${th('VOLUME TODAY', 'right', 'padding:6px 4px;')}${th('LAST ALERT', 'right', 'padding:6px 4px;')}${th('ALERT TYPES', 'left')}</tr></thead>
-      <tbody>${body || `<tr><td colspan="${9 + days.length}" style="padding:24px;text-align:center;color:#8090a0;">${!TG.rows ? 'Loading…' : TG.q ? `No Telegram alerts for "${tgEsc(TG.q)}" in the last 5 trading days — <a href="#" onclick="tgSearch('');return false;" style="color:var(--cyan);">back to the full list</a>` : 'No alerts in the last 5 trading days'}</td></tr>`}</tbody>
-    </table></div></div>`;
+      <tbody>${body || `<tr><td colspan="${9 + days.length}" style="padding:24px;text-align:center;color:#8090a0;">${!TG.rows ? 'Loading…' : TG.type !== 'all' ? `No ${TG.q ? 'match for "' + tgEsc(TG.q) + '" with' : 'tickers with'} ${tgEsc((TG_CHIPS.find(x => x[0] === TG.type) || [])[1] || '')} in the last 5 trading days — <a href="#" onclick="tgSetType('all');return false;" style="color:var(--cyan);">show all</a>` : TG.q ? `No Telegram alerts for "${tgEsc(TG.q)}" in the last 5 trading days — <a href="#" onclick="tgSearch('');return false;" style="color:var(--cyan);">back to the full list</a>` : 'No alerts in the last 5 trading days'}</td></tr>`}</tbody>
+    </table></div>
+    ${WM.ok ? `<div id="tg-5050-line" style="margin-top:10px;font-size:12px;color:var(--text2);">${(() => { const today = tgDate(new Date()), hit = [...WM.map.values()].filter(m => m.fifty_d === today).sort((a, b) => (a.fifty_day_n || 0) - (b.fifty_day_n || 0) || a.symbol.localeCompare(b.symbol));
+      return hit.length ? `<b>🟠 50-50 tonight:</b> ${hit.map(m => `<b>${m.symbol}</b> (Day ${m.fifty_day_n}, above ${wmPx(m.fifty_hi)})`).join(' · ')}` : '<b>🟠 50-50 tonight:</b> <span style="color:#8090a0;">none yet — checked at 8:10 PM</span>'; })()}</div>` : ''}</div>`;
   if (typing) { const el = document.getElementById('tg-q'); if (el) { el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n); } catch (e) {} } }
 }
 </script>
