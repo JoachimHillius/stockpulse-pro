@@ -20653,21 +20653,61 @@ function jrEodKind(tab, mode) {   // cache key per tab × mode ('live' / 'penny'
   return tab === 'small' ? (mode === 'live' ? 'live' : 'penny') : tab === 'large' ? (mode === 'live' ? 'llive' : 'large') : (mode === 'live' ? 'mlive' : 'mclose');
 }
 const jrEodLk = () => JR.eod.tab === 'small' ? 'penny' : 'large';   // which Tomorrow list the + Add goes to
+// ── STEP 303: the Scan window floats — drag it by the tab row, resize from the bottom-right corner, shrink it ("–") to a small bar, close it ("✕").
+// Position / size / shrunk state / tab are remembered in this browser (localStorage jr_eod_win). Under 600 px it is a full-width panel (no dragging).
+const JR_EOD_MINW = 420, JR_EOD_MINH = 280;
+const jrEodS = () => JR.eodWin || (JR.eodWin = (() => { try { return JSON.parse(localStorage.getItem('jr_eod_win') || '{}') || {}; } catch (_) { return {}; } })());
+function jrEodSave() { const S = jrEodS(); try { localStorage.setItem('jr_eod_win', JSON.stringify({ x: S.x, y: S.y, w: S.w, h: S.h, min: !!S.min, tab: S.tab })); } catch (_) {} }
+const jrEodPhone = () => window.matchMedia('(max-width: 599px)').matches;
+function jrEodTop() { const h = document.querySelector('.header'); return Math.max(0, h ? Math.round(h.getBoundingClientRect().bottom) : 0); }   // never over the top menu
+function jrEodPlace() {
+  const m = document.getElementById('jr-eod'); if (!m) return;
+  const S = jrEodS(), W = window.innerWidth, Hh = window.innerHeight, top0 = jrEodTop(), cl = (v, a, b) => Math.max(a, Math.min(b, v)), st = m.style;
+  if (S.min) {   // the small bar in the bottom-right corner (phone: along the bottom)
+    st.top = st.height = 'auto'; st.bottom = '10px'; if (jrEodPhone()) { st.left = '8px'; st.right = '8px'; st.width = 'auto'; } else { st.left = 'auto'; st.right = '12px'; st.width = 'auto'; } return; }
+  if (jrEodPhone()) { st.left = '0'; st.right = '0'; st.width = 'auto'; st.top = top0 + 'px'; st.bottom = '0'; st.height = 'auto'; return; }
+  const w = cl(S.w || Math.min(1120, Math.round(W * 0.96)), Math.min(JR_EOD_MINW, W), W), h = cl(S.h || Math.round((Hh - top0) * 0.88), Math.min(JR_EOD_MINH, Hh - top0), Hh - top0);
+  const x = cl(S.x == null ? Math.round((W - w) / 2) : S.x, 0, W - w), y = cl(S.y == null ? top0 + Math.round((Hh - top0 - h) / 2) : S.y, top0, Hh - h);
+  st.left = x + 'px'; st.top = y + 'px'; st.width = w + 'px'; st.height = h + 'px'; st.right = 'auto'; st.bottom = 'auto';
+}
+function jrEodMin(on) { const S = jrEodS(), sc = document.querySelector('#jr-eod .eod-scroll'); if (sc && JR.eod) JR.eod.scrollTop = sc.scrollTop; S.min = !!on; jrEodSave(); jrEodPlace(); jrEodRender(); }   // (the scroll position is read before the window shrinks)
+function jrEodClose() { const m = document.getElementById('jr-eod'); if (m) m.remove(); }   // the scans stay in JR.eod
+function jrEodWire(m) {
+  m.tabIndex = -1; m.style.outline = 'none';
+  m.addEventListener('pointerdown', e => {
+    m.style.zIndex = 9290;   // a click brings it to the front (still under the chart, pop-ups and menus)
+    const S = jrEodS(); if (S.min || jrEodPhone()) return;
+    const rs = e.target.closest('.eod-rs'), bar = e.target.closest('[data-eod-drag]');
+    if (!rs && !(bar && !e.target.closest('button, input, a'))) return;
+    e.preventDefault();
+    const r = m.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, top0 = jrEodTop(), cl = (v, a, b) => Math.max(a, Math.min(b, v));
+    const move = ev => {
+      if (rs) { S.w = cl(r.width + ev.clientX - sx, Math.min(JR_EOD_MINW, innerWidth - r.left), innerWidth - r.left); S.h = cl(r.height + ev.clientY - sy, Math.min(JR_EOD_MINH, innerHeight - r.top), innerHeight - r.top); S.x = r.left; S.y = r.top; }
+      else { S.w = r.width; S.h = r.height; S.x = cl(r.left + ev.clientX - sx, 0, innerWidth - r.width); S.y = cl(r.top + ev.clientY - sy, top0, innerHeight - r.height); }
+      jrEodPlace();
+    };
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); jrEodSave(); };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+  m.addEventListener('keydown', e => { if (e.key === 'Escape' && !jrEodS().min) { e.stopPropagation(); jrEodClose(); } });   // Esc closes it only while the focus is inside the window
+  m.focus({ preventScroll: true });
+  if (!window.__jrEodResize) { window.__jrEodResize = true; addEventListener('resize', () => jrEodPlace()); }
+}
 async function jrEodScan(tab, mode) {
   if (!JR.eod) {   // 4 AM – 4 PM on a weekday opens on 🌅 Live, otherwise on the last close
     const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })), mn = et.getHours() * 60 + et.getMinutes();
     const m0 = et.getDay() >= 1 && et.getDay() <= 5 && mn >= 240 && mn < 960 ? 'live' : 'close';
-    JR.eod = { tab: 'small', mode: { small: m0, large: m0, mag: m0 }, sel: new Set(), data: {}, one: null };
+    JR.eod = { tab: ['small', 'large', 'mag'].includes(jrEodS().tab) ? jrEodS().tab : 'small', mode: { small: m0, large: m0, mag: m0 }, sel: new Set(), data: {}, one: null };
   }
   const E = JR.eod;
   if (tab === 'live' || tab === 'penny') { mode = tab === 'live' ? 'live' : 'close'; tab = 'small'; }   // old callers
-  if (tab && tab !== E.tab) { E.tab = tab; E.sel = new Set(); }
+  if (tab && tab !== E.tab) { E.tab = tab; E.sel = new Set(); E.scrollTop = 0; jrEodS().tab = tab; jrEodSave(); }
   if (mode && mode !== E.mode[E.tab]) { E.mode[E.tab] = mode; E.sel = new Set(); }
   E.kind = jrEodKind();
   let m = document.getElementById('jr-eod');
-  if (!m) { m = document.createElement('div'); m.id = 'jr-eod';
-    m.style.cssText = 'position:fixed;inset:0;z-index:9400;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;';
-    m.onclick = e => { if (e.target === m) m.remove(); }; document.body.appendChild(m); }
+  if (!m) { m = document.createElement('div'); m.id = 'jr-eod';   // STEP 303: a floating window — no backdrop, no click-outside-to-close
+    m.style.cssText = 'position:fixed;z-index:9260;'; document.body.appendChild(m); jrEodWire(m); jrEodPlace(); }
+  else if (!tab && !mode && jrEodS().min) { jrEodS().min = false; jrEodSave(); }   // the 🔎 Scan button on an open, shrunk window brings it back
   if (!JR.watch) await jrWatchLoad();
   const k = E.kind, live = E.mode[E.tab] === 'live';
   if (!E.data[k] || Date.now() - E.data[k].at > (live ? 5 : 30) * 60e3) {
@@ -20767,6 +20807,10 @@ function jrEodRowHtml(r, i, opt) {
 function jrEodRender() {
   const m = document.getElementById('jr-eod'); if (!m || !JR.eod) return;
   const E = JR.eod, tab = E.tab, k = E.kind = jrEodKind(), live = E.mode[tab] === 'live', mag = tab === 'mag' && live, D = E.data[k] || {}, rows = D.rows || [], next = jrNextTD(), lk = jrEodLk();
+  { const sc = m.querySelector('.eod-scroll'); if (sc && !jrEodS().min) E.scrollTop = sc.scrollTop; }   // keep the table's scroll position across redraws, shrinking and restoring
+  if (jrEodS().min) {   // shrunk: one small bar — tab and row count; a click opens the window exactly as it was
+    m.innerHTML = `<button type="button" onclick="jrEodMin(false)" title="Open the Scan window again" style="display:block;width:100%;background:var(--bg2);border:1px solid var(--green);border-radius:8px;color:var(--green);padding:8px 14px;font:inherit;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5);white-space:nowrap;">🔎 Scan · ${{ small: 'Small stocks', large: 'Large caps', mag: 'MAG 7+' }[tab]} · ${D.rows ? D.rows.length : '…'}</button>`;
+    jrEodPlace(); return; }
   const TAB = { small: 'Small stocks', large: 'Large caps', mag: 'MAG 7+' }[tab];
   const room = JR_WCAP[lk] - (JR.watch || []).filter(w => w.d === next && w.kind === lk).length;
   const keep = document.getElementById('jr-eod-sym')?.value || '';
@@ -20787,9 +20831,9 @@ function jrEodRender() {
         return it.rows.map((r, k) => jrEodRowHtml(r, 0, { one: true, live: r._mode === 'live' }).replace('<td>', k === 0 ? `<td style="white-space:nowrap;">${x} ` : '<td>')).join('')
           + (it.rows.some(r => r._mode === 'live') ? '' : `<tr><td></td><td colspan="9" style="font-size:10.5px;color:var(--text3);padding-top:0;">${it.sym}: no live row — no live quote or volume for it today yet.</td></tr>`);
       }).join('')}</table></div>` : '';
-  m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;max-width:1120px;width:96%;max-height:88vh;display:flex;flex-direction:column;padding:16px 18px;">
-    <div style="display:flex;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);">${[['small', 'Small stocks', '$0.10–$20'], ['large', 'Large caps', '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks']].map(([t, l, sub]) =>
-      `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${l} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}</div>
+  m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;width:100%;height:100%;box-sizing:border-box;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.55);display:flex;flex-direction:column;padding:16px 18px;">
+    <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${[['small', 'Small stocks', '$0.10–$20'], ['large', 'Large caps', '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks']].map(([t, l, sub]) =>
+      `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${l} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
     <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + ' · now' : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(next)}
       <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at ? 'scanned ' + new Date(D.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</span></h3>
     <div style="font-size:11.5px;color:var(--text2);margin-bottom:8px;">${mag
@@ -20811,12 +20855,13 @@ function jrEodRender() {
         <input id="jr-eod-q" type="text" value="${jrEsc(qText)}" placeholder="🔍 Search ticker" title="Type to filter the list (Esc clears)" style="width:150px;padding-right:26px;text-transform:uppercase;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" oninput="WM.q.scan=this.value.trim().toUpperCase().replace(/^\\$/,'');jrEodRender()" onkeydown="if(event.key==='Escape'){event.stopPropagation();this.value='';WM.q.scan='';jrEodRender()}"/>
         ${qText ? `<button type="button" onclick="WM.q.scan='';jrEodRender()" title="Clear (Esc)" style="position:absolute;right:3px;top:50%;transform:translateY(-50%);background:rgba(255,80,80,0.15);border:1px solid var(--red);border-radius:3px;color:var(--red);cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:1px 6px;">✕</button>` : ''}</span>${wmChipsHtml('scan')}</div>` : ''}
     ${live && tab !== 'mag' ? jrLiveFBar() : ''}
-    <div style="overflow:auto;flex:1;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mag ? headMag : head}
+    <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mag ? headMag : head}
       ${shown.length ? shown.map((r, i) => jrEodRowHtml(r, i, { live, mag })).join('')
         : `<tr><td colspan="10" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
       <button class="jr-btn" onclick="document.getElementById('jr-eod').remove()">Close</button>
-      <button class="jr-btn g" ${E.sel.size ? '' : 'disabled'} onclick="jrEodAdd()">Add ${E.sel.size || ''} to the ${lk} list for ${jrShowMD(next)}</button></div></div>`;
+      <button class="jr-btn g" ${E.sel.size ? '' : 'disabled'} onclick="jrEodAdd()">Add ${E.sel.size || ''} to the ${lk} list for ${jrShowMD(next)}</button></div></div>${jrEodPhone() ? '' : '<div class="eod-rs" title="Drag to resize" style="position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 55%,var(--green) 55%,var(--green) 63%,transparent 63%,transparent 75%,var(--green) 75%,var(--green) 83%,transparent 83%);border-bottom-right-radius:10px;"></div>'}`;
+  jrEodPlace(); { const sc = m.querySelector('.eod-scroll'); if (sc && E.scrollTop) sc.scrollTop = E.scrollTop; }
   if (typingQ) { const el = document.getElementById('jr-eod-q'); if (el) { el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n); } catch (e) {} } }   // keep the cursor while typing in the MAG 7+ search
 }
 function jrEodTog(s) {
