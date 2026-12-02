@@ -22264,9 +22264,10 @@ async function jcDraw(el, sym, tf, yrs, big) {
   const vc = LC.createChart(vol, { ...base,   // volume: no free axis drag (it could push 0 off the bottom) — the axis drag below changes VOL MAX instead, always anchored at 0
     handleScale: big ? { axisPressedMouseMove: { time: true, price: false }, axisDoubleClickReset: { time: true, price: false }, mouseWheel: true, pinch: true } : false, rightPriceScale: { borderVisible: false, minimumWidth: big ? 84 : 62, scaleMargins: { top: 0.12, bottom: 0.04 } },
     timeScale: { borderVisible: false, timeVisible: !!JC_INTRA[tf], secondsVisible: false, rightOffset: 3 } });
+  const HH = {};   // STEP 303: the chart object, filled in below (the price-scale provider needs its candles)
   const f = p => p < 0 ? '' : (px ? p.toFixed(4) : p.toFixed(2));
   const cs = ch.addCandlestickSeries({ upColor: '#22c55e', downColor: '#ef4444', borderUpColor: '#22c55e', borderDownColor: '#ef4444', wickUpColor: '#22c55e', wickDownColor: '#ef4444',
-    priceFormat: { type: 'custom', formatter: f, minMove: px ? 0.0001 : 0.01 }, autoscaleInfoProvider: jcPriceZoom });
+    priceFormat: { type: 'custom', formatter: f, minMove: px ? 0.0001 : 0.01 }, autoscaleInfoProvider: o => jcPriceZoom(o, HH.h) });
   // STEP 286: the live (unfinished) candle is drawn lighter than the final ones
   const jcCandle = r => r.live ? { time: r.time, open: r.open, high: r.high, low: r.low, close: r.close, color: r.close >= r.open ? 'rgba(34,197,94,.45)' : 'rgba(239,68,68,.45)', borderColor: r.close >= r.open ? 'rgba(34,197,94,.6)' : 'rgba(239,68,68,.6)', wickColor: r.close >= r.open ? 'rgba(34,197,94,.6)' : 'rgba(239,68,68,.6)' } : { time: r.time, open: r.open, high: r.high, low: r.low, close: r.close };
   const jcVolBar = r => ({ time: r.time, value: r.value, color: r.live ? (r.close >= r.open ? 'rgba(34,197,94,.4)' : 'rgba(239,68,68,.4)') : r.close >= r.open ? (light ? '#16a34a' : '#34e37a') : (light ? '#dc2626' : '#ff5a5a') });
@@ -22278,6 +22279,7 @@ async function jcDraw(el, sym, tf, yrs, big) {
   const H = { ch, vc, cs, vs, rows, all, start, big, sym, tf, top, lines: [], ma: {}, alive: true, lv: null, pats: [],
     timeScale: () => ch.timeScale(),
     remove() { this.alive = false; clearInterval(this.liveTimer); try { ch.remove(); } catch (_) {} try { vc.remove(); } catch (_) {} } };
+  HH.h = H;
   // STEP 286: "Live" label + refresh of today's candle as price_live updates (price-scan writes it every 5 minutes)
   const liveLabel = r => { let el = top.querySelector('.jc-live'); if (!r || !r.live) { if (el) el.remove(); return; }
     if (!el) { el = document.createElement('div'); el.className = 'jc-live'; el.style.cssText = 'position:absolute;left:6px;bottom:4px;z-index:3;font-size:9.5px;pointer-events:none;color:#facc15;opacity:.9;'; top.appendChild(el); }
@@ -22299,7 +22301,7 @@ async function jcDraw(el, sym, tf, yrs, big) {
   // moving averages
   JC_MA.forEach(([n, c]) => {
     const s = ch.addLineSeries({ color: jcMaColor(c), lineWidth: big ? 2 : 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, visible: !!JC.ma[n],
-      autoscaleInfoProvider: orig => JC.pbox || (JC.pz && JC.pz !== 1) ? null : orig() });   // zoomed in: the candles set the scale, not a far-away average
+      autoscaleInfoProvider: jcMaScale(H) });   // zoomed in / fixed: the candles set the scale, not a far-away average
     s.setData(jcSma(all, n, start)); H.ma[n] = s;
   });
   if (!big) top.insertAdjacentHTML('beforeend', `<div style="position:absolute;left:6px;top:4px;z-index:3;font-size:9.5px;pointer-events:none;display:flex;gap:6px;">${JC_MA.filter(([n]) => JC.ma[n]).map(([n, c]) => `<b style="color:${jcMaColor(c)}">${n}</b>`).join('')}<span style="color:#8090a0;">MA</span></div>`);
@@ -22641,8 +22643,8 @@ function jcDrawInit(H) {
     if (l0 == null || l1 == null || p0 == null || p1 == null) return;
     JC.pbox = { min: Math.max(0, p0), max: p1 }; JC.pz = 1; JC.pman = false;
     ts.setVisibleLogicalRange({ from: l0, to: l1 });
-    H.cs.applyOptions({ autoscaleInfoProvider: jcPriceZoom });
-    Object.values(H.ma).forEach(s => s.applyOptions({ autoscaleInfoProvider: orig => JC.pbox || (JC.pz && JC.pz !== 1) ? null : orig() }));
+    H.cs.applyOptions({ autoscaleInfoProvider: o => jcPriceZoom(o, H) });
+    Object.values(H.ma).forEach(s => s.applyOptions({ autoscaleInfoProvider: jcMaScale(H) }));
     H.ch.priceScale('right').applyOptions({ autoScale: true });
     jcTool('zoom');   // back to scroll / zoom; Default undoes it
   });
@@ -22896,8 +22898,8 @@ function jcFullRender() {
         <span style="font-size:10px;letter-spacing:1px;color:#8090a0;" title="Price scale: zoom in / out on the candles (0 never goes off the bottom) · Default = price and volume back to Auto (also after dragging the price scale)">PRICE</span>
         <button class="fbtn" onclick="jcPz(1.4)" title="Zoom in on the price" style="padding:3px 8px;">＋</button><button class="fbtn" onclick="jcPz(1/1.4)" title="Zoom out on the price" style="padding:3px 8px;">−</button>
         <button class="fbtn jc-tool" data-t="zoom" onclick="jcTool('zoom')" title="Zoom box: press and drag a rectangle over the area you want to see bigger — Default goes back" style="padding:3px 8px;">🔍 Zoom box</button>
-        <span title="Set the price scale yourself, e.g. $0 to $5 — stays while you change the time frame; Default goes back to Auto" style="display:inline-flex;gap:3px;align-items:center;font-size:11px;color:#8090a0;">$<input id="jc-pmin" type="number" step="any" min="0" placeholder="from" value="${JC.pman && JC.pbox ? +JC.pbox.min.toPrecision(6) : ''}" onkeydown="if(event.key==='Enter')jcPset()" style="width:62px;padding:3px 5px;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:4px;font-family:inherit;">–<input id="jc-pmax" type="number" step="any" min="0" placeholder="to" value="${JC.pman && JC.pbox ? +JC.pbox.max.toPrecision(6) : ''}" onkeydown="if(event.key==='Enter')jcPset()" style="width:62px;padding:3px 5px;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:4px;font-family:inherit;"><button class="fbtn" onclick="jcPset()" style="padding:3px 8px;">Set</button></span>
-        <button class="fbtn" onclick="jcPz(0)" title="Back to the view you get when you open the chart: full time range, price and volume on Auto" style="padding:3px 8px;">Default</button>
+        <span title="Set the price scale yourself, e.g. $0 to $5 — stays while you change the time frame. Stocks under $10 open at $0 – $10; Default goes back to that (Auto for $10 and up)" style="display:inline-flex;gap:3px;align-items:center;font-size:11px;color:#8090a0;">$<input id="jc-pmin" type="number" step="any" min="0" placeholder="from" value="${JC.pman && JC.pbox ? +JC.pbox.min.toPrecision(6) : ''}" onkeydown="if(event.key==='Enter')jcPset()" style="width:62px;padding:3px 5px;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:4px;font-family:inherit;">–<input id="jc-pmax" type="number" step="any" min="0" placeholder="to" value="${JC.pman && JC.pbox ? +JC.pbox.max.toPrecision(6) : ''}" onkeydown="if(event.key==='Enter')jcPset()" style="width:62px;padding:3px 5px;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:4px;font-family:inherit;"><button class="fbtn" onclick="jcPset()" style="padding:3px 8px;">Set</button></span>
+        <button class="fbtn" onclick="jcPz(0)" title="Back to the view you get when you open the chart: full time range, price at $0 – $10 for a stock under $10 (Auto from $10), volume on Auto" style="padding:3px 8px;">Default</button>
         <span style="width:6px"></span>
         <span style="font-size:10px;letter-spacing:1px;color:#8090a0;">MA</span>
         ${JC_MA.map(([n, c]) => `<button class="fbtn jc-ma" data-n="${n}" onclick="jcMaToggle(${n})" title="${n}-period moving average — click to show / hide" style="color:${jcMaColor(c)};border-color:${jcMaColor(c)};font-weight:700;padding:3px 7px;">${n}</button>`).join('')}
@@ -22915,7 +22917,7 @@ function jcFullRender() {
       • <b>Timeframes:</b> 1 min · 5 min · 15 min · 30 min · 1 hour · Day · Week · Month. Day / Week / Month show 1 or 2 years from your price history.<br>
       • <b>How far back:</b> 1 min ≈ last 7 days · 5 / 15 / 30 min ≈ last 60 days · 1 hour ≈ last 2 years (that's what the data source keeps). Minute charts include pre-market and after-hours; they open on the latest day — zoom out or drag to go back.<br>
       • <b>🔍 Zoom box:</b> click it, then press and drag a rectangle over the candles you want to see — that time and price range fills the chart. <b>Default</b> goes back to the opening view. (Mouse wheel / two-finger pinch still zoom the time axis.)<br>
-      • <b>Price scale:</b> PRICE ＋ / − zooms in / out on the candles (never below 0); you can also drag the price scale on the right up / down. <b>Default</b> puts price and volume back to Auto.<br>
+      • <b>Price scale:</b> PRICE ＋ / − zooms in / out on the candles (never below 0); you can also drag the price scale on the right up / down. <b>Default</b> puts price and volume back to the opening view: $0 – $10 for a stock under $10 (the top rises to the next whole $5 if a candle in view is higher), Auto for $10 and up.<br>
       • <b>Zoom:</b> ＋ / − buttons, mouse wheel or trackpad pinch · <b>Move:</b> drag left / right · <b>Reset</b> shows the whole range · hover a candle to see open, high, low, close and volume.<br>
       • <b>Volume:</b> its own panel under the candles with its scale on the right (K = thousands, M = millions). Drag the <b>⇕ volume</b> bar up or down to make it taller or shorter — it's remembered. <b>VOL MAX</b> sets the top of the volume scale: Auto = the highest bar in view; pick a lower max (or ▲), or drag the volume scale on the right, to see small volume — bars above it are cut off, and 0 always stays at the bottom (double-click the scale = Auto). Hover a candle: the date at the bottom shows its volume.<br>
       • <b>Moving averages:</b> 3 yellow · 8 purple · 15 green · 50 blue · 100 white (black in light mode) · 200 red (simple averages of the close). Click a number to show / hide it.<br>
@@ -22934,19 +22936,42 @@ function jcFullRender() {
     if (tfs && act && tfs.scrollWidth > tfs.clientWidth + 1) tfs.scrollLeft = Math.max(0, act.getBoundingClientRect().left - tfs.getBoundingClientRect().left + tfs.scrollLeft - 24); }
   if (JC.full) { try { JC.full.remove(); } catch (_) {} JC.full = null; }
   jcBarRefresh(); jcToolApply(); phPop(JC.sym);
-  jcDraw(document.getElementById('jc-full-box'), JC.sym, JC.tf, JC.yrs, true).then(c => { JC.full = c; jcToolApply(); });
+  jcDraw(document.getElementById('jc-full-box'), JC.sym, JC.tf, JC.yrs, true).then(c => { JC.full = c; jcToolApply(); if (c) { jcPboxSync(c); c.ch.timeScale().subscribeVisibleLogicalRangeChange(() => { if (JC.full === c) jcPboxSync(c); }); } });
 }
 function jcVisMax(H) {   // highest volume bar in view
   const r = H.vc.timeScale().getVisibleLogicalRange(); const a = Math.max(0, Math.floor(r ? r.from : 0)), b = Math.min(H.rows.length - 1, Math.ceil(r ? r.to : H.rows.length - 1));
   let m = 0; for (let i = a; i <= b; i++) m = Math.max(m, H.rows[i].value || 0); return m || 1000;
 }
 // price zoom (＋ / − / Default next to the averages): zooms around the middle of the candles in view; never below 0
-function jcPriceZoom(orig) {
+// STEP 303: the default price scale — a stock whose last price is under $10 opens at $0 – $10 (the same as typing 0 and 10 in the $ boxes); if a candle in view
+// went above $10 the top is the next whole $5 above the highest high in view, so nothing is cut off. $10 and up: Auto, as before. null = Auto.
+function jcViewHigh(H) {
+  const r = H.ch.timeScale().getVisibleLogicalRange(), n = H.rows.length; if (!n) return 0;
+  const a = Math.max(0, Math.floor(r ? r.from : 0)), b = Math.min(n - 1, Math.ceil(r ? r.to : n - 1)); let m = 0;
+  for (let i = a; i <= b; i++) m = Math.max(m, H.rows[i].high || 0); return m;
+}
+function jcDefBox(H) {
+  if (!H || !H.rows || !H.rows.length || !H.ch) return null;
+  if (!(H.rows[H.rows.length - 1].close < 10)) return null;
+  const hi = jcViewHigh(H);
+  return { min: 0, max: hi > 10 ? Math.floor(hi / 5) * 5 + 5 : 10 };
+}
+// the moving-average lines never widen the scale when the price scale is fixed or zoomed (typed / default / zoom box)
+const jcMaScale = H => orig => JC.pbox || (JC.pz && JC.pz !== 1) || jcDefBox(H) ? null : orig();
+function jcPriceZoom(orig, H) {
   if (JC.pbox) { const o = orig(); return { priceRange: { minValue: JC.pbox.min, maxValue: JC.pbox.max }, margins: o && o.margins }; }
+  const d = jcDefBox(H);
+  if (d && (!JC.pz || JC.pz === 1)) { const o = orig(); return { priceRange: { minValue: d.min, maxValue: d.max }, margins: o && o.margins }; }
   const o = orig(); if (!o || !o.priceRange || !JC.pz || JC.pz === 1) return o;
-  const lo = o.priceRange.minValue, hi = o.priceRange.maxValue, mid = (lo + hi) / 2, half = (hi - lo) / 2 / JC.pz;
+  const lo = d ? d.min : o.priceRange.minValue, hi = d ? d.max : o.priceRange.maxValue, mid = (lo + hi) / 2, half = (hi - lo) / 2 / JC.pz;
   let a = mid - half, b = mid + half; if (a < 0) { b -= a; a = 0; }
   return { priceRange: { minValue: a, maxValue: b }, margins: o.margins };
+}
+// the $ from / to boxes show the scale in use: the default ($0 / $10 …) unless you typed your own
+function jcPboxSync(H) {
+  if (!H || JC.pman || JC.pbox) return;
+  const a = document.getElementById('jc-pmin'), b = document.getElementById('jc-pmax'); if (!a || !b || a === document.activeElement || b === document.activeElement) return;
+  const d = jcDefBox(H); a.value = d ? d.min : ''; b.value = d ? d.max : '';
 }
 // your own price scale (STEP 95): $from – $to on the right axis; kept while you change time frame / years, cleared by Default or another ticker
 function jcPset() {
@@ -22954,8 +22979,8 @@ function jcPset() {
   const a = parseFloat(document.getElementById('jc-pmin')?.value), b = parseFloat(document.getElementById('jc-pmax')?.value);
   if (!(isFinite(a) && isFinite(b) && b > a && a >= 0)) { showToast('Price scale', 'Type a from and a to price, e.g. 0 and 5', 'error'); return; }
   JC.pbox = { min: a, max: b }; JC.pz = 1; JC.pman = true;
-  H.cs.applyOptions({ autoscaleInfoProvider: jcPriceZoom });
-  Object.values(H.ma).forEach(s => s.applyOptions({ autoscaleInfoProvider: orig => JC.pbox || (JC.pz && JC.pz !== 1) ? null : orig() }));
+  H.cs.applyOptions({ autoscaleInfoProvider: o => jcPriceZoom(o, H) });
+  Object.values(H.ma).forEach(s => s.applyOptions({ autoscaleInfoProvider: jcMaScale(H) }));
   H.ch.priceScale('right').applyOptions({ autoScale: true });
 }
 function jcPz(f) {
@@ -22963,8 +22988,8 @@ function jcPz(f) {
   if (!f) { JC.pz = 1; JC.vmax = 0; JC.pbox = null; JC.pman = false; jcFullRender(); return; }
   JC.pbox = null; JC.pman = false;   // Default = exactly the view you get when you open the chart (time range, price and volume on Auto)
   JC.pz = Math.min(20, Math.max(0.25, (JC.pz || 1) * f));
-  H.cs.applyOptions({ autoscaleInfoProvider: jcPriceZoom });
-  Object.values(H.ma).forEach(s => s.applyOptions({ autoscaleInfoProvider: orig => JC.pbox || (JC.pz && JC.pz !== 1) ? null : orig() }));
+  H.cs.applyOptions({ autoscaleInfoProvider: o => jcPriceZoom(o, H) });
+  Object.values(H.ma).forEach(s => s.applyOptions({ autoscaleInfoProvider: jcMaScale(H) }));
   H.ch.priceScale('right').applyOptions({ autoScale: true });
 }
 function jcSet(tf) { JC.tf = tf; JC.vmax = 0; JC.pz = 1; if (!JC.pman) JC.pbox = null; jcFullRender(); }
