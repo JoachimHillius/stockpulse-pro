@@ -188,6 +188,10 @@ body.light-mode .wl-col-hdr{color:#1a2235;background:#dde3ef;}
 .wl-dense-row:hover{background:rgba(255,255,255,0.04);}
 body.light-mode .wl-dense-row:hover{background:rgba(0,0,0,0.04);}
 .wl-sym-cell{font-size:12px;font-weight:700;color:var(--text);white-space:nowrap;}
+.wl-symbtns{float:right;white-space:nowrap;}   /* at the right edge of the cell, so a tap on the ticker still opens the row */
+.wl-symbtn{background:transparent;border:none;cursor:pointer;padding:0 0 0 4px;font-size:11px;opacity:.28;}
+.wl-symbtn:hover,.wl-symbtn:focus-visible{opacity:1;}
+#wl-print .wl-symbtns{display:none;}
 body.light-mode .wl-sym-cell{color:#0d1420;}
 .wl-name-cell{font-size:11px;color:#e8edf5;overflow:hidden;white-space:nowrap;max-width:140px;min-width:0;display:flex;align-items:center;gap:4px;}
 .wl-name-txt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
@@ -3803,6 +3807,11 @@ function _rerenderWlGroup(secId) {
 // Price shown for a row, in order: fresh price_live (Yahoo, pre/after-hours aware) -> Finnhub live quote -> price captured by the last RSI scan -> latest stored close -> '—'.
 // Live quotes arrive in throttled batches, so most rows would otherwise show '—' until their turn.
 // 🔔 Watchlist alarm (STEP 68): admin only — the server checks armed alarms every 5 minutes and sends them to Telegram.
+// "📰 News" / "Single Pattern" icons beside the ticker, see-through like the 🔔 (every user)
+function _wlSymBtns(sym) {
+  const b = (icon, fn, tip) => `<button type="button" class="wl-symbtn" onclick="event.stopPropagation();${fn}('${sym}')" title="${tip}" aria-label="${tip}">${icon}</button>`;
+  return `<span class="wl-symbtns">${b('📰', 'openSymNews', 'News')}${b('🕯️', 'openSymPattern', 'Single Pattern')}</span>`;
+}
 function _wlBell(sym, q, rsi) {
   if (!(typeof SPA === 'object' && SPA.me && SPA.me.role === 'admin')) return '';
   const on = (window._alarmsArmed || []).filter(a => a.symbol === sym);
@@ -3888,7 +3897,7 @@ function _wlBuildRow(sym, sector, customTickers, _maxDate, combined) {
     // Compact sector select on every row (built-in, user and RSI-only): writes public.sector_override.
     const sectorEditHtml = _wlRowSectorSelect(sym, sector, sectorNeedsEdit);
     return `<div class="wl-dense-row" data-sym="${sym}" data-sector="${String(sector).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" onclick="showHoverPopup('${sym}',this)" style="cursor:pointer;">
-      <span class="wl-sym-cell">${sym}${_wlRsiBadge(rsi?.rsi_1d)}${_wlBell(sym, q, rsi)}</span>
+      <span class="wl-sym-cell">${sym}${_wlRsiBadge(rsi?.rsi_1d)}${_wlBell(sym, q, rsi)}${_wlSymBtns(sym)}</span>
       <span class="wl-name-cell"${combined ? ` title="${(COMPANY_NAMES[sym] || sym)} · ${sector}"` : ''}><span class="wl-name-txt">${COMPANY_NAMES[sym] || ''}</span>${sectorEditHtml}${isCustom ? `<button onclick="event.stopPropagation();removeUserTicker('${sym}')" style="background:transparent;border:none;color:#ff6b6b;cursor:pointer;font-size:14px;padding:0 4px;margin-left:2px;flex:0 0 auto;" title="Remove from watchlist">×</button>` : ''}</span>
       ${priceCellHtml}
       <span class="pct-cell ${netClr}" style="text-align:right;">${netVal == null ? '—' : (netVal >= 0 ? '+' : '') + Number(netVal).toFixed(2)}</span>
@@ -17229,6 +17238,51 @@ async function spDownloadPdf() {
 const _spPopRows = {};
 let _spPopNext = null;
 function spPopup(sym, el) { _spPopNext = sym; showHoverPopup(sym, el); }
+// ── "📰 News" and "Single Pattern" buttons (Watchlist rows, pop-up chart, full chart): one symbol, no searching, no tab switch.
+function closeSymNews() { document.getElementById('sym-news')?.remove(); window.removeEventListener('keydown', _symNewsKey, true); }
+// capture on window: Esc closes only this panel, not the full chart underneath
+function _symNewsKey(e) { if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); closeSymNews(); } }
+async function openSymNews(sym) {
+  sym = String(sym || '').toUpperCase(); if (!sym) return;
+  closeSymNews();
+  const el = document.createElement('div'); el.id = 'sym-news'; el.dataset.sym = sym; el.setAttribute('role', 'dialog');
+  el.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10050;width:min(560px,calc(100vw - 24px));max-height:80vh;overflow:auto;box-sizing:border-box;background:var(--bg2);border:1px solid var(--cyan);border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.7);padding:12px 14px;';
+  el.addEventListener('click', e => e.stopPropagation());   // a click in the panel must not close the stock pop-up behind it
+  el.innerHTML = `<div style="display:flex;align-items:center;margin-bottom:8px;"><b style="color:var(--cyan);font-size:14px;letter-spacing:1px;">📰 ${_spEsc(sym)}</b>
+      <button type="button" class="fbtn" onclick="closeSymNews()" title="Close (Esc)" aria-label="Close" style="margin-left:auto;">✕</button></div><div id="sym-news-body" style="font-size:12px;line-height:1.5;color:var(--text);">…</div>`;
+  document.body.appendChild(el);
+  window.addEventListener('keydown', _symNewsKey, true);
+  const [info] = await Promise.all([
+    tiGet(sym).catch(e => { console.warn('[sym news] headlines', e); return null; }),
+    (async () => {
+      try { const supa = await getSupabaseAsync(); const { data, error } = await supa.from('sp_news').select('symbol,verdict,n_articles,n_good,n_bad,items,checked_at').eq('symbol', sym).maybeSingle(); if (error) throw error; if (data) _spNews[sym] = data; }
+      catch (e) { console.warn('[sym news] sp_news', e); }
+    })()]);
+  const body = el.isConnected ? el.querySelector('#sym-news-body') : null; if (!body) return;   // closed or replaced while loading
+  const heads = ((info && info.news) || []).map(n => `<div style="margin-top:3px;">• ${_spLink(n.url, n.headline)} <span style="color:#8090a0;font-size:10.5px;">${_spEsc(n.source || '')}${n.published_at ? ' · ' + _spWhen(n.published_at) + ' ET' : ''}</span></div>`).join('');
+  let tagged = '';
+  if ((_spNews[sym]?.items || []).length) {   // the same rows Single Pattern shows under its "News" word
+    const open = _spNewsOpen; _spNewsOpen = sym + '|n';
+    tagged = `<table style="width:100%;border-collapse:collapse;margin-top:8px;">${_spNewsRow(sym, sym, 1)}</table>`;
+    _spNewsOpen = open;
+  }
+  body.innerHTML = heads || tagged ? heads + tagged : '<span style="color:#8090a0;">No recent news</span>';
+}
+async function openSymPattern(sym) {
+  sym = String(sym || '').toUpperCase(); if (!sym) return;
+  closeSymNews();
+  // load what the Single Pattern page loads, if it hasn't been opened yet (nothing switches tabs)
+  if (_spRows === null && !_spLoading) initSinglePattern();
+  if (_spCmp === null && !_spCmpLoading) _spLoadCompare();
+  for (let i = 0; i < 100 && (_spRows === null || _spLoading || _spCmp === null || _spCmpLoading); i++) await new Promise(r => setTimeout(r, 100));
+  await _spLoadNews();
+  // the pop-up's box reads the rows the page has drawn; a listed symbol that isn't drawn (filtered out, other tab) is filled in here
+  if (!_spPopRows[sym]) {
+    const hit = (_spRows || []).find(r => r.symbol === sym), mine = (_spCmp || []).find(r => r.symbol === sym);
+    if (hit) _spPopRows[sym] = hit; else if (mine) _spPopRows[sym] = Object.assign({}, mine, { close: mine.signal_date ? mine.entry : mine.close });
+  }
+  spPopup(sym);
+}
 function _spPopPanel(sym) {
   const mine = _spPopNext === sym; _spPopNext = null;
   if (!mine) return '';
@@ -23021,7 +23075,9 @@ function jcPopupHtml(sym) {
       ${[[1, '1Y'], [2, '2Y']].map(([y, l]) => `<button class="fbtn jc-y" data-y="${y}" onclick="event.stopPropagation();jcPop('${sym}',null,${y})" style="padding:2px 7px;font-size:10px;">${l}</button>`).join('')}
       <span style="width:6px"></span>
       ${[['D', 'Day'], ['W', 'Week'], ['M', 'Month']].map(([t, l]) => `<button class="fbtn jc-t" data-t="${t}" onclick="event.stopPropagation();jcPop('${sym}','${t}')" style="padding:2px 7px;font-size:10px;">${l}</button>`).join('')}
-      <button class="fbtn" onclick="event.stopPropagation();jcOpenFull('${sym}')" title="Open the full chart with 1-min to 1-hour, zoom and more" style="margin-left:auto;padding:2px 8px;font-size:10px;">⤢ Full chart</button>
+      <button class="fbtn" onclick="event.stopPropagation();openSymNews(this.closest('#jc-pop').dataset.sym)" style="margin-left:auto;padding:2px 8px;font-size:10px;">📰 News</button>
+      <button class="fbtn" onclick="event.stopPropagation();openSymPattern(this.closest('#jc-pop').dataset.sym)" style="padding:2px 8px;font-size:10px;">Single Pattern</button>
+      <button class="fbtn" onclick="event.stopPropagation();jcOpenFull('${sym}')" title="Open the full chart with 1-min to 1-hour, zoom and more" style="padding:2px 8px;font-size:10px;">⤢ Full chart</button>
     </div>
     <div id="jc-pop-box" onclick="jcOpenFull('${sym}')" title="Click to open the full chart" style="height:210px;cursor:zoom-in;"></div></div>`;
 }
@@ -23059,7 +23115,9 @@ function jcFullRender() {
         <span class="jc-r1x">
         <button class="fbtn" onclick="jcZoom(0.7)" title="Zoom in">＋</button><button class="fbtn" onclick="jcZoom(1.4)" title="Zoom out">−</button>
         <button class="fbtn" onclick="jcZoom(0)" title="Show the whole range">Reset</button>
-        <button class="fbtn${JC.help ? ' active' : ''}" onclick="JC.help=!JC.help;jcFullRender()" title="How the chart works">ⓘ How it works</button></span>
+        <button class="fbtn${JC.help ? ' active' : ''}" onclick="JC.help=!JC.help;jcFullRender()" title="How the chart works">ⓘ How it works</button>
+        <button class="fbtn jc-symbtn" onclick="event.stopPropagation();openSymNews(JC.sym)">📰 News</button>
+        <button class="fbtn jc-symbtn" onclick="event.stopPropagation();openSymPattern(JC.sym)">Single Pattern</button></span>
         <button class="fbtn jc-toolsbtn${JC.tool ? ' active' : ''}" onclick="jcToolsToggle(event)" title="Zoom, drawing tools, price range, moving averages, patterns, support / resistance, PNG / PDF" aria-expanded="false">⚙ Tools</button>
         <button class="fbtn" onclick="jcCloseFull()" title="Close (Esc)" style="border-color:var(--cyan);color:var(--cyan);font-weight:700;">✕ Close</button></span></div>
     <div class="jc-pnl" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 16px;border-bottom:1px solid var(--border2);">
@@ -23067,6 +23125,8 @@ function jcFullRender() {
         <button class="fbtn" onclick="jcZoom(0.7)" title="Zoom in">＋</button><button class="fbtn" onclick="jcZoom(1.4)" title="Zoom out">−</button>
         <button class="fbtn" onclick="jcZoom(0)" title="Show the whole range">Reset</button>
         <button class="fbtn${JC.help ? ' active' : ''}" onclick="jcToolsClose();JC.help=!JC.help;jcFullRender()" title="How the chart works">ⓘ How it works</button>
+        <button class="fbtn jc-symbtn" onclick="event.stopPropagation();jcToolsClose();openSymNews(JC.sym)">📰 News</button>
+        <button class="fbtn jc-symbtn" onclick="event.stopPropagation();jcToolsClose();openSymPattern(JC.sym)">Single Pattern</button>
         <button class="fbtn" onclick="jcToolsClose()" title="Close the tools (Esc)" aria-label="Close the tools" style="margin-left:auto;">✕</button></span>
       <span style="font-size:10px;letter-spacing:1px;color:#8090a0;margin-right:2px;">DRAW</span>
       ${[['trend', '╱ Trend line'], ['pen', '✏️ Freehand'], ['hline', '─ Horizontal'], ['zone', '▭ Zone'], ['text', 'T Text'], ['bubble', '💬 Bubble'], ['paint', '🎨 Recolor'], ['erase', '⌫ Erase']].map(([t, l]) => `<button class="fbtn jc-tool" data-t="${t}" onclick="jcTool('${t}')">${l}</button>`).join('')}
