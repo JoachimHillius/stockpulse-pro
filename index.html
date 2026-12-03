@@ -191,10 +191,15 @@ body.light-mode .wl-dense-row:hover{background:rgba(0,0,0,0.04);}
 .wl-symbtns{display:inline-block;white-space:nowrap;vertical-align:middle;font-weight:400;letter-spacing:0;}
 .wl-sym-cell .wl-symbtns{float:right;}
 /* in tables the icons sit on their own line under the ticker, so no column gets wider */
-td .wl-symbtns{display:block;line-height:1.1;text-align:left;}
-td .wl-symbtns .wl-symbtn:first-child{padding-left:0;}   /* Watchlist: at the right edge of the cell, so a tap on the ticker still opens the row */
-.wl-symbtn{background:transparent;border:none;cursor:pointer;padding:0 0 0 4px;font-size:11px;opacity:.28;}
-.wl-symbtn:hover,.wl-symbtn:focus-visible{opacity:1;}
+td .wl-symbtns{display:block;line-height:1.1;text-align:left;margin:0 -4px;}   /* borrows the cell padding so the framed icons do not widen the column */
+/* News / Single Pattern buttons: one solid dark-blue style for list rows and chart headers, identical in dark and light mode */
+.wl-symbtn,.fbtn.jc-symbtn{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;background:#1d4ed8;border:2px solid #1e3a8a;border-radius:5px;color:#fff;opacity:1;filter:none;transition:none;cursor:pointer;vertical-align:middle;}
+.wl-symbtn{width:19px;height:19px;margin-left:2px;padding:0;}
+.wl-symbtn:first-child{margin-left:0;}
+.fbtn.jc-symbtn{gap:4px;}
+/* the :not(:disabled) copies out-rank the app-wide tap effect, which would brighten the button with a filter */
+.wl-symbtn:hover,.fbtn.jc-symbtn:hover,button.wl-symbtn:active:not(:disabled),button.fbtn.jc-symbtn:active:not(:disabled),button.wl-symbtn.sp-press:not(:disabled),button.fbtn.jc-symbtn.sp-press:not(:disabled){background:#1e40af;filter:none;}
+.symico{width:15px;height:15px;flex:0 0 auto;display:block;}
 #wl-print .wl-symbtns{display:none;}
 body.light-mode .wl-sym-cell{color:#0d1420;}
 .wl-name-cell{font-size:11px;color:#e8edf5;overflow:hidden;white-space:nowrap;max-width:140px;min-width:0;display:flex;align-items:center;gap:4px;}
@@ -842,6 +847,8 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
         <button class="fbtn" onclick="setMktRange('1W',this)">1W</button>
         <button class="fbtn" onclick="setMktRange('1M',this)">1M</button>
         <button class="fbtn" onclick="setMktRange('3M',this)">3M</button>
+        <button class="fbtn jc-symbtn" data-symico="news" title="News" onclick="openSymNews((_tvMktSym||_mktSym||'SPY').toUpperCase())" style="margin-left:6px;">News</button>
+        <button class="fbtn jc-symbtn" data-symico="pattern" title="Single Pattern" onclick="openSymPattern((_tvMktSym||_mktSym||'SPY').toUpperCase())">Single Pattern</button>
         <button class="fbtn" onclick="jcOpenFull((_tvMktSym||_mktSym||'SPY').toUpperCase())" title="Open the full chart (zoom, drawings, volume size)" style="margin-left:6px;">⤢ Full chart</button>
       </div>
     </div>
@@ -3811,19 +3818,26 @@ function _rerenderWlGroup(secId) {
 // Price shown for a row, in order: fresh price_live (Yahoo, pre/after-hours aware) -> Finnhub live quote -> price captured by the last RSI scan -> latest stored close -> '—'.
 // Live quotes arrive in throttled batches, so most rows would otherwise show '—' until their turn.
 // 🔔 Watchlist alarm (STEP 68): admin only — the server checks armed alarms every 5 minutes and sends them to Telegram.
-// "📰 News" / "Single Pattern" icons beside the ticker, see-through like the 🔔 (every user). Used by every list that shows one stock per row.
+// "📰 News" / "Single Pattern" framed icons beside the ticker (every user). Used by every list that shows one stock per row.
 // noPattern: the Single Pattern tabs, where the row itself already opens the stock pop-up.
+// drawn here because the 📰 / 🕯️ emoji cannot be made white
+const SYM_ICO = {
+  news: '<svg class="symico" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M4.5 5.5h7M4.5 8.2h7M4.5 10.9h4"/></svg>',
+  pattern: '<svg class="symico" viewBox="0 0 16 16" aria-hidden="true" fill="#fff" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M5 1.5v13M11.5 2.5v11"/><rect x="3" y="4.5" width="4" height="6.5"/><rect x="9.5" y="5.5" width="4" height="4"/></svg>',
+};
+// buttons written in the page's HTML get their icon here
+document.querySelectorAll('[data-symico]').forEach(el => el.insertAdjacentHTML('afterbegin', SYM_ICO[el.dataset.symico]));
 const _symOk = v => { const t = String(v ?? '').trim().toUpperCase(); return /^[A-Z][A-Z0-9.\-^=]{0,11}$/.test(t) ? t : ''; };
 const _symBtn = (icon, call, tip, extra = '') => `<button type="button" class="wl-symbtn" ${extra} onclick="event.stopPropagation();${call}" title="${tip}" aria-label="${tip}">${icon}</button>`;
 function _wlSymBtns(sym, noPattern) {
   const t = _symOk(sym); if (!t) return '';
-  return `<span class="wl-symbtns">${_symBtn('📰', `openSymNews('${t}')`, 'News')}${noPattern ? '' : _symBtn('🕯️', `openSymPattern('${t}')`, 'Single Pattern')}</span>`;
+  return `<span class="wl-symbtns">${_symBtn(SYM_ICO.news, `openSymNews('${t}')`, 'News')}${noPattern ? '' : _symBtn(SYM_ICO.pattern, `openSymPattern('${t}')`, 'Single Pattern')}</span>`;
 }
 // next to an editable symbol box (Journal cards and plans): reads what is in the box at the click, and shows only while the box is filled
 function _symBoxBtns(selector, sym) {
   const keep = 'onmousedown="event.preventDefault()"';   // stay in the box: leaving it redraws the table and the click would be lost
   const read = `document.querySelector('${selector.replace(/'/g, "\\'")}')?.value`;
-  return `<span class="wl-symbtns" data-symbox="${selector.replace(/"/g, '&quot;')}" style="${_symOk(sym) ? '' : 'display:none;'}">${_symBtn('📰', `openSymNews(${read.replace(/"/g, '&quot;')})`, 'News', keep)}${_symBtn('🕯️', `openSymPattern(${read.replace(/"/g, '&quot;')})`, 'Single Pattern', keep)}</span>`;
+  return `<span class="wl-symbtns" data-symbox="${selector.replace(/"/g, '&quot;')}" style="${_symOk(sym) ? '' : 'display:none;'}">${_symBtn(SYM_ICO.news, `openSymNews(${read.replace(/"/g, '&quot;')})`, 'News', keep)}${_symBtn(SYM_ICO.pattern, `openSymPattern(${read.replace(/"/g, '&quot;')})`, 'Single Pattern', keep)}</span>`;
 }
 document.addEventListener('input', e => {
   if (!e.target || !e.target.matches || !e.target.matches('input')) return;
@@ -19024,6 +19038,8 @@ async function jrOpenCardModal(id) {
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
       <b style="color:var(--cyan);letter-spacing:.5px;font-size:15px;">${jrEsc(sym)}${t.kind === 'option' ? ` ${jrEsc((t.opt_type || '').toUpperCase())} $${jrEsc(t.strike ?? '')}` : ''}</b>
       <span style="color:var(--text3);font-size:11px;">entered ${jrShowMDY(t.d)}</span><span style="flex:1;"></span>
+      <button class="fbtn jc-symbtn" title="News" onclick="event.stopPropagation();openSymNews('${jrEsc(sym)}')">${SYM_ICO.news}News</button>
+      <button class="fbtn jc-symbtn" title="Single Pattern" onclick="event.stopPropagation();openSymPattern('${jrEsc(sym)}')">${SYM_ICO.pattern}Single Pattern</button>
       <button class="jr-btn" onclick="jcOpenFull('${jrEsc(sym)}')" title="Full chart: zoom, drawings, volume">⤢ Full chart</button>
       ${t.scalp_group ? '' : `<button class="jr-btn" onclick="jrSellPop(${t.id})" title="Sell part of the position">Sell part</button><button class="jr-btn" onclick="jrClosePop(${t.id})">Close trade</button>`}
       <button class="jr-btn" onclick="jrCmClose(false)">✕</button></div>
@@ -23094,8 +23110,8 @@ function jcPopupHtml(sym) {
       ${[[1, '1Y'], [2, '2Y']].map(([y, l]) => `<button class="fbtn jc-y" data-y="${y}" onclick="event.stopPropagation();jcPop('${sym}',null,${y})" style="padding:2px 7px;font-size:10px;">${l}</button>`).join('')}
       <span style="width:6px"></span>
       ${[['D', 'Day'], ['W', 'Week'], ['M', 'Month']].map(([t, l]) => `<button class="fbtn jc-t" data-t="${t}" onclick="event.stopPropagation();jcPop('${sym}','${t}')" style="padding:2px 7px;font-size:10px;">${l}</button>`).join('')}
-      <button class="fbtn" onclick="event.stopPropagation();openSymNews(this.closest('#jc-pop').dataset.sym)" style="margin-left:auto;padding:2px 8px;font-size:10px;">📰 News</button>
-      <button class="fbtn" onclick="event.stopPropagation();openSymPattern(this.closest('#jc-pop').dataset.sym)" style="padding:2px 8px;font-size:10px;">Single Pattern</button>
+      <button class="fbtn jc-symbtn" title="News" onclick="event.stopPropagation();openSymNews(this.closest('#jc-pop').dataset.sym)" style="margin-left:auto;padding:2px 8px;font-size:10px;">${SYM_ICO.news}News</button>
+      <button class="fbtn jc-symbtn" title="Single Pattern" onclick="event.stopPropagation();openSymPattern(this.closest('#jc-pop').dataset.sym)" style="padding:2px 8px;font-size:10px;">${SYM_ICO.pattern}Single Pattern</button>
       <button class="fbtn" onclick="event.stopPropagation();jcOpenFull('${sym}')" title="Open the full chart with 1-min to 1-hour, zoom and more" style="padding:2px 8px;font-size:10px;">⤢ Full chart</button>
     </div>
     <div id="jc-pop-box" onclick="jcOpenFull('${sym}')" title="Click to open the full chart" style="height:210px;cursor:zoom-in;"></div></div>`;
@@ -23135,8 +23151,8 @@ function jcFullRender() {
         <button class="fbtn" onclick="jcZoom(0.7)" title="Zoom in">＋</button><button class="fbtn" onclick="jcZoom(1.4)" title="Zoom out">−</button>
         <button class="fbtn" onclick="jcZoom(0)" title="Show the whole range">Reset</button>
         <button class="fbtn${JC.help ? ' active' : ''}" onclick="JC.help=!JC.help;jcFullRender()" title="How the chart works">ⓘ How it works</button>
-        <button class="fbtn jc-symbtn" onclick="event.stopPropagation();openSymNews(JC.sym)">📰 News</button>
-        <button class="fbtn jc-symbtn" onclick="event.stopPropagation();openSymPattern(JC.sym)">Single Pattern</button></span>
+        <button class="fbtn jc-symbtn" title="News" onclick="event.stopPropagation();openSymNews(JC.sym)">${SYM_ICO.news}News</button>
+        <button class="fbtn jc-symbtn" title="Single Pattern" onclick="event.stopPropagation();openSymPattern(JC.sym)">${SYM_ICO.pattern}Single Pattern</button></span>
         <button class="fbtn jc-toolsbtn${JC.tool ? ' active' : ''}" onclick="jcToolsToggle(event)" title="Zoom, drawing tools, price range, moving averages, patterns, support / resistance, PNG / PDF" aria-expanded="false">⚙ Tools</button>
         <button class="fbtn" onclick="jcCloseFull()" title="Close (Esc)" style="border-color:var(--cyan);color:var(--cyan);font-weight:700;">✕ Close</button></span></div>
     <div class="jc-pnl" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 16px;border-bottom:1px solid var(--border2);">
@@ -23144,8 +23160,8 @@ function jcFullRender() {
         <button class="fbtn" onclick="jcZoom(0.7)" title="Zoom in">＋</button><button class="fbtn" onclick="jcZoom(1.4)" title="Zoom out">−</button>
         <button class="fbtn" onclick="jcZoom(0)" title="Show the whole range">Reset</button>
         <button class="fbtn${JC.help ? ' active' : ''}" onclick="jcToolsClose();JC.help=!JC.help;jcFullRender()" title="How the chart works">ⓘ How it works</button>
-        <button class="fbtn jc-symbtn" onclick="event.stopPropagation();jcToolsClose();openSymNews(JC.sym)">📰 News</button>
-        <button class="fbtn jc-symbtn" onclick="event.stopPropagation();jcToolsClose();openSymPattern(JC.sym)">Single Pattern</button>
+        <button class="fbtn jc-symbtn" title="News" onclick="event.stopPropagation();jcToolsClose();openSymNews(JC.sym)">${SYM_ICO.news}News</button>
+        <button class="fbtn jc-symbtn" title="Single Pattern" onclick="event.stopPropagation();jcToolsClose();openSymPattern(JC.sym)">${SYM_ICO.pattern}Single Pattern</button>
         <button class="fbtn" onclick="jcToolsClose()" title="Close the tools (Esc)" aria-label="Close the tools" style="margin-left:auto;">✕</button></span>
       <span style="font-size:10px;letter-spacing:1px;color:#8090a0;margin-right:2px;">DRAW</span>
       ${[['trend', '╱ Trend line'], ['pen', '✏️ Freehand'], ['hline', '─ Horizontal'], ['zone', '▭ Zone'], ['text', 'T Text'], ['bubble', '💬 Bubble'], ['paint', '🎨 Recolor'], ['erase', '⌫ Erase']].map(([t, l]) => `<button class="fbtn jc-tool" data-t="${t}" onclick="jcTool('${t}')">${l}</button>`).join('')}
