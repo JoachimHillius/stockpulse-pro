@@ -188,7 +188,11 @@ body.light-mode .wl-col-hdr{color:#1a2235;background:#dde3ef;}
 .wl-dense-row:hover{background:rgba(255,255,255,0.04);}
 body.light-mode .wl-dense-row:hover{background:rgba(0,0,0,0.04);}
 .wl-sym-cell{font-size:12px;font-weight:700;color:var(--text);white-space:nowrap;}
-.wl-symbtns{float:right;white-space:nowrap;}   /* at the right edge of the cell, so a tap on the ticker still opens the row */
+.wl-symbtns{display:inline-block;white-space:nowrap;vertical-align:middle;font-weight:400;letter-spacing:0;}
+.wl-sym-cell .wl-symbtns{float:right;}
+/* in tables the icons sit on their own line under the ticker, so no column gets wider */
+td .wl-symbtns{display:block;line-height:1.1;text-align:left;}
+td .wl-symbtns .wl-symbtn:first-child{padding-left:0;}   /* Watchlist: at the right edge of the cell, so a tap on the ticker still opens the row */
 .wl-symbtn{background:transparent;border:none;cursor:pointer;padding:0 0 0 4px;font-size:11px;opacity:.28;}
 .wl-symbtn:hover,.wl-symbtn:focus-visible{opacity:1;}
 #wl-print .wl-symbtns{display:none;}
@@ -2831,7 +2835,7 @@ function renderMoverLists(){
     el.innerHTML=list.map((d,i)=>`
       <div class="wl-row" style="cursor:pointer;"
         onclick="showHoverPopup('${d.s}',this)">
-        <span style="color:#e0e0e0;font-size:10px;min-width:14px;">#${i+1}</span>
+        <span style="color:#e0e0e0;font-size:10px;min-width:14px;display:flex;justify-content:space-between;align-items:center;">#${i+1}${_wlSymBtns(d.s)}</span>
         <span class="wl-sym">${d.s}</span>
         <span style="font-size:10px;color:#e0e0e0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${COMPANY_NAMES[d.s]||''}</span>
         <span class="wl-px ${(d.dp??0)>=0?'up':'dn'}">${fmtPrice(d.s,d.p)}</span>
@@ -3807,11 +3811,24 @@ function _rerenderWlGroup(secId) {
 // Price shown for a row, in order: fresh price_live (Yahoo, pre/after-hours aware) -> Finnhub live quote -> price captured by the last RSI scan -> latest stored close -> '—'.
 // Live quotes arrive in throttled batches, so most rows would otherwise show '—' until their turn.
 // 🔔 Watchlist alarm (STEP 68): admin only — the server checks armed alarms every 5 minutes and sends them to Telegram.
-// "📰 News" / "Single Pattern" icons beside the ticker, see-through like the 🔔 (every user)
-function _wlSymBtns(sym) {
-  const b = (icon, fn, tip) => `<button type="button" class="wl-symbtn" onclick="event.stopPropagation();${fn}('${sym}')" title="${tip}" aria-label="${tip}">${icon}</button>`;
-  return `<span class="wl-symbtns">${b('📰', 'openSymNews', 'News')}${b('🕯️', 'openSymPattern', 'Single Pattern')}</span>`;
+// "📰 News" / "Single Pattern" icons beside the ticker, see-through like the 🔔 (every user). Used by every list that shows one stock per row.
+// noPattern: the Single Pattern tabs, where the row itself already opens the stock pop-up.
+const _symOk = v => { const t = String(v ?? '').trim().toUpperCase(); return /^[A-Z][A-Z0-9.\-^=]{0,11}$/.test(t) ? t : ''; };
+const _symBtn = (icon, call, tip, extra = '') => `<button type="button" class="wl-symbtn" ${extra} onclick="event.stopPropagation();${call}" title="${tip}" aria-label="${tip}">${icon}</button>`;
+function _wlSymBtns(sym, noPattern) {
+  const t = _symOk(sym); if (!t) return '';
+  return `<span class="wl-symbtns">${_symBtn('📰', `openSymNews('${t}')`, 'News')}${noPattern ? '' : _symBtn('🕯️', `openSymPattern('${t}')`, 'Single Pattern')}</span>`;
 }
+// next to an editable symbol box (Journal cards and plans): reads what is in the box at the click, and shows only while the box is filled
+function _symBoxBtns(selector, sym) {
+  const keep = 'onmousedown="event.preventDefault()"';   // stay in the box: leaving it redraws the table and the click would be lost
+  const read = `document.querySelector('${selector.replace(/'/g, "\\'")}')?.value`;
+  return `<span class="wl-symbtns" data-symbox="${selector.replace(/"/g, '&quot;')}" style="${_symOk(sym) ? '' : 'display:none;'}">${_symBtn('📰', `openSymNews(${read.replace(/"/g, '&quot;')})`, 'News', keep)}${_symBtn('🕯️', `openSymPattern(${read.replace(/"/g, '&quot;')})`, 'Single Pattern', keep)}</span>`;
+}
+document.addEventListener('input', e => {
+  if (!e.target || !e.target.matches || !e.target.matches('input')) return;
+  document.querySelectorAll('[data-symbox]').forEach(el => { if (e.target.matches(el.dataset.symbox)) el.style.display = _symOk(e.target.value) ? '' : 'none'; });
+});
 function _wlBell(sym, q, rsi) {
   if (!(typeof SPA === 'object' && SPA.me && SPA.me.role === 'admin')) return '';
   const on = (window._alarmsArmed || []).filter(a => a.symbol === sym);
@@ -5019,7 +5036,7 @@ function renderFlowBody(){
     return `<div class="flow-row${isSweep?' is-sweep':''}" style="${rowBg}" onclick="showTickerDetail('${r.symbol}')" title="Click for ${r.symbol} detail">
       <span>${isSweep?'<span class="sweep-badge">SWEEP</span>':'<span class="block-badge">BLOCK</span>'}</span>
       <span style="color:var(--cyan);font-size:10px;white-space:nowrap;">${(r.time||'').replace(/ [AP]M/,'')}</span>
-      <span style="font-weight:700;color:#ffffff;">${r.symbol}</span>
+      <span style="font-weight:700;color:#ffffff;">${r.symbol}${_wlSymBtns(r.symbol)}</span>
       <span style="color:#dde3f0;font-size:10px;white-space:nowrap;">${fmtExpiry(r.expiry)}</span>
       <span style="color:#ffffff;">${r.strike||'—'}</span>
       <span>${isCall?'<span class="cp-call">C</span>':'<span class="cp-put">P</span>'}</span>
@@ -5179,7 +5196,7 @@ function renderNewsFeed(){
     const time=fmtTime(a.datetime);
     return `<div class="news-item ${s.label}">
       <div class="news-meta" style="margin-bottom:5px;">
-        <span style="font-weight:700;font-size:11px;">${a.sym}</span>
+        <span style="font-weight:700;font-size:11px;">${a.sym}</span>${_wlSymBtns(a.sym)}
         <span style="padding:1px 6px;border-radius:2px;font-size:9px;background:${s.label==='bull'?'rgba(0,229,176,0.12)':s.label==='bear'?'rgba(255,61,90,0.12)':'rgba(255,255,255,0.05)'};color:${clr};">${s.label.toUpperCase()}</span>
         <span style="padding:1px 6px;border-radius:2px;font-size:9px;background:rgba(61,158,255,0.1);color:var(--blue);">${s.impact}</span>
         <span style="font-size:9px;color:#e0e0e0;">${a.source||''}</span>
@@ -5321,7 +5338,7 @@ async function renderBriefTopFlow(){
       return`<div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;">
         <div style="display:flex;align-items:center;gap:10px;">
           <span style="color:#8090a0;width:14px;">#${i+1}</span>
-          <span style="font-weight:600;color:#fff;width:60px;">${r.symbol}</span>
+          <span style="font-weight:600;color:#fff;width:60px;">${r.symbol}${_wlSymBtns(r.symbol)}</span>
           <span style="color:${color};font-size:10px;">${isBull?'▲':'▼'} ${Math.abs(r.sentiment).toFixed(0)}%</span>
         </div>
         <span style="color:#c0c8d0;font-weight:600;">${totalFmt}</span>
@@ -5339,7 +5356,7 @@ function renderMorningPicks(){
   el.innerHTML=predictions.slice(0,5).map((p,i)=>{
     const clr=p.dir==='bull'?'var(--green)':'var(--red)';
     return `<div class="wl-row" onclick="goPage('predictor',null)" style="cursor:pointer;">
-      <span style="color:#e0e0e0;font-size:11px;">#${i+1}</span>
+      <span style="color:#e0e0e0;font-size:11px;display:flex;justify-content:space-between;align-items:center;">#${i+1}${_wlSymBtns(p.sym)}</span>
       <span class="wl-sym" style="color:${clr}">${p.sym}</span>
       <span></span>
       <span class="wl-chg ${p.dir==='bull'?'chg-up':'chg-dn'}">${p.finalScore}%</span>
@@ -5400,7 +5417,7 @@ async function renderHistory(){
       const cvColor = r.conviction >= 70 ? 'var(--green)' : (r.conviction >= 50 ? 'var(--cyan)' : (r.conviction >= 35 ? '#f5a623' : 'var(--red)'));
       return `<div class="hist-row">
         <span>${r.as_of}</span>
-        <span style="font-weight:600;">${r.symbol}</span>
+        <span style="font-weight:600;">${r.symbol}${_wlSymBtns(r.symbol)}</span>
         <span style="font-size:10px;color:var(--cyan);">${r.sector||'—'}</span>
         <span style="color:${dirColorC};text-transform:uppercase;font-size:10px;">${r.direction}</span>
         <span style="font-weight:600;color:${cvColor};">${r.conviction}</span>
@@ -5519,7 +5536,7 @@ function renderAlertsMini(){
   if(!alerts.length){el.innerHTML='<div style="color:#e0e0e0;font-size:11px;padding:8px 0;">No alerts yet</div>';return;}
   el.innerHTML=alerts.slice(0,5).map(a=>`<div class="alert-item">
     <div class="alert-dot" style="background:${a.type==='bull'?'var(--green)':a.type==='bear'?'var(--red)':'var(--blue)'}"></div>
-    <div><div class="alert-body"><span class="alert-sym">${a.sym}</span> — ${a.msg}</div><div class="alert-time">${a.time}</div></div>
+    <div><div class="alert-body"><span class="alert-sym">${a.sym}</span>${_wlSymBtns(a.sym)} — ${a.msg}</div><div class="alert-time">${a.time}</div></div>
   </div>`).join('');
 }
 
@@ -6269,7 +6286,7 @@ async function loadEarningsProfiles(){
       const sym=item.sym;
 
       // symbol
-      const symHtml=`<span style="font-weight:600;">${sym}</span>`;
+      const symHtml=`<span style="font-weight:600;">${sym}${_wlSymBtns(sym)}</span>`;
 
       // next date
       const nd=item.next_date?item.next_date.slice(0,10):'—';
@@ -6578,7 +6595,7 @@ function _earnFlowRender(rows){
 
   const COL = 'grid-template-columns:60px 80px 100px 80px 80px 58px 90px 60px 90px 120px 30px;';
   body.innerHTML = sorted.map(r => {
-    const symHtml = `<span style="font-weight:600;">${r.symbol||'—'}</span>`;
+    const symHtml = `<span style="font-weight:600;">${r.symbol||'—'}${_wlSymBtns(r.symbol)}</span>`;
     const whenHtml = _earnFlowWhenHtml(r.when_status);
     const viewHtml = `<span><button onclick="event.stopPropagation();_viewSymExpiry('${r.symbol}')" style="background:none;border:none;color:#506070;cursor:pointer;font-size:11px;padding:0;" title="View expiry breakdown for ${r.symbol}">↗</button></span>`;
 
@@ -6730,7 +6747,7 @@ function _ecalRender(rows){
   });
   const COL = 'grid-template-columns:60px 130px 80px 80px 58px 90px 60px 120px 100px;';
   body.innerHTML = sorted.map(r => {
-    const symHtml = `<span style="font-weight:600;">${r.symbol||'—'}</span>`;
+    const symHtml = `<span style="font-weight:600;">${r.symbol||'—'}${_wlSymBtns(r.symbol)}</span>`;
     const whenHtml = _ecalWhenHtml(r);
     const callDolFmt = _earnFlowFmtPrem(r.call_prem);
     const putDolFmt  = _earnFlowFmtPrem(r.put_prem);
@@ -9696,7 +9713,7 @@ function renderP1Row(r, rank, visibleDates) {
     onclick="showHoverPopup('${r.symbol}',this)">
     <td style="position:sticky;left:0;background:var(--bg);padding:6px;font-weight:600;color:#8090a0;z-index:1;">${rank}</td>
     <td style="position:sticky;left:30px;background:var(--bg);padding:6px;z-index:1;min-width:130px;">
-      <div style="font-weight:700;color:var(--text);">${r.symbol}${_swingBadge(r.symbol)}${_extendedChip(r.symbol)}${freshDot}${erPill}${tapePill}${sectorBadge}${alignBadge}${divBadge}</div>
+      <div style="font-weight:700;color:var(--text);">${r.symbol}${_wlSymBtns(r.symbol)}${_swingBadge(r.symbol)}${_extendedChip(r.symbol)}${freshDot}${erPill}${tapePill}${sectorBadge}${alignBadge}${divBadge}</div>
       <div style="font-size:9px;color:${scColor};font-weight:600;letter-spacing:0.5px;margin-top:2px;">${scLabel}${accumBadge}${_sectorChipForTicker(r.symbol,r.sectorEtf)}</div>
     </td>
     <td style="padding:6px;text-align:right;color:#7fd0a8;">${fmtMoney(r.callPrem)}</td>
@@ -10811,7 +10828,7 @@ async function loadOfTopFlow(date) {
       const pp = fmtPremium(r.put_premium);
       return `<div style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.05);">
         <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px;">
-          <span><span style="font-size:10px;color:#6080a0;margin-right:5px;">${i+1}</span><span style="font-size:13px;font-weight:700;color:#e0e0e0;">${r.symbol}</span></span>
+          <span><span style="font-size:10px;color:#6080a0;margin-right:5px;">${i+1}</span><span style="font-size:13px;font-weight:700;color:#e0e0e0;">${r.symbol}</span>${_wlSymBtns(r.symbol)}</span>
           <span style="font-size:10px;color:#6080a0;">${Number(r.total_entries).toLocaleString()} entries</span>
         </div>
         <div style="display:flex;gap:8px;font-size:11px;align-items:center;flex-wrap:wrap;">
@@ -11306,7 +11323,7 @@ function _tosRenderSwingTable(){
     const extChip = _extendedChip(r.ticker);
     const secChip = _sectorChipForTicker(r.ticker, null);
     return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04);" onmouseenter="this.style.background='rgba(0,212,255,0.04)'" onmouseleave="this.style.background=''">
-      <td style="${tdL}font-weight:700;letter-spacing:0.5px;">${r.ticker}${badge}${extChip}</td>
+      <td style="${tdL}font-weight:700;letter-spacing:0.5px;">${r.ticker}${_wlSymBtns(r.ticker)}${badge}${extChip}</td>
       <td style="${tdBase}text-align:left;color:${setupColor};">${setupLabel}</td>
       <td style="${tdBase}text-align:left;">${secChip}</td>
       <td style="${tdBase}color:${rp!=null?posColor(rp):'#6080a0'};">${rp!=null?rp:'—'}</td>
@@ -11756,7 +11773,7 @@ function _momRow(row) {
   return `<div class="mom-dense-row${alarm ? ' mom-row-alarm' : ''}">
     <span class="wl-sym-cell" style="display:flex;align-items:center;gap:3px;flex-wrap:nowrap;">${momPotentialBadge(row)}${row.status==='open'
       ? `<span onclick="toggleMomentumLive('${safeId}',event)" class="mom-live-toggle${row.is_held?' on':''}${(row.is_held&&isMarketOpen())?' flashing':''}" title="${row.is_held?'LIVE — click to turn off':'Click to mark LIVE'}"></span>`
-      : ''}${catBadge}<span>${sym}</span>${opBadge}${alarmBadge}${row.replace_marker ? `<span title="${(row.notes||'No note').replace(/"/g,'&quot;')}" style="color:#ffb020;font-weight:700;font-size:11px;margin-left:3px;cursor:help;">${row.replace_marker}</span>` : ''}</span>
+      : ''}${catBadge}<span>${sym}</span>${_wlSymBtns(sym)}${opBadge}${alarmBadge}${row.replace_marker ? `<span title="${(row.notes||'No note').replace(/"/g,'&quot;')}" style="color:#ffb020;font-weight:700;font-size:11px;margin-left:3px;cursor:help;">${row.replace_marker}</span>` : ''}</span>
     <span class="wl-name-cell" title="${row.security || ''}">${row.security || '—'}</span>
     <span style="font-size:10px;color:#9aa8bc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${row.sector || ''}">${row.sector || '—'}</span>
     <span class="wl-price-cell" title="${priceIsBuilding ? 'Price history building — will update on next sync' : ''}">${priceIsBuilding ? '<span style="color:#6080a0;font-size:10px;">⟳ syncing</span>' : fmtPrice(sym, currentPrice)}</span>
@@ -11971,7 +11988,7 @@ function _momSearchResults(q) {
       ? '<span style="font-size:9px;color:#607080;background:rgba(96,112,128,0.15);border-radius:3px;padding:1px 5px;margin-left:4px;">CLOSED</span>' : '';
     return `
       <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(128,144,160,0.08);flex-wrap:wrap;">
-        <span style="font-size:12px;font-weight:700;color:var(--cyan);min-width:56px;">${r.symbol}${statusBadge}</span>
+        <span style="font-size:12px;font-weight:700;color:var(--cyan);min-width:56px;">${r.symbol}${_wlSymBtns(r.symbol)}${statusBadge}</span>
         <span style="font-size:9px;font-weight:700;color:${catColor};background:${catColor}1a;border-radius:3px;padding:2px 6px;white-space:nowrap;">${catLabel}</span>
         <span style="font-size:11px;color:#c4d2e0;flex:1;min-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.security||''}">${r.security || '—'}</span>
         ${priceIsBuilding ? `<span style="font-size:10px;color:#6080a0;" title="Price history building — will update on next sync">⟳ syncing</span>` : price != null ? `<span style="font-size:11px;color:#c4d2e0;">$${price.toFixed(2)}</span>` : ''}
@@ -12639,7 +12656,7 @@ function _scRow(row) {
   return `<div style="display:grid;grid-template-columns:${SC_GRID};gap:2px;padding:5px 10px;border-radius:2px;align-items:center;border-bottom:1px solid var(--border);transition:background 0.08s;${reviewStyle}"
     onmouseenter="this.style.background='rgba(255,255,255,0.03)'" onmouseleave="this.style.background='${row.needs_review && _scannerView==='momentum' ? 'rgba(255,176,32,0.08)' : ''}'">
     <span style="display:flex;align-items:center;gap:3px;font-size:12px;font-weight:700;color:${symColor};white-space:nowrap;">
-      ${actionBadge}${newBadge}<span>${sym}</span>${sectorBadge}${srcBadge}
+      ${actionBadge}${newBadge}<span>${sym}</span>${_wlSymBtns(sym)}${sectorBadge}${srcBadge}
     </span>
     <span style="font-size:11px;color:#e8edf5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${(row.security||'').replace(/"/g,'&quot;')}">${row.security||'—'}</span>
     <span style="font-size:10px;color:#9aa8bc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${row.sector||''}">${row.sector||'—'}</span>
@@ -12739,7 +12756,7 @@ function _scRowTenx(row) {
   return `<div style="display:grid;grid-template-columns:${SC_GRID_TENX};gap:2px;padding:5px 10px;border-radius:2px;align-items:center;border-bottom:1px solid var(--border);transition:background 0.08s;"
     onmouseenter="this.style.background='rgba(255,255,255,0.03)'" onmouseleave="this.style.background=''">
     <span style="display:flex;align-items:center;gap:3px;font-size:12px;font-weight:700;color:var(--text);white-space:nowrap;">
-      ${newBadge}<span>${sym}</span>${sectorBadge}${srcBadge}
+      ${newBadge}<span>${sym}</span>${_wlSymBtns(sym)}${sectorBadge}${srcBadge}
     </span>
     <span style="font-size:11px;color:#e8edf5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${(row.security||'').replace(/"/g,'&quot;')}">${row.security||'—'}</span>
     <span style="font-size:10px;color:#9aa8bc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${row.sector||''}">${row.sector||'—'}</span>
@@ -14518,7 +14535,7 @@ function _mmRenderBuyWatchPanel() {
       : '<span style="color:#404a58;font-size:9px;">—</span>';
 
     return `<div style="display:grid;grid-template-columns:${GR};padding:4px 0;border-bottom:1px solid rgba(128,144,160,0.06);align-items:center;">
-      <span style="padding:0 5px;font-size:11px;font-weight:700;color:var(--cyan);">${starPrefix}${r.sym}${badge}${sweepBadge}</span>
+      <span style="padding:0 5px;font-size:11px;font-weight:700;color:var(--cyan);">${starPrefix}${r.sym}${_wlSymBtns(r.sym)}${badge}${sweepBadge}</span>
       <span style="padding:0 5px;font-size:9px;color:#8090a0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${r.sector}</span>
       <span style="text-align:right;padding:0 5px;font-size:11px;color:#c4d2e0;">${c?.last != null ? '$'+c.last.toFixed(2) : '—'}</span>
       <span style="text-align:right;padding:0 5px;font-size:11px;">${pct(c?.ret1d)}</span>
@@ -14622,7 +14639,7 @@ function _mmRenderPositionsPanel() {
       // ── main holding row ──
       const holdLine = isClosed ? '' : `
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:${hasSold ? '3px' : '0'};">
-          <span style="font-size:11px;font-weight:700;color:var(--cyan);min-width:56px;">${r.symbol}</span>
+          <span style="font-size:11px;font-weight:700;color:var(--cyan);min-width:56px;">${r.symbol}${_wlSymBtns(r.symbol)}</span>
           ${r.holdingQty != null ? lbl('Holding') + ` <span style="font-size:11px;color:#c4d2e0;">${r.holdingQty}</span>` : ''}
           ${lbl('@ $')} <span style="font-size:11px;color:#c4d2e0;">${(+r.entry_price).toFixed(2)}</span>
           ${lbl('Last')} <span style="font-size:11px;color:#c4d2e0;">${r.last != null ? '$'+r.last.toFixed(2) : '—'}</span>
@@ -14631,7 +14648,7 @@ function _mmRenderPositionsPanel() {
       // ── sold sub-row ──
       const soldLine = hasSold ? `
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px;opacity:0.65;">
-          ${isClosed ? `<span style="font-size:11px;font-weight:700;color:var(--cyan);min-width:56px;">${r.symbol}</span>` : '<span style="min-width:56px;"></span>'}
+          ${isClosed ? `<span style="font-size:11px;font-weight:700;color:var(--cyan);min-width:56px;">${r.symbol}${_wlSymBtns(r.symbol)}</span>` : '<span style="min-width:56px;"></span>'}
           <span style="font-size:10px;color:#8090a0;text-decoration:${isClosed ? 'none' : 'line-through'};">
             Sold ${r.soldShares} @ $${(+r.sold_price).toFixed(2)}
             ${pct(r.realizedPnl, false)}
@@ -14662,7 +14679,7 @@ function _mmRenderPositionsPanel() {
       const distColor = r.dist == null ? '#b8c4d4' : r.dist <= 0 ? '#00e5b0' : '#ffb020';
       const atBadge = r.atZone ? '<span style="font-size:9px;font-weight:700;color:#00e5b0;animation:mm-blink 1s step-end infinite;">⚑ AT BUY ZONE</span>' : '';
       return `<div style="display:flex;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid rgba(128,144,160,0.07);flex-wrap:wrap;${r.atZone ? 'background:rgba(0,229,176,0.05);border-radius:4px;padding-left:6px;' : ''}">
-        <span style="font-size:11px;font-weight:700;color:var(--cyan);min-width:60px;">${r.symbol}</span>
+        <span style="font-size:11px;font-weight:700;color:var(--cyan);min-width:60px;">${r.symbol}${_wlSymBtns(r.symbol)}</span>
         ${atBadge}
         ${lbl('Buy below')} <span style="font-size:11px;color:#c4d2e0;">$${r.buy_below.toFixed(2)}</span>
         ${lbl('Last')} <span style="font-size:11px;color:#c4d2e0;">${r.last != null ? '$'+r.last.toFixed(2) : '—'}</span>
@@ -14755,7 +14772,7 @@ function renderTradeLog() {
   const actBtnStyle = 'background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;';
   const bodyRows = rows.length ? rows.map(r => `
     <tr style="border-bottom:1px solid rgba(128,144,160,0.06);">
-      <td style="${tdStyle}font-weight:700;color:var(--cyan);">${r.symbol || '—'}</td>
+      <td style="${tdStyle}font-weight:700;color:var(--cyan);">${r.symbol || '—'}${_wlSymBtns(r.symbol)}</td>
       <td style="${tdStyle}max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.security||''}">${r.security || '—'}</td>
       <td style="${tdStyle}text-align:right;">${r.shares_sold ?? '—'}</td>
       <td style="${tdStyle}text-align:right;">${r.entry_price != null ? '$'+Number(r.entry_price).toFixed(2) : '—'}</td>
@@ -16248,7 +16265,7 @@ function _tosRenderTickerList() {
       : `style="${rowStyle}"`;
 
     return `<tr ${clickAttr}>
-      <td style="${tdSL}font-weight:700;letter-spacing:1px;${rowStyle}">${r.ticker || r.filename || ''}</td>
+      <td style="${tdSL}font-weight:700;letter-spacing:1px;${rowStyle}">${r.ticker || r.filename || ''}${_wlSymBtns(r.ticker)}</td>
       ${statusCell}
     </tr>`;
   }).join('');
@@ -17282,6 +17299,8 @@ async function openSymPattern(sym) {
     if (hit) _spPopRows[sym] = hit; else if (mine) _spPopRows[sym] = Object.assign({}, mine, { close: mine.signal_date ? mine.entry : mine.close });
   }
   spPopup(sym);
+  // above Market Map and the other pop-ups (z 10000); a row click's showHoverPopup puts the normal level back
+  document.getElementById('hover-popup')?.style.setProperty('z-index', '10040', 'important');
 }
 function _spPopPanel(sym) {
   const mine = _spPopNext === sym; _spPopNext = null;
@@ -17568,7 +17587,7 @@ function _spCompareTable(rows, list) {
   rows = rows.slice().sort((a, b) => _spMaxVol(b.symbol) - _spMaxVol(a.symbol));
   rows.forEach(r => { _spPopRows[r.symbol] = Object.assign({}, r, { close: r.signal_date ? r.entry : r.close }); });
   const body = rows.map(r => `<tr onclick="spPopup('${r.symbol}',this)" style="cursor:pointer;">
-      ${td(`<span style="display:flex;align-items:center;gap:8px;"><button onclick="spRemoveCompare('${r.symbol}','${list}',event)" title="Remove ${r.symbol}" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:13px;padding:0;">✕</button><span><b style="color:var(--text);">${r.symbol}</b>${wmMarks(r.symbol)}<div style="font-size:9.5px;color:#8090a0;max-width:150px;overflow:hidden;text-overflow:ellipsis;">${(r.name || '').replace(/</g, '&lt;')}</div></span></span>`, 'left')}
+      ${td(`<span style="display:flex;align-items:center;gap:8px;"><button onclick="spRemoveCompare('${r.symbol}','${list}',event)" title="Remove ${r.symbol}" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:13px;padding:0;">✕</button><span><b style="color:var(--text);">${r.symbol}</b>${wmMarks(r.symbol)}${_wlSymBtns(r.symbol, true)}<div style="font-size:9.5px;color:#8090a0;max-width:150px;overflow:hidden;text-overflow:ellipsis;">${(r.name || '').replace(/</g, '&lt;')}</div></span></span>`, 'left')}
       ${td(_spSector(r), 'left')}
       ${td(_spNewsBadge(r.symbol, list + ':' + r.symbol), 'left')}
       ${td(_spOptCell(r.symbol), 'left')}
@@ -17631,7 +17650,7 @@ function _spRender() {
   const th = (t, extra) => `<th style="padding:6px 6px;text-align:${extra || 'right'};font-size:10px;letter-spacing:0.5px;color:#c0c8d4;font-weight:700;white-space:nowrap;border-bottom:1px solid var(--border2);">${t}</th>`;
   const td = (h, extra) => `<td style="padding:5px 6px;text-align:${extra || 'right'};white-space:nowrap;border-bottom:1px solid var(--border);">${h}</td>`;
   const body = rows.map(r => `<tr onclick="spPopup('${r.symbol}',this)" style="cursor:pointer;">
-      ${td(`<span style="display:flex;align-items:center;gap:6px;">${r._added ? `<button onclick="spRemoveCompare('${r.symbol}','${r._added}',event)" title="Remove ${r.symbol} from your added stocks" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:12px;padding:0;">✕</button>` : ''}<span><b style="color:var(--text);">${r._added ? '<span style="color:var(--amber);" title="Your added stock">★</span> ' : ''}${r.symbol}</b>${wmMarks(r.symbol)}${tgCount(r.symbol) ? ` <span title="Telegram alerts in the last 5 trading days" style="font-size:10px;color:var(--cyan);">🔔${tgCount(r.symbol)}</span>` : ''}<div style="font-size:9.5px;color:#8090a0;max-width:150px;overflow:hidden;text-overflow:ellipsis;">${(r.name || '').replace(/</g, '&lt;')}</div></span></span>`, 'left')}
+      ${td(`<span style="display:flex;align-items:center;gap:6px;">${r._added ? `<button onclick="spRemoveCompare('${r.symbol}','${r._added}',event)" title="Remove ${r.symbol} from your added stocks" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:12px;padding:0;">✕</button>` : ''}<span><b style="color:var(--text);">${r._added ? '<span style="color:var(--amber);" title="Your added stock">★</span> ' : ''}${r.symbol}</b>${wmMarks(r.symbol)}${tgCount(r.symbol) ? ` <span title="Telegram alerts in the last 5 trading days" style="font-size:10px;color:var(--cyan);">🔔${tgCount(r.symbol)}</span>` : ''}${_wlSymBtns(r.symbol, true)}<div style="font-size:9.5px;color:#8090a0;max-width:150px;overflow:hidden;text-overflow:ellipsis;">${(r.name || '').replace(/</g, '&lt;')}</div></span></span>`, 'left')}
       ${td(_spSector(r), 'left')}
       ${td(_spNewsBadge(r.symbol, 'scan:' + r.symbol), 'left')}
       ${td(_spOptCell(r.symbol), 'left')}
@@ -18037,7 +18056,7 @@ function _rsRenderRow(r) {
   const fmtPct = v => v == null ? '—' : (v >= 0 ? '+' : '') + Number(v).toFixed(2) + '%';
   const dimStyle = r.stale ? 'opacity:0.55;' : '';
   return '<div style="display:grid;grid-template-columns:110px 80px 110px 70px 150px 90px 90px 80px;gap:4px;padding:4px 14px;border-bottom:1px solid var(--border);align-items:center;' + dimStyle + 'transition:background 0.08s;" onmouseenter="this.style.background=\'rgba(255,255,255,0.03)\'" onmouseleave="this.style.background=\'\'">' +
-    '<span style="font-size:12px;font-weight:700;color:var(--text);display:flex;align-items:center;white-space:nowrap;">' + (r.symbol || '—') + staleBadge + '</span>' +
+    '<span style="font-size:12px;font-weight:700;color:var(--text);display:flex;align-items:center;white-space:nowrap;">' + (r.symbol || '—') + _wlSymBtns(r.symbol) + staleBadge + '</span>' +
     '<span>' + _scSectorBadge(r.sector) + '</span>' +
     '<span style="display:flex;flex-wrap:wrap;gap:2px;">' + srcBadges + '</span>' +
     '<span style="font-size:11px;font-weight:600;color:var(--text);text-align:right;">' + (r.last_close != null ? '$' + Number(r.last_close).toFixed(2) : '—') + '</span>' +
@@ -18946,7 +18965,7 @@ function jrOpenInner() {
     const closeBtn = t.scalp_group ? `<button class="jr-btn" onclick="event.stopPropagation();jrOpenCardModal(${t.id})" title="Scalping rounds are closed on their card">Open card</button>`
       : `<button class="jr-btn" onclick="event.stopPropagation();jrOpenCardModal(${t.id})" title="Full trade card: plan, rules, buys, notes, chart">Open</button> <button class="jr-btn" onclick="event.stopPropagation();jrClosePop(${t.id})">Close</button>`;
     return `<tr data-open-id="${t.id}" onclick="jrOpenCardModal(${t.id})" title="Open the full trade card" style="cursor:pointer;${hitStop ? 'background:rgba(255,80,80,.10);' : hitTarget ? 'background:rgba(34,197,94,.10);' : ''}">
-      <td><b>${jrEsc(String(t.symbol).toUpperCase())}</b></td>
+      <td><b>${jrEsc(String(t.symbol).toUpperCase())}</b>${_wlSymBtns(t.symbol)}</td>
       <td>${type}${dte != null && dte >= 0 && dte <= 14 ? `<div style="font-size:10px;color:var(--amber);">Expires in ${dte} day${dte === 1 ? '' : 's'}</div>` : ''}</td>
       <td>${sold ? `${si.open} open of ${t.qty}` : t.qty}</td><td>${fp(t.entry)}</td>
       <td class="open-now" style="${col ? `color:${col};font-weight:700;` : ''}">${fp(px)}</td>
@@ -19447,7 +19466,7 @@ function jrCardHtml(k, n) {
     : `<div class="jr-chk"><label><input type="checkbox" ${e.rules[rk] === true ? 'checked' : ''} onchange="jrRule('${k}','${rk}',this.checked)"></label>${na(rk)}<span onclick="this.parentNode.querySelector('input').click()">${i + 1} ${l}</span></div>`).join('');
   const tolF = `<div class="jr-f" style="flex:none;min-width:150px;"><label>Planned entry ±</label>${jrPick(k, 'plan_tol', JR_TOL, o => o === '' ? '$' : '± $' + Number(o).toFixed(2))}<div class="jr-auto" id="jr-pe-${k}" style="margin-top:3px;"></div></div>`;
   const stopF = `<div class="jr-f" style="flex:none;min-width:150px;"><label>Stop (% or $ below ${P ? 'entry' : 'premium in'})</label>${jrPick(k, 'plan_stop_pct', JR_STOP_PCT[e.kind], o => o === '' ? '%' : o + '%', [], 'plan_stop_usd')}<div class="jr-auto" id="jr-ps-${k}" style="margin-top:3px;"></div></div>`;
-  const sym = `<div class="jr-f" style="min-width:110px;"><label>Ticker</label><input id="jr-sym-${k}" type="text" autocomplete="off" value="${jrEsc(e.symbol)}" placeholder="type A…"
+  const sym = `<div class="jr-f" style="min-width:110px;position:relative;"><span style="position:absolute;right:0;top:-3px;">${_symBoxBtns('#jr-sym-' + k, e.symbol)}</span><label>Ticker</label><input id="jr-sym-${k}" type="text" autocomplete="off" value="${jrEsc(e.symbol)}" placeholder="type A…"
      style="text-transform:uppercase;font-weight:700;" oninput="jrSymInput('${k}',this.value)" onkeydown="jrSymKey(event,'${k}')" onblur="setTimeout(()=>jrSymClose('${k}'),180)"><div class="jr-dd" id="jr-dd-${k}" style="display:none;"></div></div>`;
   const top = P ? `${sym}
       <div class="jr-f" style="flex:none;"><label>Session</label>${jrSegHtml(k, 'session', [['pre', 'Pre'], ['reg', 'Regular'], ['post', 'After']])}</div>
@@ -19494,7 +19513,7 @@ function jrCardQuickHtml(k, n) {   // the one-line card
   const e = JR.edit[k], P = e.kind === 'penny';
   const f = (field, ph, w) => `<div class="jr-f" style="flex:none;"><label>${{ qty: P ? 'Shares' : 'Contracts', entry: P ? 'Entry' : 'Premium in $', exit: P ? 'Exit' : 'Premium out $' }[field]}</label>
     ${(() => { const bf = field === 'qty' || field === 'entry' ? jrBuyField(e, k, field) : null; return `<input ${bf ? `id="${bf.id}"` : ''} type="number" step="any" style="width:${w}px;${bf && bf.multi ? 'opacity:.75;' : ''}" ${bf && bf.multi ? `readonly tabindex="-1" title="${bf.note} — expand the card to change the lots"` : ''} value="${jrEsc(bf && bf.multi ? bf.val : field === 'qty' ? (e[field] ?? '') : jrPx2(e[field]))}" placeholder="${ph}" oninput="jrSet('${k}','${field}',this.value)"${field !== 'qty' ? ` onblur="jrPxBlur(this,'${k}','${field}')"` : ''}>${bf && bf.note ? `<div id="jr-fn-${k}-${field}" style="font-size:9.5px;color:var(--text3);margin-top:2px;">${bf.note}</div>` : ''}`; })()}</div>`;
-  const sym = `<div class="jr-f" style="flex:none;width:86px;"><label>Ticker</label><input id="jr-sym-${k}" type="text" autocomplete="off" value="${jrEsc(e.symbol)}" placeholder="type A…"
+  const sym = `<div class="jr-f" style="flex:none;width:86px;position:relative;"><span style="position:absolute;right:0;top:-3px;">${_symBoxBtns('#jr-sym-' + k, e.symbol)}</span><label>Ticker</label><input id="jr-sym-${k}" type="text" autocomplete="off" value="${jrEsc(e.symbol)}" placeholder="type A…"
      style="text-transform:uppercase;font-weight:700;" oninput="jrSymInput('${k}',this.value)" onkeydown="jrSymKey(event,'${k}')" onblur="setTimeout(()=>jrSymClose('${k}'),180)"><div class="jr-dd" id="jr-dd-${k}" style="display:none;"></div></div>`;
   const filledAdds = (e.adds || []).some(a => a && jrNum(a.qty) && jrNum(a.price) != null);
   const tag = e.id && !e._dirty ? (jrCutEarly(jrCardVals(e)) ? jrCutTag() : e.result ? `<span class="jr-tag ${e.result}">${e.result.toUpperCase()}</span>` : '<span class="jr-tag none">NOT REVIEWED</span>') : '';
@@ -20563,7 +20582,7 @@ function jrWatchHtml() {
     const list = rows.filter(w => w.kind === kind), cap = JR_WCAP[kind], full = list.length >= cap;
     const body = list.map((w, i) => { const x = q[w.symbol] || {};
       return `<tr><td>${i + 1}</td>
-        <td><a href="#" onclick="jcOpenFull('${jrEsc(w.symbol)}');return false;" title="Open the full chart" style="color:var(--text);font-weight:700;text-decoration:none;font-size:13px;">${jrEsc(w.symbol)}</a></td>
+        <td><a href="#" onclick="jcOpenFull('${jrEsc(w.symbol)}');return false;" title="Open the full chart" style="color:var(--text);font-weight:700;text-decoration:none;font-size:13px;">${jrEsc(w.symbol)}</a>${_wlSymBtns(w.symbol)}</td>
         <td>${px(x.close)}</td><td class="${x.chg > 0 ? 'jr-pos' : x.chg < 0 ? 'jr-neg' : ''}">${x.chg == null ? '—' : (x.chg > 0 ? '+' : '') + x.chg.toFixed(2) + '%'}</td>
         <td>${x.vol == null ? '—' : _spFmtVol(x.vol)}</td>
         ${[1, 2, 3, 4].map(k => { const h = (JR.h5[w.symbol] || []).find(y => y.n === k + 1); return `<td style="text-align:right;white-space:nowrap;line-height:1.25;">${pc(h ? h.chg : null)}<div style="font-size:10px;color:var(--text3);">${h && h.vol != null ? _spFmtVol(h.vol) : ''}</div></td>`; }).join('')}
@@ -20889,13 +20908,13 @@ function jrEodRowHtml(r, i, opt) {
   const pick = opt.one
     ? `<button class="jr-btn g sm" ${onList || room <= 0 ? 'disabled' : ''} onclick="jrWatchAdd('${lk}',['${r.symbol}'],false,'${next}').then(ok=>ok&&jrEodRender())" title="${onList ? 'Already on the list for ' + jrShowMD(next) : room <= 0 ? 'The ' + lk + ' list is full' : 'Add to the ' + lk + ' list for ' + jrShowMD(next)}">${onList ? '✓ on list' : '+ Add'}</button>`
     : `<input type="checkbox" ${on || onList ? 'checked' : ''} ${dis ? 'disabled' : ''} title="${onList ? 'Already on the list for ' + jrShowMD(next) : dis ? 'The list is full' : 'Add to the list for ' + jrShowMD(next)}" onchange="jrEodTog('${r.symbol}')">`;
-  if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b></td><td colspan="6" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>
+  if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${_wlSymBtns(r.symbol)}</td><td colspan="6" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>
     <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart">📈 Chart</button></td></tr>`;
   if (opt.mag) {   // MAG 7+ live: the Telegram meter — 1 square = the stock's step, color = volume pace (🟩/🟥 ≥ 1×, 🟨/🟧 below)
     const lv = r.level || 0, n = Math.min(Math.abs(lv), 6), strong = (r.rv || 0) >= 1;
     const sq = !n ? '<span style="color:var(--text3);">⬜ flat</span>' : n >= 6 ? '🟪🟪🟪🟪🟪' : (lv > 0 ? (strong ? '🟩' : '🟨') : (strong ? '🟥' : '🟧')).repeat(n);
     return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
-    <td>${pick}</td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${wmMarks(r.symbol, { noMeter: true })}</td><td>${px(r.close)}</td>
+    <td>${pick}</td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${wmMarks(r.symbol, { noMeter: true })}${_wlSymBtns(r.symbol)}</td><td>${px(r.close)}</td>
     <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
     <td style="white-space:nowrap;letter-spacing:-1px;" title="1 square = ${r.step ?? '?'}% for ${r.symbol} (5 squares = one of its top-5% days)">${sq}</td>
     <td title="Volume today ÷ (20-day average × the share of a normal day done by now)">${r.rv == null ? '—' : r.rv + '×'}${r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
@@ -20904,7 +20923,7 @@ function jrEodRowHtml(r, i, opt) {
     <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
   }
   return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
-    <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${wmMarks(r.symbol)}</td><td>${px(r.close)}</td>
+    <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${wmMarks(r.symbol)}${_wlSymBtns(r.symbol)}</td><td>${px(r.close)}</td>
     <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
     <td title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">${r.rv == null ? '—' : r.rv + '×'}${live && r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
     <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
@@ -20932,9 +20951,9 @@ function jrEodRender() {
         <button class="jr-btn sm" style="margin-left:auto;" onclick="jrEodUnscan()" title="Remove all scanned tickers from this box (not from your lists)">Clear</button></div>
       <table class="jr-tbl" style="width:100%;">${head}${SC.map(it => {
         const x = `<button class="jr-btn sm" onclick="jrEodUnscan('${it.sym}')" title="Remove ${it.sym} from this box" style="padding:0 6px;">×</button>`;
-        if (it.busy) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b></td><td colspan="7" style="color:var(--text2);">Scanning — measuring today's volume…</td></tr>`;
-        if (it.err) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b></td><td colspan="7" style="color:var(--red);">Scan failed: ${jrEsc(it.err)}</td></tr>`;
-        if (!it.rows.length) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b></td><td colspan="7" style="color:var(--text2);">No data — not in our price history and no live quote. Check the ticker.</td></tr>`;
+        if (it.busy) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b>${_wlSymBtns(it.sym)}</td><td colspan="7" style="color:var(--text2);">Scanning — measuring today's volume…</td></tr>`;
+        if (it.err) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b>${_wlSymBtns(it.sym)}</td><td colspan="7" style="color:var(--red);">Scan failed: ${jrEsc(it.err)}</td></tr>`;
+        if (!it.rows.length) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b>${_wlSymBtns(it.sym)}</td><td colspan="7" style="color:var(--text2);">No data — not in our price history and no live quote. Check the ticker.</td></tr>`;
         return it.rows.map((r, k) => jrEodRowHtml(r, 0, { one: true, live: r._mode === 'live' }).replace('<td>', k === 0 ? `<td style="white-space:nowrap;">${x} ` : '<td>')).join('')
           + (it.rows.some(r => r._mode === 'live') ? '' : `<tr><td></td><td colspan="9" style="font-size:10.5px;color:var(--text3);padding-top:0;">${it.sym}: no live row — no live quote or volume for it today yet.</td></tr>`);
       }).join('')}</table></div>` : '';
@@ -21126,7 +21145,7 @@ function jrPlanHtml() {
     const rows = ps.filter(p => p.kind === kind), b = c[kind], P = kind === 'penny';
     const body = rows.map((p, i) => { const x = c[p.id] || {}, open = jrPlanOpen(p.id);
       return `<tbody class="jr-pgrp" id="jr-pg-${p.id}"><tr>
-        <td>${i + 1}</td><td>${inp(p, 'symbol', 'TICKER', 80, 'text-transform:uppercase;font-weight:700;')}${!P && (p.strike || p.expiry || p.entry_trigger) ? `<div style="font-size:10px;color:var(--text2);margin-top:2px;white-space:nowrap;">${jrEsc([p.strike ? p.strike + (p.opt_type === 'put' ? ' P' : p.opt_type === 'call' ? ' C' : '') : '', p.expiry ? 'exp ' + jrShowMD(p.expiry) : '', p.entry_trigger ? 'entry ' + p.entry_trigger : '', p.status || ''].filter(Boolean).join(' · '))}</div>` : ''}${P && p.session ? `<div style="font-size:10px;color:var(--text2);margin-top:2px;">${{ pre: 'Pre-market', reg: 'Regular', post: 'After-hours' }[p.session] || ''}</div>` : ''}</td>
+        <td>${i + 1}</td><td>${inp(p, 'symbol', 'TICKER', 80, 'text-transform:uppercase;font-weight:700;')}<div>${_symBoxBtns(`[data-pid="${p.id}"][data-pf="symbol"]`, p.symbol)}</div>${!P && (p.strike || p.expiry || p.entry_trigger) ? `<div style="font-size:10px;color:var(--text2);margin-top:2px;white-space:nowrap;">${jrEsc([p.strike ? p.strike + (p.opt_type === 'put' ? ' P' : p.opt_type === 'call' ? ' C' : '') : '', p.expiry ? 'exp ' + jrShowMD(p.expiry) : '', p.entry_trigger ? 'entry ' + p.entry_trigger : '', p.status || ''].filter(Boolean).join(' · '))}</div>` : ''}${P && p.session ? `<div style="font-size:10px;color:var(--text2);margin-top:2px;">${{ pre: 'Pre-market', reg: 'Regular', post: 'After-hours' }[p.session] || ''}</div>` : ''}</td>
         <td>${inp(p, 'price', P ? '2.00' : '2.21', 70)}</td><td>${stopCell(p)}</td><td>${px(x.adds ? x.stop1 : x.stop)}</td>
         <td style="font-weight:700;color:var(--cyan);font-size:13px;">${x.max == null ? '—' : x.max.toLocaleString('en-US')}${P && x.ruleSize != null ? `<div style="font-size:10px;color:var(--text3);font-weight:400;">rule ⅓: ${x.ruleSize.toLocaleString('en-US')}</div>` : ''}</td>
         <td>${inp(p, 'qty', '0', 60)}</td>
@@ -22292,7 +22311,7 @@ function tgRender() {
       <table style="border-collapse:collapse;font-size:11.5px;width:100%;"><tr>${['When', 'Alert', 'Price', 'Chg today', 'Volume today', 'Message'].map((t, i) => th(t, i > 1 && i < 5 ? 'right' : 'left')).join('')}</tr>
       ${g.ev.map(e => `<tr>${td(`${dl(e.d)} · ${tgTime(e.at)}`, 'left')}${td(e.type, 'left')}${td(money(e.price))}${td(pct(e.chg))}${td(e.vol == null ? '—' : tgVol(e.vol) + (e.volPct != null ? ` <span style="color:#8090a0;">(${e.volPct}%)</span>` : ''))}${td(tgEsc(e.line), 'left', 'white-space:normal;color:#a8b8c8;')}</tr>`).join('')}</table></td></tr>` : '';
     return `<tr onclick="tgToggle('${g.sym}')" style="cursor:pointer;${open ? 'background:rgba(0,212,255,.06);' : ''}">
-      ${td(`<span style="color:#8090a0;">${open ? '▾' : '▸'}</span> <b style="color:var(--text);font-size:13px;">${g.sym}</b>${tgMarks(g.sym)}${TG.star.get(g.sym) ? ` <span title="${tgEsc(TG.star.get(g.sym).join(' · '))}" style="font-size:11px;">⭐</span>` : ''}${tgOnWl(g.sym) ? '' : ` <button class="fbtn" onclick="event.stopPropagation();tgAddWl('${g.sym}')" title="Not on your Watchlist yet — add it" style="padding:0 6px;font-size:11px;line-height:16px;color:var(--green);border-color:var(--green);">+ Add</button>`}${TG.q ? ` <span style="font-size:9.5px;color:#8090a0;">${g.tier === 'penny' ? 'PENNY' : 'LARGE'}</span>` : ''}`, 'left')}
+      ${td(`<span style="color:#8090a0;">${open ? '▾' : '▸'}</span> <b style="color:var(--text);font-size:13px;">${g.sym}</b>${tgMarks(g.sym)}${TG.star.get(g.sym) ? ` <span title="${tgEsc(TG.star.get(g.sym).join(' · '))}" style="font-size:11px;">⭐</span>` : ''}${tgOnWl(g.sym) ? '' : ` <button class="fbtn" onclick="event.stopPropagation();tgAddWl('${g.sym}')" title="Not on your Watchlist yet — add it" style="padding:0 6px;font-size:11px;line-height:16px;color:var(--green);border-color:var(--green);">+ Add</button>`}${TG.q ? ` <span style="font-size:9.5px;color:#8090a0;">${g.tier === 'penny' ? 'PENNY' : 'LARGE'}</span>` : ''}${_wlSymBtns(g.sym)}`, 'left')}
       ${td(meterCell(g), 'left', 'padding:6px 4px;')}
       ${td(`<b style="font-size:15px;color:var(--cyan);">${g.n}</b>`)}${bars}
       ${td(money(g.price), 'right', 'padding:6px 4px;')}${td(pct(g.chg), 'right', 'padding:6px 4px;')}${td(vol, 'right', 'padding:6px 4px;')}
