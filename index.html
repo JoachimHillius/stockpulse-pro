@@ -18613,7 +18613,8 @@ const JR = { tab: 'today', d: null, days: {}, trades: [], risk: [], audit: {}, m
 const JR_RULES = {
   penny: [['plan', 'Plan, stop and target written before entry'], ['stop_pre', 'Pre-market / after-hours: mental stop honored (no stop orders then)'],
           ['stop_reg', 'Regular session: hard stop order placed'], ['size', 'Shares sized to my daily $ risk (⅓ of the daily max loss per trade at the stop)'],
-          ['trail', 'Moved my stop up as the price went up'], ['nochase', 'No chase · dilution checked']],
+          ['trail', 'Moved my stop up as the price went up'], ['nochase', 'No chase · dilution checked'],
+          ['volume', 'Volume criteria: at least 1M shares traded and volume increasing'], ['followed', 'Setup followed']],
   option: [['market', 'SPY / VIX / trend checked first'], ['plan', 'Plan written before entry'], ['stoporder', 'Stop order placed right after the fill'],
            ['twoloss', '2-losses-in-a-row rule kept'], ['dailymax', 'Daily max loss kept'],
            ['powerhour', 'Power hour (3–4 PM): the wider 25% stop only in the power hour'],
@@ -18621,6 +18622,15 @@ const JR_RULES = {
 };
 // unchecked = fail; the rest = warning. Penny: one of the two stop rows must be ticked (pre/after-hours mental stop OR regular-session hard stop).
 const JR_HARD = { penny: ['size'], option: ['stoporder', 'twoloss', 'dailymax', 'expiry'] };
+// Stock-card rules answered with buttons instead of a tick box (STEP 295). Saved as rules[k] = true / false / 'na'.
+const JR_YN = { stop_pre: [[true, 'Yes'], [false, 'No'], ['na', 'N/A']], trail: [[true, 'Yes'], [false, 'No']], volume: [[true, 'Yes'], [false, 'No']], followed: [[true, 'Yes'], [false, 'No']] };
+const JR_NEW = ['volume', 'followed'];   // rules 7 and 8
+const JR_CARD_ONLY = [...JR_NEW, 'setup_kind', 'setup_text', '_v'];   // not on the Plan tab: a plan → Today update must keep them
+const JR_SETUPS = [['abcd', 'ABCD'], ['rct', 'RCT'], ['dip', 'Dip buy']];
+// trades saved before rules 7 and 8 existed are never judged on them (rules._v = 8 marks the newer ones) unless answered
+const jrCounts = (k, r) => !JR_NEW.includes(k) || r._v === 8 || r[k] !== undefined;
+// has any rule been answered? (a "No" on a button rule is an answer; the setup name and markers are not rules)
+const jrAnswered = r => Object.entries(r || {}).some(([k, v]) => !k.startsWith('_') && !k.startsWith('setup_') && (v || (v === false && k in JR_YN)));
 // rules that can be marked N/A (STEP 97) — e.g. pre-market: no hard stop order; stored as rules[k] = 'na' and counted as kept
 const JR_NA = { penny: ['stop_reg', 'size', 'trail'], option: [] };
 const jrNaBox = (on, onchange) => `<label class="jr-nab" title="N/A — not applicable for this trade (e.g. pre-market: no hard stop orders) — counts as kept"><input type="checkbox" ${on ? 'checked' : ''} onchange="${onchange}"><span>N/A</span></label>`;
@@ -18677,8 +18687,8 @@ function jrAutoResult(t) {
   if (t.stop_used === 'gt15' || t.stop_used === 'none') return 'fail';
   const sc = jrSizeCheck(t); if (sc && r.size !== 'na') r.size = sc.ok;
   if (JR_HARD[t.kind].some(k => !r[k])) return 'fail';
-  if (t.kind === 'penny' && !(r.stop_pre || r.stop_reg || r.stop)) return 'fail';   // r.stop = older trades (one stop row)
-  if (list.some(([k]) => !r[k] && !(t.kind === 'penny' && (k === 'stop_pre' || k === 'stop_reg')))) return 'warning';
+  if (t.kind === 'penny' && !(r.stop_pre === true || r.stop_reg || r.stop)) return 'fail';   // r.stop = older trades (one stop row); N/A on rule 2 = regular hours, so rule 3 has to be kept
+  if (list.some(([k]) => !r[k] && jrCounts(k, r) && !(t.kind === 'penny' && (k === 'stop_pre' || k === 'stop_reg')))) return 'warning';
   if (t.stop_used === '15' || (t.stop_used === '25' && t.setup !== 'power')) return 'warning';   // 25% is fine in the power hour
   return 'clean';
 }
@@ -19183,6 +19193,31 @@ function jrBrokerHtml(k) {
   const e = JR.edit[k];
   return `<div class="jr-seg" title="Broker used for this trade">${JR_BROKERS.map(b => `<button class="${e.broker === b ? 'on' : ''}" onclick="jrSet('${k}','broker',JR.edit['${k}'].broker === '${b}' ? null : '${b}',true)">${b}</button>`).join('')}</div>`;
 }
+function jrYnRow(k, rk, l, i) {
+  const e = JR.edit[k], cur = e.rules[rk], opts = JR_YN[rk];
+  const seg = `<span class="jr-seg jr-yn" data-rule="${rk}" style="flex:none;">${opts.map(([v, t]) => `<button type="button" class="${cur === v ? 'on' : ''}" onclick="jrRule('${k}','${rk}',${v === 'na' ? "'na'" : v})">${t}</button>`).join('')}</span>`;
+  const oldNa = cur === 'na' && !opts.some(([v]) => v === 'na') ? ' <span style="color:var(--text3);font-size:10.5px;">(saved as N/A)</span>' : '';
+  return `<div class="jr-chk" style="cursor:default;flex-wrap:wrap;">${seg}<span style="flex:1;min-width:180px;">${i + 1} ${l}${oldNa}</span>${rk === 'followed' ? jrSetupHtml(k) : ''}</div>`;
+}
+// setup used on this trade; descriptions typed under "Other" on earlier trades are offered again
+function jrSetupHtml(k) {
+  const r = JR.edit[k].rules, kind = r.setup_kind || '';
+  const past = [...new Set((JR.trades || []).map(t => t.rules && t.rules.setup_kind === 'other' ? String(t.rules.setup_text || '').trim() : '').filter(Boolean))].sort();
+  return `<div style="flex-basis:100%;display:flex;gap:6px;flex-wrap:wrap;padding-left:4px;align-items:center;"><span style="font-size:10.5px;color:var(--text3);">Setup</span>
+    <select class="jr-setup" style="width:auto;" onchange="jrSetupSet('${k}',this.value)">
+      <option value="">—</option>
+      ${JR_SETUPS.map(([v, t]) => `<option value="${v}" ${kind === v ? 'selected' : ''}>${t}</option>`).join('')}
+      ${past.map(t => `<option value="past:${jrEsc(t)}">${jrEsc(t)}</option>`).join('')}
+      <option value="other" ${kind === 'other' ? 'selected' : ''}>Other – describe it</option></select>
+    ${kind === 'other' ? `<input type="text" class="jr-setup-text" maxlength="60" style="flex:1;min-width:150px;" value="${jrEsc(r.setup_text || '')}" placeholder="describe the setup" oninput="jrSetupText('${k}',this.value)">` : ''}</div>`;
+}
+function jrSetupSet(k, v) {
+  const e = JR.edit[k]; if (!e) return;
+  if (v.startsWith('past:')) { e.rules.setup_kind = 'other'; e.rules.setup_text = v.slice(5); }
+  else { e.rules.setup_kind = v || null; if (v !== 'other') delete e.rules.setup_text; }
+  e._dirty = true; jrRender(); jrMarkDirty(k);
+}
+function jrSetupText(k, v) { const e = JR.edit[k]; if (!e) return; e.rules.setup_text = v.slice(0, 60); e._dirty = true; jrMarkDirty(k); }
 function jrSegHtml(k, field, opts) {
   const e = JR.edit[k];
   return `<div class="jr-seg">${opts.map(([v, l]) => `<button class="${e[field] === v ? 'on' : ''}" onclick="jrSet('${k}','${field}','${v}',true)">${l}</button>`).join('')}</div>`;
@@ -19270,7 +19305,7 @@ async function jrSaveScalp(k, sym) {
   const e = JR.edit[k], n = jrNum;
   const rs = (e.rounds || []).filter(r => n(r.qty) && n(r.entry) != null);
   if (!rs.length) { showToast('Journal', `${sym}: fill in contracts and premium in for round 1`, 'error'); return false; }
-  const quick = !e._open && !e._ovr && !Object.values(e.rules || {}).some(Boolean);
+  const quick = !e._open && !e._ovr && !jrAnswered(e.rules);
   const group = e.scalp_group || ('sg' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
   const rows = rs.map(r => {
     const e2 = { ...e, scalp: false, adds: [], id: r.id || null, opt_type: r.opt_type || 'call', qty: r.qty, stock_entry: r.stock_entry ?? null, entry: r.entry, exit: r.exit, entry_time: r.entry_time, exit_time: r.exit_time, exit_date: null };
@@ -19473,7 +19508,9 @@ function jrCardHtml(k, n) {
   const ec = jrExpiryCheck({ ...e, exit: jrNum(e.exit) });
   const naOk = rk => (JR_NA[e.kind] || []).includes(rk), anyNa = (JR_NA[e.kind] || []).length > 0;
   const na = rk => naOk(rk) ? jrNaBox(e.rules[rk] === 'na', `jrRule('${k}','${rk}',this.checked?'na':false)`) : anyNa ? JR_NA_SP : '';   // ✓ | N/A | rule
-  const rules = JR_RULES[e.kind].map(([rk, l], i) => rk === 'size' && e.kind === 'penny' && e.rules.size === 'na'
+  const rules = JR_RULES[e.kind].map(([rk, l], i) => e.kind === 'penny' && rk in JR_YN
+    ? jrYnRow(k, rk, l, i)
+    : rk === 'size' && e.kind === 'penny' && e.rules.size === 'na'
     ? `<div class="jr-chk"><label><input type="checkbox" disabled></label>${na(rk)}<span>${i + 1} ${l}</span></div>`
     : rk === 'size' && e.kind === 'penny'
     ? `<div class="jr-chk" id="jr-sz-${k}" title="Checked by the app from shares, entry and your daily penny limit" style="flex-wrap:wrap;">${jrSizeRuleHtml(jrSizeCheck(jrCardVals(e)), i, na(rk))}</div>`
@@ -19615,7 +19652,7 @@ function jrSet(k, field, val, rerender) {
 }
 function jrRule(k, rk, on) {
   const e = JR.edit[k]; e.rules[rk] = on === 'na' ? 'na' : !!on; e._dirty = true;
-  if ((JR_NA[e.kind] || []).includes(rk)) jrRender(); else jrRefreshCard(k);   // ✓ and N/A exclude each other → redraw both boxes
+  if ((JR_NA[e.kind] || []).includes(rk) || (e.kind === 'penny' && rk in JR_YN)) jrRender(); else jrRefreshCard(k);   // ✓ and N/A exclude each other → redraw both boxes
   jrMarkDirty(k);
 }
 function jrMarkDirty(k) { const st = document.getElementById('jr-st-' + k); if (st) { st.textContent = 'unsaved changes'; st.style.color = 'var(--amber)'; } jrSaveAllBtn(); }
@@ -19636,6 +19673,7 @@ function jrCardBuys(e) {   // first buy (Shares / Entry) + filled add-on lines �
 function jrCardVals(e) {
   const bs = jrCardBuys(e), multi = bs.length > 1, tq = bs.reduce((t, b) => t + b.qty, 0);
   const o = { ...e, qty: multi ? tq : jrNum(e.qty), entry: multi ? Math.round(bs.reduce((t, b) => t + b.qty * b.price, 0) / tq * 10000) / 10000 : jrNum(e.entry), exit: jrNum(e.exit), buys: bs, multi };
+  if (o.kind === 'penny' && !o.id) o.rules = { ...(o.rules || {}), _v: 8 };
   o.pnl = jrPnl(o);
   o.auto = jrAutoResult(o);
   o.res = e._ovr || o.auto;
@@ -19719,8 +19757,8 @@ function jrRefreshCard(k) {
   if (re && e.id && !e._dirty && e.result) { re.innerHTML = `<span class="jr-tag ${e.result}">${e.result.toUpperCase()}</span>${e._ovr || (e.rules || {})._ovr ? ' <span style="color:var(--text3);">(set by hand)</span>' : ''} <span style="color:var(--text3);font-size:11px;">saved</span>`; return; }
   if (re && e.id && !e._dirty && !e.result) { re.innerHTML = '<span class="jr-tag none">NOT REVIEWED</span> <span style="color:var(--text3);font-size:11px;">tick the rules you kept, then Save</span>'; return; }
   if (re) {
-    const ecx = jrExpiryCheck({ ...e, exit: jrNum(e.exit) }), scx = jrSizeCheck(v), rr = { ...e.rules, ...(ecx ? { expiry: ecx.ok } : {}), ...(scx && e.rules.size !== 'na' ? { size: scx.ok } : {}) }, stopOk = rr.stop_pre || rr.stop_reg || rr.stop;
-    const miss = JR_RULES[e.kind].map(([rk], i) => !rr[rk] && !(e.kind === 'penny' && (rk === 'stop_pre' || rk === 'stop_reg') && stopOk) ? i + 1 : null).filter(Boolean);
+    const ecx = jrExpiryCheck({ ...e, exit: jrNum(e.exit) }), scx = jrSizeCheck(v), rr = { ...v.rules, ...(ecx ? { expiry: ecx.ok } : {}), ...(scx && e.rules.size !== 'na' ? { size: scx.ok } : {}) }, stopOk = rr.stop_pre === true || rr.stop_reg || rr.stop;
+    const miss = JR_RULES[e.kind].map(([rk], i) => !rr[rk] && jrCounts(rk, rr) && !(e.kind === 'penny' && (rk === 'stop_pre' || rk === 'stop_reg') && stopOk) ? i + 1 : null).filter(Boolean);
     const why = [miss.length ? `rule${miss.length > 1 ? 's' : ''} ${miss.join(', ')} not kept` : '', e.stop_used === 'gt15' ? 'past 15% stop' : e.stop_used === 'none' ? 'no stop' : (e.stop_used === '15' || (e.stop_used === '25' && e.setup !== 'power')) ? `${e.stop_used}% stop` : ''].filter(Boolean).join(' · ');
     re.innerHTML = `<span class="jr-tag ${v.res}">${v.res.toUpperCase()}</span>${e._ovr ? ' <span style="color:var(--text3);">(set by hand)</span>' : ''} <span style="color:var(--text3);font-size:11px;">${why}</span>`;
   }
@@ -19775,12 +19813,12 @@ function jrMissSave(k) {
 async function jrSaveCard(k) {
   const e = JR.edit[k]; if (!e) return;
   const v = jrCardVals(e);
-  { const miss = jrMissing(e, v, !e._open && !e._ovr && !Object.values(e.rules || {}).some(Boolean)); if (miss.length) { jrMissPop(k, miss); return false; } }
+  { const miss = jrMissing(e, v, !e._open && !e._ovr && !jrAnswered(e.rules)); if (miss.length) { jrMissPop(k, miss); return false; } }
   const sym = String(e.symbol || '').trim().toUpperCase();
   if (!sym) { showToast('Journal', 'Ticker is required', 'error'); return false; }
   const bad = ['d', 'exit_date', 'expiry'].find(fl => e['_bad_' + fl]);
   if (bad) { showToast('Journal', `${sym}: check the ${bad === 'd' ? 'entry date' : bad === 'expiry' ? 'expiration' : 'exit date'} (type MM/DD/YY, e.g. 11/20/26)`, 'error'); return false; }
-  const quick = !e._open && !e._ovr && !Object.values(e.rules || {}).some(Boolean);   // saved from the one-line card before any rule was ticked
+  const quick = !e._open && !e._ovr && !jrAnswered(e.rules);   // saved from the one-line card before any rule was ticked
   if (!quick && v.res === 'fail' && !String(e.notes || '').trim()) { showToast('Journal', `${sym} is a FAIL — write in the notes what happened and why before saving.`, 'error'); return false; }
   if (e.scalp) return jrSaveScalp(k, sym);
   const n = jrNum, wasNew = !e.id, row = jrTradeRow(e, v, sym, quick);
@@ -19800,7 +19838,7 @@ function jrTradeRow(e, v, sym, quick) {
     plan_target_pct: e.plan_target_pct !== 'run' ? (e._u_plan_target_pct ? lv.targetPct : n(e.plan_target_pct)) : null, target_run: e.kind === 'option' && (e.plan_target_pct === 'run' || !!e.target_run),
     plan_target: lv.target ?? (e.kind === 'penny' && n(e.plan_target_pct) == null && !e._u_plan_target_pct ? n(e.plan_target) : null),
     broker: e.broker || null, stop_used: e.stop_used || null, opt_type: e.opt_type || null, expiry: e.expiry || null, strike: e.strike ? String(e.strike) : null, stock_entry: n(e.stock_entry),
-    setup: e.setup || null, rules: { ...e.rules, ...(ecs ? { expiry: ecs.ok } : {}), ...(jrSizeCheck(v) && (e.rules || {}).size !== 'na' ? { size: jrSizeCheck(v).ok } : {}), ...(e._ovr ? { _ovr: e._ovr } : {}) }, result: quick ? null : v.res, notes: String(e.notes || '').trim() || null,
+    setup: e.setup || null, rules: { ...e.rules, ...(e.kind === 'penny' && !e.id ? { _v: 8 } : {}), ...(ecs ? { expiry: ecs.ok } : {}), ...(jrSizeCheck(v) && (e.rules || {}).size !== 'na' ? { size: jrSizeCheck(v).ok } : {}), ...(e._ovr ? { _ovr: e._ovr } : {}) }, result: quick ? null : v.res, notes: String(e.notes || '').trim() || null,
     buys: v.buys.length > 1 ? v.buys : null, scalp_group: null, updated_at: new Date().toISOString(),
     ...(('sells' in e) || (Array.isArray(e.sells) && e.sells.length) ? { sells: Array.isArray(e.sells) && e.sells.length ? e.sells : null } : {}) };   // STEP 290: never sent before the column exists unless a sale is being saved
 }
@@ -20147,10 +20185,10 @@ function jrBroken(t) {
   const sc = jrSizeCheck(t); if (sc && r.size !== 'na') r.size = sc.ok;
   (JR_RULES[t.kind] || []).forEach(([k, l]) => {
     if (t.kind === 'penny' && (k === 'stop_pre' || k === 'stop_reg')) return;
-    if (r[k] === 'na' || r[k] === true) return;
+    if (r[k] === 'na' || r[k] === true || !jrCounts(k, r)) return;
     out.push({ k, l, hard: JR_HARD[t.kind].includes(k) });
   });
-  if (t.kind === 'penny' && !(r.stop_pre || r.stop_reg || r.stop)) out.push({ k: 'stop', l: 'No stop (neither the mental stop nor the hard stop)', hard: true });
+  if (t.kind === 'penny' && !(r.stop_pre === true || r.stop_reg || r.stop)) out.push({ k: 'stop', l: 'No stop (neither the mental stop nor the hard stop)', hard: true });
   if (t.stop_used === 'gt15' || t.stop_used === 'none') out.push({ k: 'stop_used', l: t.stop_used === 'none' ? 'No stop used' : 'Stop past 15%', hard: true });
   return out;
 }
@@ -20171,7 +20209,8 @@ function jrReportData(kind, from, to) {
     const losers = withP.filter(t => t.pnl < 0).sort((a, b) => a.pnl - b.pnl).slice(0, 5).map(t => ({ d: t.d, sym: t.symbol, pnl: t.pnl, res: t.result, note: (t.notes || '').slice(0, 220) }));
     const wins = withP.filter(t => t.pnl > 0), loss = withP.filter(t => t.pnl < 0);
     const bySym = {}; withP.forEach(t => { bySym[t.symbol] = (bySym[t.symbol] || 0) + t.pnl; });
-    return { n: ts.length, net: Math.round(ts.reduce((s, t) => s + (t.pnl || 0), 0) * 100) / 100, w: wins.length, l: loss.length, even: withP.length - wins.length - loss.length, open: ts.length - withP.length,
+    const unseen = JR_NEW.filter(r => !ts.some(t => (t.rules || {})[r] !== undefined));   // never answered in this period → not "kept"
+    return { unseen, n: ts.length, net: Math.round(ts.reduce((s, t) => s + (t.pnl || 0), 0) * 100) / 100, w: wins.length, l: loss.length, even: withP.length - wins.length - loss.length, open: ts.length - withP.length,
       win: withP.length ? Math.round(wins.length / withP.length * 100) : null, avgW: wins.length ? wins.reduce((s, t) => s + t.pnl, 0) / wins.length : null, avgL: loss.length ? loss.reduce((s, t) => s + t.pnl, 0) / loss.length : null,
       days: Object.entries(byDay).sort().map(([d, v]) => ({ d, v: Math.round(v * 100) / 100, n: ts.filter(t => t.d === d).length })), worst, over, stops,
       clean: cnt('clean'), warn, fail, unrev, result, rules: Object.entries(rules).sort((a, b) => b[1] - a[1]), broke, losers,
@@ -20200,7 +20239,7 @@ function jrCoach(D, all) {
     if (streak >= 3) good.push(`${L}: the last ${streak} trades in a row were clean${streak === rev.length ? ' — every reviewed trade' : ''}.`);
     if (x.days.length && !x.over.length) good.push(`${L}: every day stayed inside the daily max loss ($${D.risk[k]}).`);
     if (x.win != null && x.win >= 60) good.push(`${L}: win rate ${x.win}% (${x.w} won, ${x.l} lost).`);
-    const kept = (JR_RULES[k] || []).filter(([r, l]) => !x.rules.some(([b]) => b === l) && !(k === 'penny' && (r === 'stop_pre' || r === 'stop_reg'))).map(([, l]) => l.split(/[(:·—]/)[0].trim());
+    const kept = (JR_RULES[k] || []).filter(([r, l]) => !(x.unseen || []).includes(r) && !x.rules.some(([b]) => b === l) && !(k === 'penny' && (r === 'stop_pre' || r === 'stop_reg'))).map(([, l]) => l.split(/[(:·—]/)[0].trim());
     if (rev.length && kept.length) good.push(`${L}: rules kept on every trade — ${kept.join('; ')}.`);
     const bs = x.sym.filter(([, v]) => v > 0)[0]; if (bs && bs[1] >= 50) good.push(`${L}: best ticker ${bs[0]} ${m0(bs[1])}.`);
     if (x.net > 0) good.push(`${L}: finished the period up ${m0(x.net)}.`);
@@ -21098,7 +21137,7 @@ function jrPlanAddMenu(kind, btn) {   // + plan: pick a ticker from today's watc
   setTimeout(() => document.addEventListener('click', function off(e) { if (!m.contains(e.target) && e.target !== btn) { m.remove(); document.removeEventListener('click', off); } }), 0);
 }
 function jrPlanRulesRow(p) {
-  const kind = p.kind === 'penny' ? 'penny' : 'option', list = JR_RULES[kind], r = p.rules || {}, hard = JR_HARD[kind];
+  const kind = p.kind === 'penny' ? 'penny' : 'option', list = JR_RULES[kind].filter(([k]) => !JR_NEW.includes(k)), r = p.rules || {}, hard = JR_HARD[kind];
   const done = list.filter(([k]) => r[k]).length, hardMiss = hard.filter(k => !r[k]).length;
   const naL = JR_NA[kind] || [];
   const items = list.map(([k, l], i) => `<div class="jr-chk" style="align-items:flex-start;margin:3px 0;"><label><input type="checkbox" ${r[k] === true ? 'checked' : ''} onchange="jrPlanRule(${p.id},'${k}',this.checked)" style="margin-top:1px;"></label>${naL.includes(k) ? jrNaBox(r[k] === 'na', `jrPlanRule(${p.id},'${k}',this.checked?'na':false)`) : naL.length ? JR_NA_SP : ''}
@@ -21358,6 +21397,8 @@ async function _jrPlanToToday(p, quiet) {
     opt_type: p.opt_type || null, expiry: p.expiry || null, strike: p.strike ? String(p.strike) : null, stock_entry: n(p.stock_price),
     buys: buys.length ? buys : null, rules: { ...(p.rules || {}) }, notes: p.notes || null, source: 'plan', updated_at: new Date().toISOString() };
   if (row.plan_target_usd != null) { const tp = entry + row.plan_target_usd / (qty * (kind === 'option' ? 100 : 1)); row.plan_target = Math.round(tp * 10000) / 10000; row.plan_target_pct = Math.round((tp / entry - 1) * 1000) / 10; }
+  const linked = p.trade_id && (JR.trades || []).find(t => t.id === p.trade_id);
+  JR_CARD_ONLY.forEach(k => { if (linked && linked.rules && linked.rules[k] !== undefined) row.rules[k] = linked.rules[k]; });
   const ec = jrExpiryCheck(row); if (ec) row.rules.expiry = ec.ok;
   row.result = jrAutoResult(row);
   const supa = await getSupabaseAsync();
