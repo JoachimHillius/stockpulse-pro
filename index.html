@@ -18799,17 +18799,29 @@ async function jrInit() {
   jrRender();
   JR._optAt = Date.now(); jrOpenRefresh(true);   // prices + option quotes right after the page loads
 }
+// Supabase returns at most 1,000 rows per request, whatever .limit() says, so read in batches.
+// build() must return a fresh query each time, ordered uniquely so rows can't shift between batches.
+async function jrFetchAll(build) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build().range(from, from + 999);
+    if (error) return { data: null, error };
+    out.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return { data: out, error: null };
+}
 async function jrLoad() {
   const supa = await getSupabaseAsync();
   if (!supa) { document.getElementById('jr-root').innerHTML = '<div style="color:var(--red);padding:20px;">Database unavailable</div>'; return; }
   const [t, d, r, au] = await Promise.all([
-    supa.from('jr_trades').select('*').order('d').order('id').limit(5000),
-    supa.from('jr_days').select('*').limit(5000),
-    supa.from('jr_risk').select('*').order('week_start').limit(500),
-    supa.from('jr_audit').select('*').limit(500)]);
+    jrFetchAll(() => supa.from('jr_trades').select('*').order('d').order('id')),
+    jrFetchAll(() => supa.from('jr_days').select('*').order('d')),
+    jrFetchAll(() => supa.from('jr_risk').select('*').order('week_start')),
+    jrFetchAll(() => supa.from('jr_audit').select('*').order('week_start'))]);
   JR.audit = Object.fromEntries(((au && au.data) || []).map(x => [x.week_start, x]));
-  try { const rp = await supa.from('jr_reports').select('*').order('period_start', { ascending: false }).limit(500); JR.reports = (rp && rp.data) || []; } catch (_) { JR.reports = []; }
-  try { const pl = await supa.from('jr_plans').select('*').order('d').order('id').limit(3000); JR.plans = (pl && pl.data) || []; } catch (_) { JR.plans = []; }
+  try { const rp = await jrFetchAll(() => supa.from('jr_reports').select('*').order('period_start', { ascending: false })); JR.reports = (rp && rp.data) || []; } catch (_) { JR.reports = []; }
+  try { const pl = await jrFetchAll(() => supa.from('jr_plans').select('*').order('d').order('id')); JR.plans = (pl && pl.data) || []; } catch (_) { JR.plans = []; }
   jrPlanDraftsApply();
   if (t.error || d.error || r.error) { showToast('Journal', 'Load failed: ' + (t.error || d.error || r.error).message, 'error'); return; }
   JR.trades = (t.data || []).map(x => ({ ...x, qty: jrNum(x.qty), entry: jrNum(x.entry), exit: jrNum(x.exit), pnl: jrNum(x.pnl) }));
