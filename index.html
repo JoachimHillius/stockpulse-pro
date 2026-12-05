@@ -19302,7 +19302,7 @@ function jrScalpEditOf(ts) {
   ts = ts.slice().sort((a, b) => String(a.entry_time || '').localeCompare(String(b.entry_time || '')) || a.id - b.id);
   const e = jrEditOf(ts[0]), hm = x => x ? String(x).slice(0, 5) : null;
   Object.assign(e, { _k: 'g' + ts[0].scalp_group, id: null, scalp: true, scalp_group: ts[0].scalp_group, qty: null, entry: null, exit: null, entry_time: null, exit_time: null, adds: [], _dirty: false,
-    rounds: ts.map(t => ({ id: t.id, opt_type: t.opt_type === 'put' ? 'put' : 'call', qty: jrNum(t.qty), stock_entry: jrNum(t.stock_entry), entry: jrNum(t.entry), exit: jrNum(t.exit), entry_time: hm(t.entry_time), exit_time: hm(t.exit_time), result: t.result || null, saved: true })) });
+    rounds: ts.map(t => ({ id: t.id, opt_type: t.opt_type === 'put' ? 'put' : 'call', qty: jrNum(t.qty), stock_entry: jrNum(t.stock_entry), entry: jrNum(t.entry), exit: jrNum(t.exit), entry_time: hm(t.entry_time), exit_time: hm(t.exit_time), result: t.result || null, saved: true, hadExit: jrNum(t.exit) != null })) });
   return e;
 }
 function jrScalpCur(e) {   // the round being worked on (last one with numbers) — drives max loss / stop / size checks
@@ -19313,14 +19313,14 @@ function jrScalp(k, on) {
   const e = JR.edit[k]; if (!e || !!e.scalp === on) return;
   if (on) {
     e.scalp = true; e.setup = e.setup || 'scalp';
-    e.rounds = [{ id: e.id || null, opt_type: e.opt_type === 'put' ? 'put' : 'call', qty: e.qty ?? null, stock_entry: e.stock_entry ?? null, entry: e.entry ?? null, exit: e.exit ?? null, entry_time: e.entry_time || null, exit_time: e.exit_time || null }];
+    e.rounds = [{ id: e.id || null, opt_type: e.opt_type === 'put' ? 'put' : 'call', qty: e.qty ?? null, stock_entry: e.stock_entry ?? null, entry: e.entry ?? null, exit: e.exit ?? null, entry_time: e.entry_time || null, exit_time: e.exit_time || null, hadExit: !!e._hadExit }];
     e.adds = [];
   } else {
     const rs = e.rounds || [];
     if (rs.length > 1 && !confirm(`Turn scalping off? Only round 1 stays on this card — the other ${rs.length - 1} round${rs.length > 2 ? 's are' : ' is'} removed when you save.`)) return;
     const r = rs[0] || {};
     e._delIds = (e._delIds || []).concat(rs.slice(1).map(x => x.id).filter(Boolean));
-    Object.assign(e, { scalp: false, id: r.id || null, opt_type: r.opt_type || 'call', qty: r.qty ?? null, stock_entry: r.stock_entry ?? e.stock_entry ?? null, entry: r.entry ?? null, exit: r.exit ?? null, entry_time: r.entry_time || null, exit_time: r.exit_time || null, rounds: null });
+    Object.assign(e, { scalp: false, id: r.id || null, opt_type: r.opt_type || 'call', qty: r.qty ?? null, stock_entry: r.stock_entry ?? e.stock_entry ?? null, entry: r.entry ?? null, exit: r.exit ?? null, entry_time: r.entry_time || null, exit_time: r.exit_time || null, rounds: null, _hadExit: !!r.hadExit });
   }
   e._dirty = true; jrRender(); jrMarkDirty(k);
 }
@@ -19420,7 +19420,8 @@ function jrEditOf(t) {
   if (!e._u_plan_stop_pct && e.plan_stop_pct == null && t.plan_stop != null && en) e.plan_stop_pct = Math.round((1 - t.plan_stop / en) * 1000) / 10;
   if (!e._u_plan_target_pct && e.plan_target_pct == null && t.plan_target != null && en) e.plan_target_pct = Math.round((t.plan_target / en - 1) * 1000) / 10;
   if (t.kind === 'option' && t.target_run) e.plan_target_pct = 'run';
-  e._sameDay = jrNum(t.exit) != null && !t.exit_date;
+  e._hadExit = jrNum(t.exit) != null;   // STEP 129: an exit already saved is never asked about again
+  e._sameDay = e._hadExit && !t.exit_date;
   return e;
 }
 // ± tolerance / stop % / target % pickers: a list plus "Other" (type your own number).
@@ -19850,13 +19851,13 @@ function jrMissing(e, v, quick) {
     (used.length ? used : rs.slice(0, 1)).forEach(r => { const i = rs.indexOf(r);
       if (!n(r.qty)) m.push({ round: i, f: 'qty', l: `Round ${i + 1} · contracts`, t: 'number', ph: '0' });
       if (n(r.entry) == null) m.push({ round: i, f: 'entry', l: `Round ${i + 1} · premium in`, t: 'number', ph: '0.00' });
-      if (jrPastDay(e) && n(r.exit) != null && !r.exit_time) m.push({ round: i, f: 'exit_time', l: `Round ${i + 1} · exit time`, t: 'time' }); });
+      if (jrPastDay(e) && !r.hadExit && n(r.exit) != null && !r.exit_time) m.push({ round: i, f: 'exit_time', l: `Round ${i + 1} · exit time`, t: 'time' }); });
   } else {
     if (!n(v.qty)) m.push({ f: 'qty', l: P ? 'Shares' : 'Contracts', t: 'number', ph: '0' });
     if (v.entry == null) m.push({ f: 'entry', l: P ? 'Entry price' : 'Premium in', t: 'number', ph: '0.00' });
   }
-  if (!e.scalp && jrPastDay(e) && v.exit != null) {
-    if (!e.exit_date && !e._sameDay && !e._bad_exit_date) m.push({ f: 'exit_date', l: 'Exit date', t: 'date' });
+  if (!e.scalp && jrPastDay(e) && !e._hadExit && v.exit != null) {   // only when this save adds the exit
+    if (!e.exit_date && !e._bad_exit_date) m.push({ f: 'exit_date', l: 'Exit date', t: 'date' });
     if (!e.exit_time) m.push({ f: 'exit_time', l: 'Exit time', t: 'time' });
   }
   if (!P && e.opt_type !== 'spread' && !String(e.strike || '').trim()) m.push({ f: 'strike', l: 'Strike', t: 'text', ph: '182.5' });
