@@ -1,0 +1,14 @@
+{
+  "name": "stockpulse-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "./release-check.sh",
+    "setup": "npm install && npx playwright install chromium webkit",
+    "login": "node live-login.mjs",
+    "live": "node live-check.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.64.0"
+  }
+}

@@ -303,3 +303,17 @@ Fire-and-forget inserts. Don't block UI.
 - Don't expose service_role key in the browser. Ever.
 
 End of Auth + Admin full spec.
+
+## Release check
+
+From now on, **every step** runs both of these. The report to the owner is just their two result lines plus the commit hashes.
+
+1. **Before merging:** `tests/release-check.sh` (or `npm test` in `tests/`) → `Release check: PASSED` or `Release check: FAILED — …`.
+2. **After Vercel finishes deploying:** `node tests/live-check.mjs` → `Live check: PASSED` or `Live check: FAILED — …`.
+
+- First time on a computer: `cd tests && npm run setup`, then `npm run login` once (saves the session to `~/.stockpulse/live-session.json`).
+- Full logs: `tests/output/` (gitignored). One suite only: `tests/release-check.sh journal-card`.
+- The release check uses a mocked database and a fixed weekday; it never touches real data. It needs internet for the app's CDN libraries.
+- The live check is read-only: anything that could write is stopped before it leaves the browser.
+- Optional `~/.stockpulse/live-check.json` sets which Journal day and grouped ticker the live check looks for.
+- This repo is public: never put real trades, logins or keys in `tests/`. `.vercelignore` keeps `tests/` off the website.
