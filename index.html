@@ -20841,7 +20841,7 @@ function jrLiveFSet(key, val) {
   if (key === 'min' || key === 'max' || key === 'chg') { const n = parseFloat(val); f[key] = isFinite(n) && n >= 0 ? n : F0[key]; }
   else if (key === 'dol') f.dol = Number(val) || 0; else if (key === 'mode') f.mode = val; else if (key === 'reset') Object.assign(f, F0);
   try { localStorage.setItem(jrLfKey(tab), JSON.stringify(f)); } catch (_) { /**/ }
-  JR.eod.data[jrEodKind()] = null; jrEodScan();
+  jrEodScan(null, null, true);
 }
 function jrLiveFBar() {
   const tab = JR.eod.tab, f = jrLiveF(tab), F0 = jrLf0(tab), inp = (key, w, tip) => `<input type="number" step="any" min="0" value="${f[key]}" title="${tip}" style="width:${w}px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:4px;font-family:inherit;" onchange="jrLiveFSet('${key}',this.value)">`;
@@ -20856,7 +20856,8 @@ function jrLiveFBar() {
   </div>`;
 }
 // 🔎 Scan window (STEP 101): 3 tabs — Small stocks ($0.10–$20) · Large caps ($10+) · MAG 7+ — each 🌅 Live or Last close.
-//  Every tab keeps its last scan: switching back shows it right away; it rescans only on ↻ or once the result is stale (live 5 min, close 30 min).
+//  STEP 119: every scan run is saved (jr_eod_snaps). Opening, switching tab / mode, reload and pop-out show the newest saved row;
+//  a scan runs only on ↻ Rescan, a live-filter change, or when nothing is saved yet. The date box shows saved or rebuilt past days.
 const JR_MAG = ['TSLA', 'META', 'MSFT', 'AMZN', 'AAPL', 'GOOGL', 'NVDA', 'MU', 'AMD', 'AVGO', 'SNDK', 'TSM', 'SPCX', 'ANT'];
 function jrEodKind(tab, mode) {   // cache key per tab × mode ('live' / 'penny' kept from before)
   const E = JR.eod; tab = tab || E.tab; mode = mode || (E.mode[tab] || 'live');
@@ -20948,7 +20949,7 @@ function jrEodWire(m) {
   m.focus({ preventScroll: true });
   if (!window.__jrEodResize) { window.__jrEodResize = true; addEventListener('resize', () => jrEodPlace()); }
 }
-async function jrEodScan(tab, mode) {
+async function jrEodScan(tab, mode, run) {
   if (!POP.is && popScanOpen()) { if (popOpen('scan')) return; }   // the pop-out is open: focus it instead of opening a second copy
   if (!JR.eod) {   // 4 AM – 4 PM on a weekday opens on 🌅 Live, otherwise on the last close
     const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })), mn = et.getHours() * 60 + et.getMinutes();
@@ -20961,32 +20962,90 @@ async function jrEodScan(tab, mode) {
   if (mode && mode !== E.mode[E.tab]) { E.mode[E.tab] = mode; E.sel = new Set(); }
   E.kind = jrEodKind();
   let m = document.getElementById('jr-eod');
-  if (!m) { m = document.createElement('div'); m.id = 'jr-eod';   // STEP 303: a floating window — no backdrop, no click-outside-to-close
+  if (!m) { E.date = ''; m = document.createElement('div'); m.id = 'jr-eod';   // STEP 303: a floating window — no backdrop, no click-outside-to-close
     m.style.cssText = 'position:fixed;z-index:9260;'; document.body.appendChild(m); jrEodWire(m); jrEodPlace(); }
   else if (!tab && !mode && !POP.is && jrEodS().min) { jrEodS().min = false; jrEodSave(); }   // the 🔎 Scan button on an open, shrunk window brings it back
   if (!JR.watch) await jrWatchLoad();
-  const k = E.kind, live = E.mode[E.tab] === 'live';
-  if (!E.data[k] || Date.now() - E.data[k].at > (live ? 5 : 30) * 60e3) {
-    if (!m.firstChild) m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;padding:20px;color:var(--text2);">Scanning…</div>`;
-    else { jrEodRender(); const t = document.getElementById('jr-eod-tbl'); if (t) t.style.opacity = '.4'; }
-    try { const supa = await getSupabaseAsync(), F = jrLiveF(E.tab);
-      const q = k === 'live' ? supa.rpc('jr_live_scan', { p_n: 20, p_min_px: F.min, p_max_px: F.max, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
-        : k === 'llive' ? supa.rpc('jr_big_live_scan', { p_list: 'large', p_n: 20, p_min_px: F.min, p_max_px: F.max > 0 ? F.max : null, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
-        : k === 'mlive' ? supa.rpc('jr_big_live_scan', { p_list: 'mag', p_n: 20 })
-        : k === 'mclose' ? supa.rpc('jr_eod_scan', { p_kind: 'large', p_n: JR_MAG.length, p_syms: JR_MAG })
-        : supa.rpc('jr_eod_scan', { p_kind: k, p_n: 20 });
-      const { data, error } = await q;
-      if (error) throw error;
-      let rows = data || [];
-      if (k === 'mlive' || k === 'mclose') {   // MAG 7+ always lists all 14, ranked
-        const have = new Set(rows.map(r => r.symbol));
-        rows = rows.concat(JR_MAG.filter(s => !have.has(s)).map(s => ({ symbol: s, _none: true, score: -1 })));
-        if (k === 'mclose') rows.sort((a, b) => (b.chg ?? -999) - (a.chg ?? -999));
+  const k = E.kind, t = E.tab, md = E.mode[t], live = md === 'live', date = E.date || '', key = jrEodKey(), past = !!date && date < jrToday();
+  if (run && past && live) { showToast('Scan', 'A past live scan cannot be rebuilt — clear the date to scan now.', 'info'); jrEodRender(); return; }
+  const busy = text => {
+    if (!m.firstChild) m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;padding:20px;color:var(--text2);">${text}</div>`;
+    else { jrEodRender(); const tbl = document.getElementById('jr-eod-tbl'); if (tbl) tbl.style.opacity = '.4'; }
+  };
+  const show = d => { E.data[key] = d; POP.post({ t: 'scan', k: key, d }); };
+  if (!run) {
+    busy('Loading…');
+    try {
+      const saved = await jrEodSaved(k, date), have = E.data[key];
+      // a result whose save failed (or that finished while we were reading) stays if it is newer than the saved one
+      if (saved) { if (!have || have.err || have.none || have.rebuilt || have.at <= saved.at) E.data[key] = saved; }
+      else if (date && live) E.data[key] = { at: 0, rows: [], none: true };
+      else run = !have || !!have.err || !!have.none;
+    } catch (e) {
+      showToast('Scan', 'Saved scans not loaded: ' + e.message, 'error');
+      if (!E.data[key]) E.data[key] = { at: 0, rows: [], err: e.message };
+    }
+  }
+  if (run) {
+    busy('Scanning…');
+    try {
+      let res = await jrEodRun(k, t, past ? date : null);
+      if (past) {
+        // a weekend / holiday pick rolls back to an earlier trading day: prefer what was saved for that day
+        const saved = res.d !== date ? await jrEodSaved(k, res.d).catch(() => null) : null;
+        show(saved || { at: Date.now(), rows: res.rows, d: res.d, rebuilt: true });
+      } else {
+        const d = { at: Date.now(), rows: res.rows, d: res.d };
+        try {
+          const supa = await getSupabaseAsync();
+          const { data, error } = await supa.from('jr_eod_snaps').insert({ d: res.d, tab: t, mode: md, kind: k, filters: res.filters, rows: res.rows, n: res.rows.length }).select('scanned_at');
+          if (error) throw error;
+          if (data && data[0]) d.at = Date.parse(data[0].scanned_at);
+        } catch (e) { d.unsaved = true; showToast('Scan', 'Scan not saved: ' + e.message, 'error'); }
+        show(d);
       }
-      E.data[k] = { at: Date.now(), rows }; POP.post({ t: 'scan', k, d: E.data[k] });
-    } catch (e) { showToast('Scan', 'Scan failed: ' + e.message, 'error'); if (!E.data[k]) E.data[k] = { at: Date.now(), rows: [], err: e.message }; }
+    } catch (e) { showToast('Scan', 'Scan failed: ' + e.message, 'error'); if (!E.data[key] || E.data[key].none) E.data[key] = { at: 0, rows: [], err: e.message }; }
   }
   jrEodRender();
+}
+const jrEodKey = () => JR.eod.date ? jrEodKind() + '|' + JR.eod.date : jrEodKind();   // a picked date has its own cache entry
+// The newest saved scan of this kind — for the picked trading date, or of all of them.
+async function jrEodSaved(kind, date) {
+  const supa = await getSupabaseAsync();
+  let q = supa.from('jr_eod_snaps').select('d,rows,scanned_at').eq('kind', kind);
+  if (date) q = q.eq('d', date);
+  const { data, error } = await q.order('scanned_at', { ascending: false }).limit(1);
+  if (error) throw error;
+  const x = data && data[0];
+  return x ? { at: Date.parse(x.scanned_at), rows: x.rows || [], d: x.d } : null;
+}
+// One scan run. pastDate (close mode only) rebuilds that day from price history.
+async function jrEodRun(k, tab, pastDate) {
+  const supa = await getSupabaseAsync(), F = jrLiveF(tab), when = pastDate ? { p_d: pastDate } : {};
+  const live = k === 'live' || k === 'llive' || k === 'mlive';
+  const q = k === 'live' ? supa.rpc('jr_live_scan', { p_n: 20, p_min_px: F.min, p_max_px: F.max, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
+    : k === 'llive' ? supa.rpc('jr_big_live_scan', { p_list: 'large', p_n: 20, p_min_px: F.min, p_max_px: F.max > 0 ? F.max : null, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
+    : k === 'mlive' ? supa.rpc('jr_big_live_scan', { p_list: 'mag', p_n: 20 })
+    : k === 'mclose' ? supa.rpc('jr_eod_scan', { p_kind: 'large', p_n: JR_MAG.length, p_syms: JR_MAG, ...when })
+    : supa.rpc('jr_eod_scan', { p_kind: k, p_n: 20, ...when });
+  const { data, error } = await q;
+  if (error) throw error;
+  let rows = data || [];
+  const rowD = (rows.find(r => r.d) || {}).d;
+  if (k === 'mlive' || k === 'mclose') {   // MAG 7+ always lists all 14, ranked
+    const have = new Set(rows.map(r => r.symbol));
+    rows = rows.concat(JR_MAG.filter(s => !have.has(s)).map(s => ({ symbol: s, _none: true, score: -1 })));
+    if (k === 'mclose') rows.sort((a, b) => (b.chg ?? -999) - (a.chg ?? -999));
+  }
+  return { rows, d: live ? jrToday() : rowD || pastDate || jrToday(), filters: k === 'live' || k === 'llive' ? F : null };
+}
+let jrEodPickT = 0;
+function jrEodPick(v) {   // short delay: typing a date by hand fires a change for every digit
+  clearTimeout(jrEodPickT);
+  jrEodPickT = setTimeout(() => {
+    if (!JR.eod || (v && v < '2000-01-01') || v === (JR.eod.date || '')) return;
+    JR.eod.date = v; JR.eod.sel = new Set(); JR.eod.scrollTop = 0; jrEodScan();
+  }, 600);
 }
 // Scan tickers (STEP 96): one or more, e.g. "DKI, WHLR RAYA" — each keeps its rows (live now + last close) until you remove it.
 async function jrEodOne() {
@@ -21060,9 +21119,10 @@ function jrEodRowHtml(r, i, opt) {
     <td style="white-space:normal;max-width:420px;">${jrEodWhy(r, live)}</td><td><b>${Math.round(r.score)}</b></td>
     <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
 }
+const jrEodWhen = ms => new Date(ms).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(',', '') + ' ET';
 function jrEodRender() {
   const m = document.getElementById('jr-eod'); if (!m || !JR.eod) return;
-  const E = JR.eod, tab = E.tab, k = E.kind = jrEodKind(), live = E.mode[tab] === 'live', mag = tab === 'mag' && live, D = E.data[k] || {}, rows = D.rows || [], next = jrNextTD(), lk = jrEodLk();
+  const E = JR.eod, tab = E.tab, k = E.kind = jrEodKind(), live = E.mode[tab] === 'live', mag = tab === 'mag' && live, D = E.data[jrEodKey()] || {}, rows = D.rows || [], next = jrNextTD(), lk = jrEodLk();
   { const sc = m.querySelector('.eod-scroll'); if (sc && !jrEodMinOn()) E.scrollTop = sc.scrollTop; }   // keep the table's scroll position across redraws, shrinking and restoring
   if (jrEodMinOn()) {   // shrunk: one small bar — tab and row count; a click opens the window exactly as it was
     m.innerHTML = `<button type="button" onclick="jrEodMin(false)" title="Open the Scan window again" style="display:block;width:100%;background:var(--bg2);border:1px solid var(--green);border-radius:8px;color:var(--green);padding:8px 14px;font:inherit;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5);white-space:nowrap;">🔎 Scan · ${{ small: 'Small stocks', large: 'Large caps', mag: 'MAG 7+' }[tab]} · ${D.rows ? D.rows.length : '…'}</button>`;
@@ -21090,8 +21150,9 @@ function jrEodRender() {
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;width:100%;height:100%;box-sizing:border-box;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.55);display:flex;flex-direction:column;padding:16px 18px;">
     <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${[['small', 'Small stocks', '$0.10–$20'], ['large', 'Large caps', '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks']].map(([t, l, sub]) =>
       `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${l} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
-    <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + ' · now' : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(next)}
-      <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at ? 'scanned ' + new Date(D.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</span></h3>
+    <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + (D.d && D.d !== jrToday() ? ' · ' + jrShowMD(D.d) : '') : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(next)}
+      <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') : ''}</span></h3>
+    ${D.rebuilt ? `<div id="jr-eod-rebuilt" style="font-size:11px;color:var(--amber);margin-bottom:4px;">Rebuilt from price history — after-hours, float rotation and phase line not available.</div>` : ''}
     <div style="font-size:11.5px;color:var(--text2);margin-bottom:8px;">${mag
       ? 'All 14 MAG 7+ stocks, ranked: the same <b>strength meter</b> as on Telegram (from 9:30 — 1 square = each stock\'s own step, 5 = one of its top-5% days), <b>volume pace</b> vs the 20-day average, and the odds of one more square.'
       : live && tab === 'large' ? 'Large caps moving right now: live % change, <b>volume pace</b> (today\'s volume vs the 20-day average at this time of day), $ traded and runner alerts. Quotes refresh every 5 minutes.'
@@ -21103,17 +21164,18 @@ function jrEodRender() {
     <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap;">
       <button class="fbtn${live ? ' active' : ''}" onclick="jrEodScan(null,'live')" title="Today, right now${tab === 'small' ? ' — pre-market from 4 AM' : ''}">🌅 Live${tab === 'small' ? ' / pre-market' : ''}</button>
       <button class="fbtn${!live ? ' active' : ''}" onclick="jrEodScan(null,'close')" title="From the last close">Last close</button>
-      <span style="margin-left:auto;display:flex;gap:6px;align-items:center;">
+      <span style="margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
         <input id="jr-eod-sym" type="text" value="${jrEsc(keep)}" placeholder="Scan tickers… DKI, WHLR" title="One or more tickers (up to 10 at a time), separated by a comma or space — each stays in the box until you remove it" style="width:170px;text-transform:uppercase;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" onkeydown="if(event.key==='Enter')jrEodOne()">
         <button class="jr-btn sm" onclick="jrEodOne()" title="Score the tickers with the same code — live now and the last close (takes a few seconds)">Scan</button>
-        <button class="jr-btn sm" onclick="JR.eod.data['${k}']=null;jrEodScan()" title="Run the scan again">↻ Rescan</button></span></div>
+        <button class="jr-btn sm" onclick="jrEodScan(null,null,true)" title="Run the scan again">↻ Rescan</button>
+        <input id="jr-eod-date" type="date" value="${E.date || ''}" max="${jrToday()}" title="Show the scan of a past day — clear it for the latest" onchange="jrEodPick(this.value)" style="background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 7px;border-radius:4px;font-family:inherit;"></span></div>
     ${tab === 'mag' ? `<div class="wm-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;"><span style="position:relative;display:inline-flex;align-items:center;">
         <input id="jr-eod-q" type="text" value="${jrEsc(qText)}" placeholder="🔍 Search ticker" title="Type to filter the list (Esc clears)" style="width:150px;padding-right:26px;text-transform:uppercase;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" oninput="WM.q.scan=this.value.trim().toUpperCase().replace(/^\\$/,'');jrEodRender()" onkeydown="if(event.key==='Escape'){event.stopPropagation();this.value='';WM.q.scan='';jrEodRender()}"/>
         ${qText ? `<button type="button" onclick="WM.q.scan='';jrEodRender()" title="Clear (Esc)" style="position:absolute;right:3px;top:50%;transform:translateY(-50%);background:rgba(255,80,80,0.15);border:1px solid var(--red);border-radius:3px;color:var(--red);cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:1px 6px;">✕</button>` : ''}</span>${wmChipsHtml('scan')}</div>` : ''}
     ${live && tab !== 'mag' ? jrLiveFBar() : ''}
     <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mag ? headMag : head}
       ${shown.length ? shown.map((r, i) => jrEodRowHtml(r, i, { live, mag })).join('')
-        : `<tr><td colspan="10" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
+        : `<tr><td colspan="10" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
       <button class="jr-btn" onclick="jrEodClose()">Close</button>
       <button class="jr-btn g" ${E.sel.size ? '' : 'disabled'} onclick="jrEodAdd()">Add ${E.sel.size || ''} to the ${lk} list for ${jrShowMD(next)}</button></div></div>${jrEodPhone() ? '' : '<div class="eod-rs" title="Drag to resize" style="position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 55%,var(--green) 55%,var(--green) 63%,transparent 63%,transparent 75%,var(--green) 75%,var(--green) 83%,transparent 83%);border-bottom-right-radius:10px;"></div>'}`;
@@ -21129,7 +21191,7 @@ function jrEodTog(s) {
 async function jrEodAdd() {
   const E = JR.eod, lk = jrEodLk();
   if (E.kind === 'live') {   // live rows can be $20+ (filters) → those go on the large-cap list
-    const rows = (E.data.live || {}).rows || [], px = s => (rows.find(r => r.symbol === s) || {}).close || 0;
+    const rows = (E.data[jrEodKey()] || {}).rows || [], px = s => (rows.find(r => r.symbol === s) || {}).close || 0;
     const big = [...E.sel].filter(s => px(s) >= 20), small = [...E.sel].filter(s => px(s) < 20);
     let ok = true;
     if (big.length) ok = await jrWatchAdd('large', big, false, jrNextTD()) && ok;
