@@ -19105,8 +19105,8 @@ function jrClosePop(id) {
     <div style="font-weight:700;color:var(--cyan);letter-spacing:.5px;margin-bottom:10px;">CLOSE · ${jrEsc(String(t.symbol).toUpperCase())}${t.kind === 'option' ? ` ${jrEsc((t.opt_type || '').toUpperCase())} $${jrEsc(t.strike ?? '')}` : ''}</div>
     <label style="display:block;font-size:10.5px;letter-spacing:.5px;color:var(--text3);margin-bottom:3px;">${t.kind === 'option' ? 'PREMIUM OUT' : 'EXIT PRICE'}</label>
     <input id="jr-cl-px" type="number" step="any" min="0" value="${px != null ? px : ''}" style="${f}margin-bottom:8px;">
-    <div style="display:flex;gap:8px;"><div style="flex:1;"><label style="display:block;font-size:10.5px;letter-spacing:.5px;color:var(--text3);margin-bottom:3px;">DATE</label><input id="jr-cl-d" type="date" value="${jrToday()}" style="${f}"></div>
-    <div style="flex:1;"><label style="display:block;font-size:10.5px;letter-spacing:.5px;color:var(--text3);margin-bottom:3px;">TIME</label><input id="jr-cl-t" type="time" value="${jrNowHM()}" style="${f}"></div></div>
+    <div style="display:flex;gap:8px;"><div style="flex:1;"><label style="display:block;font-size:10.5px;letter-spacing:.5px;color:var(--text3);margin-bottom:3px;">DATE</label><input id="jr-cl-d" type="date" value="${jrPastDay(t) ? '' : jrToday()}" style="${f}"></div>
+    <div style="flex:1;"><label style="display:block;font-size:10.5px;letter-spacing:.5px;color:var(--text3);margin-bottom:3px;">TIME</label><input id="jr-cl-t" type="time" value="${jrPastDay(t) ? '' : jrNowHM()}" style="${f}"></div></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="jr-btn" onclick="document.getElementById('jr-close').remove()">Cancel</button><button class="jr-btn g" id="jr-cl-go" onclick="jrCloseSave(${id})">Close trade</button></div></div>`;
   document.body.appendChild(w); setTimeout(() => document.getElementById('jr-cl-px')?.select(), 30);
 }
@@ -19114,6 +19114,14 @@ async function jrCloseSave(id) {
   const t = (JR.trades || []).find(x => x.id === id), w = document.getElementById('jr-close'); if (!t || !w) return;
   const price = jrNum(document.getElementById('jr-cl-px').value), date = document.getElementById('jr-cl-d').value, time = document.getElementById('jr-cl-t').value;
   if (price == null || price < 0) { showToast('Journal', 'Enter the exit price first', 'error'); return; }
+  if (jrPastDay(t) && (!date || !time)) {   // STEP 130: same missing-field pop-up, on top of this window
+    const k = 't' + t.id; if (!JR.edit[k]) JR.edit[k] = jrEditOf(t);
+    const m = [];
+    if (!date) m.push({ f: 'jr-cl-d', l: 'Exit date', t: 'date' });
+    if (!time) m.push({ f: 'jr-cl-t', l: 'Exit time', t: 'time' });
+    jrMissPop(k, m, vals => { vals.forEach((val, i) => { if (val) document.getElementById(m[i].f).value = val; }); jrCloseSave(id); });
+    return;
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < t.d) { showToast('Journal', 'Check the exit date (it cannot be before the entry date)', 'error'); return; }
   if (JR._closing) return; JR._closing = true;
   try {
@@ -19302,7 +19310,7 @@ function jrScalpEditOf(ts) {
   ts = ts.slice().sort((a, b) => String(a.entry_time || '').localeCompare(String(b.entry_time || '')) || a.id - b.id);
   const e = jrEditOf(ts[0]), hm = x => x ? String(x).slice(0, 5) : null;
   Object.assign(e, { _k: 'g' + ts[0].scalp_group, id: null, scalp: true, scalp_group: ts[0].scalp_group, qty: null, entry: null, exit: null, entry_time: null, exit_time: null, adds: [], _dirty: false,
-    rounds: ts.map(t => ({ id: t.id, opt_type: t.opt_type === 'put' ? 'put' : 'call', qty: jrNum(t.qty), stock_entry: jrNum(t.stock_entry), entry: jrNum(t.entry), exit: jrNum(t.exit), entry_time: hm(t.entry_time), exit_time: hm(t.exit_time), result: t.result || null, saved: true, hadExit: jrNum(t.exit) != null })) });
+    rounds: ts.map(t => ({ id: t.id, opt_type: t.opt_type === 'put' ? 'put' : 'call', qty: jrNum(t.qty), stock_entry: jrNum(t.stock_entry), entry: jrNum(t.entry), exit: jrNum(t.exit), entry_time: hm(t.entry_time), exit_time: hm(t.exit_time), result: t.result || null, saved: true, hadEntry: jrNum(t.entry) != null && !t.rules?._askEntry, hadExit: jrNum(t.exit) != null })) });
   return e;
 }
 function jrScalpCur(e) {   // the round being worked on (last one with numbers) — drives max loss / stop / size checks
@@ -19313,14 +19321,14 @@ function jrScalp(k, on) {
   const e = JR.edit[k]; if (!e || !!e.scalp === on) return;
   if (on) {
     e.scalp = true; e.setup = e.setup || 'scalp';
-    e.rounds = [{ id: e.id || null, opt_type: e.opt_type === 'put' ? 'put' : 'call', qty: e.qty ?? null, stock_entry: e.stock_entry ?? null, entry: e.entry ?? null, exit: e.exit ?? null, entry_time: e.entry_time || null, exit_time: e.exit_time || null, hadExit: !!e._hadExit }];
+    e.rounds = [{ id: e.id || null, opt_type: e.opt_type === 'put' ? 'put' : 'call', qty: e.qty ?? null, stock_entry: e.stock_entry ?? null, entry: e.entry ?? null, exit: e.exit ?? null, entry_time: e.entry_time || null, exit_time: e.exit_time || null, hadEntry: !!e._hadEntry, hadExit: !!e._hadExit }];
     e.adds = [];
   } else {
     const rs = e.rounds || [];
     if (rs.length > 1 && !confirm(`Turn scalping off? Only round 1 stays on this card — the other ${rs.length - 1} round${rs.length > 2 ? 's are' : ' is'} removed when you save.`)) return;
     const r = rs[0] || {};
     e._delIds = (e._delIds || []).concat(rs.slice(1).map(x => x.id).filter(Boolean));
-    Object.assign(e, { scalp: false, id: r.id || null, opt_type: r.opt_type || 'call', qty: r.qty ?? null, stock_entry: r.stock_entry ?? e.stock_entry ?? null, entry: r.entry ?? null, exit: r.exit ?? null, entry_time: r.entry_time || null, exit_time: r.exit_time || null, rounds: null, _hadExit: !!r.hadExit });
+    Object.assign(e, { scalp: false, id: r.id || null, opt_type: r.opt_type || 'call', qty: r.qty ?? null, stock_entry: r.stock_entry ?? e.stock_entry ?? null, entry: r.entry ?? null, exit: r.exit ?? null, entry_time: r.entry_time || null, exit_time: r.exit_time || null, rounds: null, _hadEntry: !!r.hadEntry, _hadExit: !!r.hadExit });
   }
   e._dirty = true; jrRender(); jrMarkDirty(k);
 }
@@ -19359,7 +19367,7 @@ function jrRoundsHtml(k) {
 function jrRound(k, i, f, val) {
   const e = JR.edit[k], r = e && e.rounds && e.rounds[i]; if (!r) return;
   r[f] = val; r.saved = r.saved && f !== 'opt_type' ? r.saved : r.saved; e._dirty = true;
-  if (f === 'entry' && jrNum(val) != null && !r.entry_time) r.entry_time = jrNowHM();   // computer clock, editable
+  if (f === 'entry' && jrNum(val) != null && !jrPastDay(e) && !r.entry_time) r.entry_time = jrNowHM();   // computer clock, editable
   if (f === 'exit' && jrNum(val) != null && !jrPastDay(e) && !r.exit_time) r.exit_time = jrNowHM();
   if (f === 'opt_type') jrRender(); else jrRefreshCard(k);
   jrMarkDirty(k);
@@ -19420,7 +19428,9 @@ function jrEditOf(t) {
   if (!e._u_plan_stop_pct && e.plan_stop_pct == null && t.plan_stop != null && en) e.plan_stop_pct = Math.round((1 - t.plan_stop / en) * 1000) / 10;
   if (!e._u_plan_target_pct && e.plan_target_pct == null && t.plan_target != null && en) e.plan_target_pct = Math.round((t.plan_target / en - 1) * 1000) / 10;
   if (t.kind === 'option' && t.target_run) e.plan_target_pct = 'run';
-  e._hadExit = jrNum(t.exit) != null;   // STEP 129: an exit already saved is never asked about again
+  // STEP 129 / 130: an entry or exit already saved is never asked about again — except one a past-day plan sent without its time (_ask…)
+  e._hadEntry = jrNum(t.entry) != null && !t.rules?._askEntry;
+  e._hadExit = jrNum(t.exit) != null && !t.rules?._askExit;
   e._sameDay = e._hadExit && !t.exit_date;
   return e;
 }
@@ -19723,7 +19733,7 @@ const jrPastDay = e => !!e.d && e.d !== jrToday();
 function jrSet(k, field, val, rerender) {
   const e = JR.edit[k]; if (!e) return;
   e[field] = val; e._dirty = true;
-  if (field === 'entry' && jrNum(val) != null && !e.entry_time) e.entry_time = jrNowHM();   // computer clock, editable
+  if (field === 'entry' && jrNum(val) != null && !jrPastDay(e) && !e.entry_time) e.entry_time = jrNowHM();   // computer clock, editable
   if (field === 'exit' && jrNum(val) != null && !jrPastDay(e) && !e.exit_time) e.exit_time = jrNowHM();
   if (rerender) jrRender(); else jrRefreshCard(k);
   jrMarkDirty(k);
@@ -19851,11 +19861,13 @@ function jrMissing(e, v, quick) {
     (used.length ? used : rs.slice(0, 1)).forEach(r => { const i = rs.indexOf(r);
       if (!n(r.qty)) m.push({ round: i, f: 'qty', l: `Round ${i + 1} · contracts`, t: 'number', ph: '0' });
       if (n(r.entry) == null) m.push({ round: i, f: 'entry', l: `Round ${i + 1} · premium in`, t: 'number', ph: '0.00' });
+      if (jrPastDay(e) && !r.hadEntry && !r.entry_time) m.push({ round: i, f: 'entry_time', l: `Round ${i + 1} · entry time`, t: 'time' });
       if (jrPastDay(e) && !r.hadExit && n(r.exit) != null && !r.exit_time) m.push({ round: i, f: 'exit_time', l: `Round ${i + 1} · exit time`, t: 'time' }); });
   } else {
     if (!n(v.qty)) m.push({ f: 'qty', l: P ? 'Shares' : 'Contracts', t: 'number', ph: '0' });
     if (v.entry == null) m.push({ f: 'entry', l: P ? 'Entry price' : 'Premium in', t: 'number', ph: '0.00' });
   }
+  if (!e.scalp && jrPastDay(e) && !e._hadEntry && !e.entry_time) m.push({ f: 'entry_time', l: 'Entry time', t: 'time' });
   if (!e.scalp && jrPastDay(e) && !e._hadExit && v.exit != null) {   // only when this save adds the exit
     if (!e.exit_date && !e._bad_exit_date) m.push({ f: 'exit_date', l: 'Exit date', t: 'date' });
     if (!e.exit_time) m.push({ f: 'exit_time', l: 'Exit time', t: 'time' });
@@ -19865,7 +19877,7 @@ function jrMissing(e, v, quick) {
   if (!quick && v.res === 'fail' && !String(e.notes || '').trim()) m.push({ f: 'notes', l: 'Notes — it is a FAIL: what happened and why?', t: 'textarea' });
   return m;
 }
-function jrMissPop(k, m) {
+function jrMissPop(k, m, done) {
   const e = JR.edit[k]; document.getElementById('jr-miss')?.remove();
   const w = document.createElement('div'); w.id = 'jr-miss';
   w.style.cssText = 'position:fixed;inset:0;z-index:9850;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;';
@@ -19880,11 +19892,12 @@ function jrMissPop(k, m) {
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
       <button class="jr-btn" onclick="document.getElementById('jr-miss').remove()">Cancel</button>
       <button class="jr-btn g" onclick="jrMissSave('${k}')">Save</button></div></div>`;
-  w._m = m; document.body.appendChild(w);
+  w._m = m; w._done = done; document.body.appendChild(w);
   setTimeout(() => document.getElementById('jr-miss-0')?.focus(), 30);
 }
 function jrMissSave(k) {
   const w = document.getElementById('jr-miss'), e = JR.edit[k]; if (!w || !e) return;
+  if (w._done) { const vals = w._m.map((x, i) => (document.getElementById('jr-miss-' + i)?.value || '').trim()); w.remove(); w._done(vals); return; }
   w._m.forEach((x, i) => {
     const val = (document.getElementById('jr-miss-' + i)?.value || '').trim(); if (!val) return;
     if (x.round != null) jrRound(k, x.round, x.f, val);
@@ -19913,6 +19926,12 @@ async function jrSaveCard(k) {
   return jrSaveCardDone(k, e, v, sym, wasNew, q);
 }
 function jrTradeRow(e, v, sym, quick) {
+  const row = jrTradeRowRaw(e, v, sym, quick);
+  if (row.entry_time) delete row.rules._askEntry;
+  if (row.exit_time || row.exit == null) delete row.rules._askExit;
+  return row;
+}
+function jrTradeRowRaw(e, v, sym, quick) {
   const n = jrNum, lv = jrPlanLevels({ ...e, entry: v.entry, qty: v.qty }), ecs = jrExpiryCheck({ ...e, exit: v.exit });
   return { d: e.d, kind: e.kind, symbol: sym, session: e.session || null, qty: v.qty, entry: v.entry, exit: v.exit,
     entry_time: e.entry_time ? String(e.entry_time).slice(0, 5) : null, exit_time: v.exit != null && e.exit_time ? String(e.exit_time).slice(0, 5) : null,
@@ -21550,13 +21569,19 @@ async function _jrPlanToToday(p, quiet) {
   row.result = jrAutoResult(row);
   const supa = await getSupabaseAsync();
   let data = null, error = null;
+  // STEP 130: a past-day plan never stamps the clock; the marks make the Today card's Save ask for the missing times
+  const past = jrPastDay(row);
+  if (linked?.rules?._askEntry) row.rules._askEntry = true;
+  if (exit != null && (linked?.rules?._askExit || (past && linked && linked.exit == null))) row.rules._askExit = true;
   if (p.trade_id) {
     const cur = (JR.trades || []).find(t => t.id === p.trade_id);
-    const upd = row.exit != null && cur && !cur.exit_time ? { ...row, exit_time: jrNowHM() } : row;   // the exit filled on the plan → exit time now
+    const upd = !past && row.exit != null && cur && !cur.exit_time ? { ...row, exit_time: jrNowHM() } : row;   // the exit filled on the plan → exit time now
     ({ data, error } = await supa.from('jr_trades').update(upd).eq('id', p.trade_id).select());
   }
   if (!error && !(data && data.length)) {   // new (or the Today trade was deleted): create it and link the plan to it
-    ({ data, error } = await supa.from('jr_trades').insert({ ...row, entry_time: jrNowHM(), exit_time: row.exit != null ? jrNowHM() : null }).select());
+    const ins = past ? { ...row, rules: { ...row.rules, _askEntry: true, ...(row.exit != null ? { _askExit: true } : {}) } }
+      : { ...row, entry_time: jrNowHM(), exit_time: row.exit != null ? jrNowHM() : null };
+    ({ data, error } = await supa.from('jr_trades').insert(ins).select());
     if (!error && data && data[0]) { p.trade_id = data[0].id; const lk = await supa.from('jr_plans').update({ trade_id: p.trade_id }).eq('id', p.id);
       if (lk.error) showToast('Journal', 'Trade is on Today, but the plan could not be linked: ' + lk.error.message, 'error');
       showToast(sym, exit == null ? 'On Today now ✓ — open position (fill in the exit when you are out)' : `On Today now ✓ — ${row.result.toUpperCase()}${row.result === 'fail' ? ' (check the rules / add a note)' : ''}`, 'info'); }
