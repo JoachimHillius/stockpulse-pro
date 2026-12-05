@@ -1,4 +1,4 @@
--- RECORD-ONLY: written, NOT applied.
+-- ALREADY APPLIED — do not run again. (STEP 122: applied to live Supabase on 2026-12-05 via the SQL Editor.)
 -- STEP 119: keep every Scan window result, and let the end-of-day scan rebuild a past day.
 --  1) jr_eod_snaps: one row per scan run. Own rows only (like jr_watch). Rows are kept; there is no clean-up job.
 --  2) jr_eod_scan gets p_d (default null = latest). For a past p_d the today-only columns (after-hours, float rotation,
