@@ -20101,9 +20101,11 @@ function jrCalHtml() {
   const first = `${JR.month}-01`, last = `${JR.month}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}`;
   const inF = t => JR.filter === 'both' || t.kind === JR.filter;
   const mt = JR.trades.filter(t => t.d >= first && t.d <= last && inF(t));
-  const byDay = {}; for (const t of mt) (byDay[t.d] ||= []).push(t);
+  // STEP 134: the grid shows full Mon–Fri weeks, so its days reach into the months before / after; the KPIs stay month-only (mt)
+  const gridFrom = jrMonday(first), gridTo = jrAddDays(jrMonday(last), 4);
+  const byDay = {}; for (const t of JR.trades) if (t.d >= gridFrom && t.d <= gridTo && inF(t)) (byDay[t.d] ||= []).push(t);
   const net = mt.reduce((s, t) => s + (t.pnl || 0), 0), withP = mt.filter(t => t.pnl != null), wins = withP.filter(t => t.pnl > 0).length;
-  const dayNets = Object.values(byDay).map(ts => ts.reduce((s, t) => s + (t.pnl || 0), 0));
+  const dayNets = Object.entries(byDay).filter(([d]) => d >= first && d <= last).map(([, ts]) => ts).map(ts => ts.reduce((s, t) => s + (t.pnl || 0), 0));
   const reviewed = mt.filter(t => t.result), clean = reviewed.filter(t => t.result === 'clean').length;
   const risk = jrRiskFor(jrToday());
   const kp = `<div class="jr-kp">
