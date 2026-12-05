@@ -18625,7 +18625,7 @@ const JR_HARD = { penny: ['size'], option: ['stoporder', 'twoloss', 'dailymax', 
 // Stock-card rules answered with buttons instead of a tick box (STEP 295). Saved as rules[k] = true / false / 'na'.
 const JR_YN = { stop_pre: [[true, 'Yes'], [false, 'No'], ['na', 'N/A']], trail: [[true, 'Yes'], [false, 'No']], volume: [[true, 'Yes'], [false, 'No']], followed: [[true, 'Yes'], [false, 'No']] };
 const JR_NEW = ['volume', 'followed'];   // rules 7 and 8
-const JR_CARD_ONLY = [...JR_NEW, 'setup_kind', 'setup_text', '_v'];   // not on the Plan tab: a plan → Today update must keep them
+const JR_CARD_ONLY = ['_solo', ...JR_NEW, 'setup_kind', 'setup_text', '_v'];   // not on the Plan tab: a plan → Today update must keep them
 const JR_SETUPS = [['abcd', 'ABCD'], ['rct', 'RCT'], ['dip', 'Dip buy']];
 // trades saved before rules 7 and 8 existed are never judged on them (rules._v = 8 marks the newer ones) unless answered
 const jrCounts = (k, r) => !JR_NEW.includes(k) || r._v === 8 || r[k] !== undefined;
@@ -19126,6 +19126,68 @@ async function jrCloseSave(id) {
     await jrSaveCard(k);
   } finally { JR._closing = false; }
 }
+// ── STEP 121: Today page — trades of the same ticker (same day, same kind) share one box. Display only; the one thing stored is
+// rules._solo = true on a card that was split off by hand ("_" keys are ignored by every rule counter).
+const jrGrpSym = e => String(e.symbol || '').trim().toUpperCase();
+function jrGrpHeld(e) {   // still held, or sold on a later day → stays on its own
+  if (e.scalp) { const rs = (e.rounds || []).filter(r => jrNum(r.entry) != null); return !rs.length || rs.some(r => jrNum(r.exit) == null); }
+  return jrNum(e.exit) == null || !!(e.exit_date && e.exit_date > e.d);
+}
+const jrGrpAble = e => !!jrGrpSym(e) && !jrGrpHeld(e);
+const jrGrpSolo = e => !!(e.rules && e.rules._solo === true);
+function jrGrpMember(k) {   // P&L and result exactly as the card shows them
+  const e = JR.edit[k];
+  if (e.scalp) {
+    const saved = (JR.trades || []).filter(t => t.scalp_group === e.scalp_group && t.d === (e._origD || e.d));
+    if (!e._dirty && saved.length) return { pnl: saved.reduce((a, t) => a + (t.pnl || 0), 0), res: jrWorst(saved) };
+    return { pnl: (e.rounds || []).reduce((a, r) => a + (jrRoundPnl(r) || 0), 0), res: jrCardVals(jrScalpCur(e)).res };
+  }
+  const t = e.id && !e._dirty ? (JR.trades || []).find(x => x.id === e.id) : null;
+  if (t) return { pnl: t.pnl || 0, res: t.result || null };
+  const v = jrCardVals(e);
+  return { pnl: v.pnl || 0, res: v.res };
+}
+function jrGrpHeadHtml(ks) {
+  const m = ks.map(jrGrpMember), net = Math.round(m.reduce((a, x) => a + x.pnl, 0) * 100) / 100, worst = jrWorst(m.map(x => ({ result: x.res })));
+  const rounds = ks.reduce((a, k) => a + (JR.edit[k].scalp ? (JR.edit[k].rounds || []).filter(r => jrNum(r.entry) != null).length : 1), 0);
+  return `<b style="font-size:14px;">${jrEsc(jrGrpSym(JR.edit[ks[0]]))}</b><span style="color:var(--text2);">${rounds} rounds</span><b class="${net > 0 ? 'jr-pos' : net < 0 ? 'jr-neg' : ''}">${jrMoney(net)}</b>${worst ? `<span class="jr-tag ${worst}">${worst.toUpperCase()}</span>` : ''}`;
+}
+function jrGrpRefresh(k) {   // keep the box header in step while a member is being edited
+  const box = document.getElementById('jr-card-' + k)?.closest('.jr-grp'); if (!box) return;
+  const ks = box.dataset.keys.split(',').filter(x => JR.edit[x]);
+  box.querySelector('.jr-grp-hd').innerHTML = jrGrpHeadHtml(ks);
+}
+// one section's cards: groups of 2+ in a box (numbered #1, #2 … inside), the others as before with their own numbering
+function jrGrpSection(ks) {
+  const by = {};
+  ks.forEach(k => { const e = JR.edit[k]; if (jrGrpAble(e) && !jrGrpSolo(e)) (by[jrGrpSym(e)] ||= []).push(k); });
+  const order = k => { const e = JR.edit[k], rs = e.scalp ? e.rounds || [] : [e]; return [rs.map(r => String(r.entry_time || '').slice(0, 5)).filter(Boolean).sort()[0] || '99', Math.min(...rs.map(r => r.id || 1e15))]; };
+  const done = new Set(); let n = 0, out = '';
+  for (const k of ks) {
+    const e = JR.edit[k], sym = jrGrpSym(e), g = by[sym];
+    if (g && g.length > 1 && g.includes(k)) {
+      if (done.has(sym)) continue;
+      done.add(sym);
+      const members = g.slice().sort((a, b) => { const x = order(a), y = order(b); return x[0].localeCompare(y[0]) || x[1] - y[1]; });
+      out += `<div class="jr-grp" data-keys="${members.join(',')}" style="border:2px solid var(--cyan);border-radius:10px;padding:8px;">
+        <div class="jr-grp-hd" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 2px 8px;">${jrGrpHeadHtml(members)}</div>
+        <div class="jr-cards" style="margin-top:0;">${members.map((m, i) => jrCardHtml(m, i + 1, 'split')).join('')}</div></div>`;
+      continue;
+    }
+    const join = jrGrpSolo(e) && jrGrpAble(e) && ks.some(o => o !== k && jrGrpSym(JR.edit[o]) === sym && jrGrpAble(JR.edit[o]));
+    out += jrCardHtml(k, ++n, join ? 'join' : '');
+  }
+  return out;
+}
+const jrGrpBtn = (k, tool) => tool === 'split' ? `<button class="jr-btn sm" onclick="jrGrpSplit('${k}',true)" title="Take this trade out of the group (saves the card)">✂ Split</button>`
+  : tool === 'join' ? `<button class="jr-btn sm" onclick="jrGrpSplit('${k}',false)" title="Put this trade back into the group (saves the card)">Join</button>` : '';
+async function jrGrpSplit(k, on) {
+  const e = JR.edit[k]; if (!e) return;
+  if (on) e.rules._solo = true; else delete e.rules._solo;
+  e._dirty = true;
+  jrRender(); jrMarkDirty(k);   // redraw first, so a "missing field" pop-up from Save points at the card where it now is
+  await jrSaveCard(k);
+}
 function jrTodayHtml() {
   const d = JR.d, m = JR.days[d] || {}, risk = jrRiskFor(d);
   const spyPct = (jrNum(m.spy_open) && jrNum(m.spy_close) != null) ? (m.spy_close / m.spy_open - 1) * 100 : null;
@@ -19150,7 +19212,7 @@ function jrTodayHtml() {
   const keys = Object.keys(JR.edit).filter(k => (JR.edit[k]._origD || JR.edit[k].d) === d && !JR.edit[k]._deleted);   // a card stays on its page until saved
   const sec = (kind, label, color) => { const ks = keys.filter(k => JR.edit[k].kind === kind), nt = ks.reduce((a, k) => a + (JR.edit[k].scalp ? (JR.edit[k].rounds || []).length || 1 : 1), 0); return ks.length ? `<div style="margin-top:${kind === 'option' ? 28 : 6}px;">
       <div style="font-size:13px;font-weight:700;letter-spacing:1px;color:${color};border-bottom:2px solid ${color};padding-bottom:4px;margin-bottom:10px;">${label} · ${nt} trade${nt > 1 ? 's' : ''}</div>
-      <div class="jr-cards" style="margin-top:0;">${ks.map((k, i) => jrCardHtml(k, i + 1)).join('')}</div></div>` : ''; };
+      <div class="jr-cards" style="margin-top:0;">${jrGrpSection(ks)}</div></div>` : ''; };
   const cards = sec('penny', 'STOCKS', 'var(--green)') + sec('option', 'OPTIONS', 'var(--orange)');
   return `
   <div class="jr-row">
@@ -19511,9 +19573,9 @@ function jrCardSwitchHtml(k) {
   return `<span class="jr-seg" title="Wrong kind? Switch it — everything you typed stays" style="margin-left:6px;">
     <button class="${e.kind === 'penny' ? 'on' : ''}" onclick="${e.kind === 'penny' ? '' : `jrCardSwitch('${k}')`}">Stock</button><button class="${e.kind === 'option' ? 'on' : ''}" onclick="${e.kind === 'option' ? '' : `jrCardSwitch('${k}')`}">Options</button></span>`;
 }
-function jrCardHtml(k, n) {
+function jrCardHtml(k, n, tool) {
   const e = JR.edit[k], P = e.kind === 'penny';
-  if (!e._open) return jrCardQuickHtml(k, n);
+  if (!e._open) return jrCardQuickHtml(k, n, tool);
   const PX = ['entry', 'exit', 'stock_entry', 'plan_target', 'plan_entry', 'plan_stop'];
   const f = (field, label, type = 'number', ph = '', extra = '') => { const bf = field === 'qty' || field === 'entry' ? jrBuyField(e, k, field) : null;
     return `<div class="jr-f" ${extra}><label>${label}</label><input ${bf ? `id="${bf.id}"` : ''} type="${type}" ${type === 'number' ? 'step="any"' : ''} value="${jrEsc(bf && bf.multi ? bf.val : PX.includes(field) ? jrPx2(e[field]) : (e[field] ?? ''))}" placeholder="${ph}" ${bf && bf.multi ? 'readonly tabindex="-1" style="opacity:.75;" title="Total of all buys — change the lots in BUYS below"' : ''} oninput="jrSet('${k}','${field}',this.value)"${PX.includes(field) ? ` onblur="jrPxBlur(this,'${k}','${field}')"` : ''}>${bf ? `<div id="jr-fn-${k}-${field}" style="font-size:9.5px;color:var(--text3);margin-top:2px;">${bf.note}</div>` : ''}</div>`; };
@@ -19559,7 +19621,7 @@ function jrCardHtml(k, n) {
     <h3>#${n}${e.source === 'sheet' ? ' · <span style="text-transform:none;">imported from your sheet</span>' : ''}${jrCardSwitchHtml(k)}<span style="margin-left:8px;text-transform:none;letter-spacing:0;">${jrBrokerHtml(k)}</span>
       <span class="jr-sp" id="jr-st-${k}" style="text-transform:none;letter-spacing:0;"></span>
       ${e.id && !e.scalp && jrNum(e.exit) == null && !(JR._cm && JR._cm.k === k) ? `<button class="jr-btn sm" onclick="jrSellPop(${e.id})" title="Sell part of the position: shares sold, price, date, time">Sell part</button>` : ''}
-      <button class="jr-btn g sm" onclick="jrSaveCard('${k}')">Save</button>
+      ${jrGrpBtn(k, tool)}<button class="jr-btn g sm" onclick="jrSaveCard('${k}')">Save</button>
       <button class="jr-btn sm" onclick="jrCardToggle('${k}')" title="Fold this trade to one line">▾ Collapse</button>
       <button class="jr-btn del sm" onclick="jrDeleteCard('${k}')" title="Delete this trade">✕</button></h3>
     <div id="jr-total-${k}" style="font-size:17px;color:var(--cyan);margin:2px 0 8px;">${jrTotalInner(e)}</div>
@@ -19574,7 +19636,7 @@ function jrCardHtml(k, n) {
       </div>
     </div></div>`;
 }
-function jrCardQuickHtml(k, n) {   // the one-line card
+function jrCardQuickHtml(k, n, tool) {   // the one-line card
   const e = JR.edit[k], P = e.kind === 'penny';
   const f = (field, ph, w) => `<div class="jr-f" style="flex:none;"><label>${{ qty: P ? 'Shares' : 'Contracts', entry: P ? 'Entry' : 'Premium in $', exit: P ? 'Exit' : 'Premium out $' }[field]}</label>
     ${(() => { const bf = field === 'qty' || field === 'entry' ? jrBuyField(e, k, field) : null; return `<input ${bf ? `id="${bf.id}"` : ''} type="number" step="any" style="width:${w}px;${bf && bf.multi ? 'opacity:.75;' : ''}" ${bf && bf.multi ? `readonly tabindex="-1" title="${bf.note} — expand the card to change the lots"` : ''} value="${jrEsc(bf && bf.multi ? bf.val : field === 'qty' ? (e[field] ?? '') : jrPx2(e[field]))}" placeholder="${ph}" oninput="jrSet('${k}','${field}',this.value)"${field !== 'qty' ? ` onblur="jrPxBlur(this,'${k}','${field}')"` : ''}>${bf && bf.note ? `<div id="jr-fn-${k}-${field}" style="font-size:9.5px;color:var(--text3);margin-top:2px;">${bf.note}</div>` : ''}`; })()}</div>`;
@@ -19596,7 +19658,7 @@ function jrCardQuickHtml(k, n) {   // the one-line card
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;padding-top:16px;"><div style="display:flex;gap:5px;align-items:center;">
         <span id="jr-st-${k}" style="font-size:11px;"></span><button class="jr-btn sm" ${e.scalp ? 'style="display:none;"' : ''} onclick="jrCardSwitch('${k}')" title="Wrong kind? Move this trade to ${P ? 'Options' : 'Stocks'} — everything typed stays">⇄ ${P ? 'Options' : 'Stock'}</button>
         ${!P && !e.scalp ? `<button class="jr-btn sm" style="border-color:var(--orange,#fb923c);color:var(--orange,#fb923c);" onclick="jrScalp('${k}',true);jrRoundAdd('${k}')" title="Scalping the same contract (same strike and expiration)? Turns this card into round lines and adds the next round — each round is saved as its own trade">+ Round</button>` : ''}
-        <button class="jr-btn g sm" onclick="jrSaveCard('${k}')">Save</button>
+        ${jrGrpBtn(k, tool)}<button class="jr-btn g sm" onclick="jrSaveCard('${k}')">Save</button>
         <button class="jr-btn sm" onclick="jrCardToggle('${k}')" title="Show everything: dates, ${P ? 'plan levels' : 'type, strike, expiration'}, add-ons, rules, notes">▸ Expand</button>
         <button class="jr-btn del sm" onclick="jrDeleteCard('${k}')" title="Delete this trade">✕</button></div>
         ${jrBrokerHtml(k)}</div>
@@ -19693,6 +19755,7 @@ function jrCardVals(e) {
 }
 function jrRefreshCard(k) {
   const e = JR.edit[k]; if (!e) return;
+  jrGrpRefresh(k);
   const v = jrCardVals(e.scalp ? jrScalpCur(e) : e), risk = jrRiskFor(e.d);
   if (e.scalp) {
     let tot = 0, nOk = 0;
