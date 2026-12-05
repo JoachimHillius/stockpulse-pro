@@ -18916,7 +18916,7 @@ function jrApplySells(e) {
   if (info.list.length && info.open <= 0) {
     const last = info.list[info.list.length - 1], tq = info.list.reduce((a, s) => a + jrNum(s.qty), 0);
     e.exit = Math.round(info.list.reduce((a, s) => a + jrNum(s.qty) * jrNum(s.price), 0) / tq * 10000) / 10000;
-    e.exit_date = last.date && last.date !== e.d ? last.date : null; e._r_exit_date = e.exit_date ? jrShowMDY(e.exit_date) : '';
+    e.exit_date = last.date || null; e._sameDay = false; e._r_exit_date = e.exit_date ? jrShowMDY(e.exit_date) : '';
     e.exit_time = last.time || null;
   } else if (info.list.length) { e.exit = null; e.exit_date = null; e.exit_time = null; }
 }
@@ -18948,8 +18948,8 @@ function jrSellPop(id) {
     <div style="font-size:11.5px;color:var(--text2);margin-bottom:10px;">${info.open} of ${v.qty} ${unit} still open</div>
     <div style="display:flex;gap:8px;margin-bottom:8px;"><div style="flex:1;"><label style="${lb}">${unit.toUpperCase()} SOLD</label><input id="jr-sl-q" type="number" step="any" min="0" max="${info.open}" style="${f}"></div>
       <div style="flex:1;"><label style="${lb}">${t.kind === 'option' ? 'PREMIUM OUT' : 'PRICE'}</label><input id="jr-sl-p" type="number" step="any" min="0" value="${px != null ? px : ''}" style="${f}"></div></div>
-    <div style="display:flex;gap:8px;"><div style="flex:1;"><label style="${lb}">DATE</label><input id="jr-sl-d" type="date" value="${jrToday()}" style="${f}"></div>
-      <div style="flex:1;"><label style="${lb}">TIME</label><input id="jr-sl-t" type="time" value="${jrNowHM()}" style="${f}"></div></div>
+    <div style="display:flex;gap:8px;"><div style="flex:1;"><label style="${lb}">DATE</label><input id="jr-sl-d" type="date" value="${t.d === jrToday() ? jrToday() : ''}" style="${f}"></div>
+      <div style="flex:1;"><label style="${lb}">TIME</label><input id="jr-sl-t" type="time" value="${t.d === jrToday() ? jrNowHM() : ''}" style="${f}"></div></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="jr-btn" onclick="document.getElementById('jr-sell').remove()">Cancel</button><button class="jr-btn g" id="jr-sl-go" onclick="jrSellSave(${id})">Sell</button></div></div>`;
   document.body.appendChild(w); setTimeout(() => document.getElementById('jr-sl-q')?.focus(), 30);
 }
@@ -18960,6 +18960,7 @@ async function jrSellSave(id) {
   if (!(qty > 0) || qty > info.open + 1e-9) { showToast('Journal', `Enter how many to sell (1 to ${info.open} still open)`, 'error'); return; }
   if (price == null || price < 0) { showToast('Journal', 'Enter the sell price', 'error'); return; }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < t.d) { showToast('Journal', 'Check the sale date (it cannot be before the entry date)', 'error'); return; }
+  if (!time && jrPastDay(t)) { showToast('Journal', 'Enter the sale time', 'error'); return; }
   if (JR._closing) return; JR._closing = true;
   try {
     e.sells = [...info.list.map(s => ({ qty: jrNum(s.qty), price: jrNum(s.price), date: s.date || null, time: s.time || null })), { qty, price, date, time: time || jrNowHM() }];
@@ -19301,7 +19302,7 @@ function jrScalpEditOf(ts) {
   ts = ts.slice().sort((a, b) => String(a.entry_time || '').localeCompare(String(b.entry_time || '')) || a.id - b.id);
   const e = jrEditOf(ts[0]), hm = x => x ? String(x).slice(0, 5) : null;
   Object.assign(e, { _k: 'g' + ts[0].scalp_group, id: null, scalp: true, scalp_group: ts[0].scalp_group, qty: null, entry: null, exit: null, entry_time: null, exit_time: null, adds: [], _dirty: false,
-    rounds: ts.map(t => ({ id: t.id, opt_type: t.opt_type === 'put' ? 'put' : 'call', qty: jrNum(t.qty), stock_entry: jrNum(t.stock_entry), entry: jrNum(t.entry), exit: jrNum(t.exit), entry_time: hm(t.entry_time), exit_time: hm(t.exit_time), result: t.result || null, saved: true })) });
+    rounds: ts.map(t => ({ id: t.id, opt_type: t.opt_type === 'put' ? 'put' : 'call', qty: jrNum(t.qty), stock_entry: jrNum(t.stock_entry), entry: jrNum(t.entry), exit: jrNum(t.exit), entry_time: hm(t.entry_time), exit_time: hm(t.exit_time), result: t.result || null, saved: true, hadExit: jrNum(t.exit) != null })) });
   return e;
 }
 function jrScalpCur(e) {   // the round being worked on (last one with numbers) — drives max loss / stop / size checks
@@ -19312,14 +19313,14 @@ function jrScalp(k, on) {
   const e = JR.edit[k]; if (!e || !!e.scalp === on) return;
   if (on) {
     e.scalp = true; e.setup = e.setup || 'scalp';
-    e.rounds = [{ id: e.id || null, opt_type: e.opt_type === 'put' ? 'put' : 'call', qty: e.qty ?? null, stock_entry: e.stock_entry ?? null, entry: e.entry ?? null, exit: e.exit ?? null, entry_time: e.entry_time || null, exit_time: e.exit_time || null }];
+    e.rounds = [{ id: e.id || null, opt_type: e.opt_type === 'put' ? 'put' : 'call', qty: e.qty ?? null, stock_entry: e.stock_entry ?? null, entry: e.entry ?? null, exit: e.exit ?? null, entry_time: e.entry_time || null, exit_time: e.exit_time || null, hadExit: !!e._hadExit }];
     e.adds = [];
   } else {
     const rs = e.rounds || [];
     if (rs.length > 1 && !confirm(`Turn scalping off? Only round 1 stays on this card — the other ${rs.length - 1} round${rs.length > 2 ? 's are' : ' is'} removed when you save.`)) return;
     const r = rs[0] || {};
     e._delIds = (e._delIds || []).concat(rs.slice(1).map(x => x.id).filter(Boolean));
-    Object.assign(e, { scalp: false, id: r.id || null, opt_type: r.opt_type || 'call', qty: r.qty ?? null, stock_entry: r.stock_entry ?? e.stock_entry ?? null, entry: r.entry ?? null, exit: r.exit ?? null, entry_time: r.entry_time || null, exit_time: r.exit_time || null, rounds: null });
+    Object.assign(e, { scalp: false, id: r.id || null, opt_type: r.opt_type || 'call', qty: r.qty ?? null, stock_entry: r.stock_entry ?? e.stock_entry ?? null, entry: r.entry ?? null, exit: r.exit ?? null, entry_time: r.entry_time || null, exit_time: r.exit_time || null, rounds: null, _hadExit: !!r.hadExit });
   }
   e._dirty = true; jrRender(); jrMarkDirty(k);
 }
@@ -19359,7 +19360,7 @@ function jrRound(k, i, f, val) {
   const e = JR.edit[k], r = e && e.rounds && e.rounds[i]; if (!r) return;
   r[f] = val; r.saved = r.saved && f !== 'opt_type' ? r.saved : r.saved; e._dirty = true;
   if (f === 'entry' && jrNum(val) != null && !r.entry_time) r.entry_time = jrNowHM();   // computer clock, editable
-  if (f === 'exit' && jrNum(val) != null && !r.exit_time) r.exit_time = jrNowHM();
+  if (f === 'exit' && jrNum(val) != null && !jrPastDay(e) && !r.exit_time) r.exit_time = jrNowHM();
   if (f === 'opt_type') jrRender(); else jrRefreshCard(k);
   jrMarkDirty(k);
 }
@@ -19419,6 +19420,8 @@ function jrEditOf(t) {
   if (!e._u_plan_stop_pct && e.plan_stop_pct == null && t.plan_stop != null && en) e.plan_stop_pct = Math.round((1 - t.plan_stop / en) * 1000) / 10;
   if (!e._u_plan_target_pct && e.plan_target_pct == null && t.plan_target != null && en) e.plan_target_pct = Math.round((t.plan_target / en - 1) * 1000) / 10;
   if (t.kind === 'option' && t.target_run) e.plan_target_pct = 'run';
+  e._hadExit = jrNum(t.exit) != null;   // STEP 129: an exit already saved is never asked about again
+  e._sameDay = e._hadExit && !t.exit_date;
   return e;
 }
 // ± tolerance / stop % / target % pickers: a list plus "Other" (type your own number).
@@ -19502,15 +19505,16 @@ function jrDateF(k, field, label, after) {
 function jrNowHM() { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
 function jrDateTimeF(k, field, tfield, label, after) {
   const e = JR.edit[k], raw = e['_r_' + field], tm = e[tfield] ? String(e[tfield]).slice(0, 5) : '';
+  const shown = e[field] || (field === 'exit_date' && e._sameDay && jrNum(e.exit) != null ? e.d : null);
   return `<div class="jr-f" style="flex:none;"><label>${label}</label>
     <div style="display:flex;align-items:stretch;background:var(--bg3);border:1px solid var(--border2);border-radius:5px;">
-      <input type="text" inputmode="numeric" maxlength="10" placeholder="MM/DD/YY" value="${jrEsc(raw ?? jrShowMDY(e[field]))}" style="width:74px;padding:5px 4px 5px 7px;border:none;border-radius:5px 0 0 5px;background:transparent;"
+      <input type="text" inputmode="numeric" maxlength="10" placeholder="MM/DD/YY" value="${jrEsc(raw ?? jrShowMDY(shown))}" style="width:74px;padding:5px 4px 5px 7px;border:none;border-radius:5px 0 0 5px;background:transparent;"
         oninput="const m=jrDateMask(this.value);if(m!==this.value&&!(event.inputType||'').startsWith('delete'))this.value=m;jrDateIn('${k}','${field}',this.value,${after ? 1 : 0})"
         onblur="if(JR.edit['${k}']&&JR.edit['${k}'].${field}&&!JR.edit['${k}']._bad_${field}){this.value=jrShowMDY(JR.edit['${k}'].${field});JR.edit['${k}']._r_${field}=this.value;}">
       <span style="width:1px;background:var(--border2);margin:4px 0;"></span>
       <input type="time" id="jr-tm-${k}-${tfield}" value="${tm}" title="Time (filled in from this computer's clock — change it if needed)" style="width:106px;border:none;border-radius:0 5px 5px 0;background:transparent;padding-right:2px;"
         onchange="jrSet('${k}','${tfield}',this.value||null)">
-    </div><div id="jr-dh-${k}-${field}" style="font-size:9.5px;color:var(--text3);min-height:12px;">${e[field] ? jrLongD(e[field]) : ''}</div></div>`;
+    </div><div id="jr-dh-${k}-${field}" style="font-size:9.5px;color:var(--text3);min-height:12px;">${shown ? jrLongD(shown) : ''}</div></div>`;
 }
 function jrDateIn(k, field, v, after) {
   const e = JR.edit[k]; e['_r_' + field] = v;
@@ -19520,6 +19524,7 @@ function jrDateIn(k, field, v, after) {
   e['_bad_' + field] = false;
   if (field === 'd' && !iso) { if (h) { h.textContent = 'entry date is required'; h.style.color = 'var(--red)'; } e._bad_d = true; return; }
   e[field] = iso; e._dirty = true;
+  if (field === 'exit_date') e._sameDay = false;   // from here on the box holds what was typed (cleared = empty)
   if (h) { h.textContent = iso ? jrLongD(iso) : ''; h.style.color = 'var(--text3)'; }
   jrRefreshCard(k); jrMarkDirty(k);
 }
@@ -19713,14 +19718,13 @@ function jrCardAddsRedraw(k, nextLine) {   // redraw now (a filled line opens th
     setTimeout(() => { const nx = [...document.querySelectorAll(`#jr-adds-${k} input`)].find(x => x.getAttribute('onchange') === nextKey); if (nx) nx.focus(); }, 0);
   } else if (key) { const n = [...ab.querySelectorAll('input')].find(x => x.getAttribute('onchange') === key); if (n) n.focus(); }
 }
+// STEP 128: on a past-day card the clock says nothing about when the trade was closed — exit date / time stay empty until typed.
+const jrPastDay = e => !!e.d && e.d !== jrToday();
 function jrSet(k, field, val, rerender) {
   const e = JR.edit[k]; if (!e) return;
   e[field] = val; e._dirty = true;
   if (field === 'entry' && jrNum(val) != null && !e.entry_time) e.entry_time = jrNowHM();   // computer clock, editable
-  if (field === 'exit' && jrNum(val) != null) {
-    if (!e.exit_time) e.exit_time = jrNowHM();
-    if (!e.exit_date && jrToday() !== e.d) { e.exit_date = jrToday(); e._r_exit_date = jrShowMDY(e.exit_date); }   // out on a later day
-  }
+  if (field === 'exit' && jrNum(val) != null && !jrPastDay(e) && !e.exit_time) e.exit_time = jrNowHM();
   if (rerender) jrRender(); else jrRefreshCard(k);
   jrMarkDirty(k);
 }
@@ -19846,10 +19850,15 @@ function jrMissing(e, v, quick) {
     const rs = e.rounds || [], used = rs.filter(r => n(r.qty) || n(r.entry) != null || n(r.exit) != null);
     (used.length ? used : rs.slice(0, 1)).forEach(r => { const i = rs.indexOf(r);
       if (!n(r.qty)) m.push({ round: i, f: 'qty', l: `Round ${i + 1} · contracts`, t: 'number', ph: '0' });
-      if (n(r.entry) == null) m.push({ round: i, f: 'entry', l: `Round ${i + 1} · premium in`, t: 'number', ph: '0.00' }); });
+      if (n(r.entry) == null) m.push({ round: i, f: 'entry', l: `Round ${i + 1} · premium in`, t: 'number', ph: '0.00' });
+      if (jrPastDay(e) && !r.hadExit && n(r.exit) != null && !r.exit_time) m.push({ round: i, f: 'exit_time', l: `Round ${i + 1} · exit time`, t: 'time' }); });
   } else {
     if (!n(v.qty)) m.push({ f: 'qty', l: P ? 'Shares' : 'Contracts', t: 'number', ph: '0' });
     if (v.entry == null) m.push({ f: 'entry', l: P ? 'Entry price' : 'Premium in', t: 'number', ph: '0.00' });
+  }
+  if (!e.scalp && jrPastDay(e) && !e._hadExit && v.exit != null) {   // only when this save adds the exit
+    if (!e.exit_date && !e._bad_exit_date) m.push({ f: 'exit_date', l: 'Exit date', t: 'date' });
+    if (!e.exit_time) m.push({ f: 'exit_time', l: 'Exit time', t: 'time' });
   }
   if (!P && e.opt_type !== 'spread' && !String(e.strike || '').trim()) m.push({ f: 'strike', l: 'Strike', t: 'text', ph: '182.5' });
   if (!P && !e.expiry) m.push({ f: 'expiry', l: 'Expiration', t: 'date' });
@@ -19863,7 +19872,7 @@ function jrMissPop(k, m) {
   w.onclick = ev => { if (ev.target === w) w.remove(); };
   const inp = (x, i) => x.t === 'textarea'
     ? `<textarea id="jr-miss-${i}" rows="3" style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:6px 8px;border-radius:4px;font-family:inherit;"></textarea>`
-    : `<input id="jr-miss-${i}" type="${x.t}" ${x.t === 'number' ? 'step="any" min="0"' : ''} placeholder="${x.ph || ''}" style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:6px 8px;border-radius:4px;font-family:inherit;${x.t === 'date' ? 'color-scheme:dark;' : ''}${x.f === 'symbol' ? 'text-transform:uppercase;font-weight:700;' : ''}" onkeydown="if(event.key==='Enter')jrMissSave('${k}')">`;
+    : `<input id="jr-miss-${i}" type="${x.t}" ${x.t === 'number' ? 'step="any" min="0"' : ''} placeholder="${x.ph || ''}" style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:6px 8px;border-radius:4px;font-family:inherit;${x.t === 'date' || x.t === 'time' ? 'color-scheme:dark;' : ''}${x.f === 'symbol' ? 'text-transform:uppercase;font-weight:700;' : ''}" onkeydown="if(event.key==='Enter')jrMissSave('${k}')">`;
   w.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--amber);border-radius:10px;padding:16px 18px;width:min(420px,94vw);">
     <div style="font-weight:700;color:var(--amber);letter-spacing:.5px;margin-bottom:4px;">⚠ MISSING ${e.symbol ? '· ' + jrEsc(String(e.symbol).toUpperCase()) : ''}</div>
     <div style="font-size:11.5px;color:var(--text2);margin-bottom:10px;">Fill ${m.length === 1 ? 'this' : 'these'} in to save the trade:</div>
@@ -19880,6 +19889,7 @@ function jrMissSave(k) {
     const val = (document.getElementById('jr-miss-' + i)?.value || '').trim(); if (!val) return;
     if (x.round != null) jrRound(k, x.round, x.f, val);
     else if (x.f === 'expiry') { e.expiry = val; e._bad_expiry = false; e._r_expiry = jrShowMDY(val); e._dirty = true; }
+    else if (x.f === 'exit_date') { if (val >= e.d) { e.exit_date = val; e._sameDay = false; e._bad_exit_date = false; e._r_exit_date = jrShowMDY(val); e._dirty = true; } else showToast('Journal', 'The exit date cannot be before the entry date', 'error'); }
     else if (x.f === 'symbol') jrSet(k, 'symbol', val.toUpperCase());
     else jrSet(k, x.f, val);
   });
