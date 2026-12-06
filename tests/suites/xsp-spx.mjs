@@ -1,6 +1,6 @@
 import { chromium, webkit, APP_FILE, OUT } from '../lib/harness.mjs';
 import http from 'node:http'; import fs from 'node:fs';
-import { xspStrikes, spxStrikes, alertText, spreadQuote } from '../../supabase/functions/xsp-spx/rules.js';
+import { xspStrikes, spxStrikes, alertText, spreadQuote, riskInputs, riskParts, riskResult, riskLight } from '../../supabase/functions/xsp-spx/rules.js';
 const html = fs.readFileSync(APP_FILE);
 const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(html); }).listen(0);
 const BASE = `http://localhost:${srv.address().port}`;
@@ -22,8 +22,42 @@ const q = spreadQuote({ bid: 30.10, ask: 30.60 }, { bid: 25.40, ask: 25.90 });
 ok(q && q.bid === 4.20 && q.ask === 5.20 && q.mark === 4.70, `spread bid 4.20 / ask 5.20 / mark 4.70 → ${JSON.stringify(q)}`);
 ok(spreadQuote({ bid: 30.10, ask: 30.60 }, null) === null && spreadQuote({ bid: 0, ask: 0 }, { bid: 1, ask: 2 }) === null && spreadQuote({ bid: NaN, ask: 1 }, { bid: 1, ask: 2 }) === null, 'a missing or dead leg gives no quote');
 
-const row = (d, x, s, extra = {}) => ({ d, spx_1400: 7500, spx_1555: s[0], spx_1600: s[1], xsp_1400: 750.6, xsp_1555: x[0], xsp_1600: x[1], spy_1400: 748.9, spy_1555: 749, spy_1600: 749.1, xsp_long: 745, xsp_short: 746, spx_long: 7470, spx_short: 7475, xsp_entry: null, spx_entry: null, xsp_sp_1400_bid: null, strikes_edited: false, note: null, source: 'backfill', ...extra });
-const FIX = () => [row('2026-12-08', [747, 745.4], [7485, 7472], { xsp_entry: 0.8, spx_entry: 4, xsp_sp_1400_bid: 4.2, xsp_sp_1400_ask: 5.2, xsp_sp_1400_mark: 4.7, spx_sp_1555_bid: 1, spx_sp_1555_ask: 1.5, spx_sp_1555_mark: 1.25 }), row('2026-12-07', [744, 746], [7465, 7475])];
+// STEP 142: 2 PM risk score — made-up bars. A day is 48 five-minute bars 10:00–13:55; `make` builds one from a price path.
+const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
+const makeBars = (path, range = 2) => path.map((c, i) => { const o = i ? path[i - 1] : path[0]; return { o, h: Math.max(o, c) + range / 2, l: Math.min(o, c) - range / 2, c }; });
+const line = (from, to, n = 48) => Array.from({ length: n }, (_, i) => from + (to - from) * (i + 1) / n);
+const day = (path, vix10, vix14, over = {}) => ({ bars: makeBars(path), price14: path.at(-1), vix10, vix14, spxShort: path.at(-1) - 20, xspShort: path.at(-1) / 10 - 2, xspPrice14: path.at(-1) / 10, ...over });
+const risePath = line(7500, 7548);   // the first bar's open is 7501 (path[0]), so the window runs 7501 → 7548
+const rise = riskInputs(day(risePath, 16, 15.2));
+ok(rise && near(rise.trend_pct, (7548 / 7501 - 1) * 100, 1e-9) && rise.up_share > 0.97 && rise.r2 > 0.99, `risk: steady rise → trend ${rise?.trend_pct?.toFixed(2)}%, nearly all bars up, R² ${rise?.r2?.toFixed(3)}`);
+const fall = riskInputs(day(line(7500, 7400), 16, 19.2));
+ok(fall && fall.trend_pct < -1.2 && fall.up_share === 0 && fall.r2 < -0.99 && near(fall.vix_chg_pct, 20, 1e-9) && fall.drop_pts > 99 && fall.range_pos < 0.05, `risk: steady fall → trend ${fall?.trend_pct?.toFixed(2)}%, R² ${fall?.r2?.toFixed(3)}, VIX +20%, drop ${fall?.drop_pts?.toFixed(0)} pts, at the low ${fall?.range_pos?.toFixed(2)}`);
+const flat = riskInputs(day(Array.from({ length: 48 }, () => 7500), 16, 16));
+ok(flat && flat.chop_ratio === 0 && flat.wick_pct > 0 && flat.expected_move === 0 && flat.cushion_spx_em === null, 'risk: a dead-flat day has no swings, no expected move and no cushion ratio (no division by zero)');
+// the zig-zag: ±1 point every bar. 5-minute sd = 1/7500; VIX-implied sd = vix / 100 / √(252 × 78)
+const zig = riskInputs(day(Array.from({ length: 48 }, (_, i) => 7500 + (i % 2 ? 1 : 0)), 16, 16, { spxShort: 7481 }));
+const implied = 0.16 / Math.sqrt(252 * 78), sdZig = zig.chop_ratio * implied;
+ok(near(sdZig, 1 / 7500, 1e-5) && near(zig.expected_move, sdZig * Math.sqrt(24) * zig.price14, 1e-9) && near(zig.cushion_spx_em, 20 / zig.expected_move, 1e-9), `risk: choppiness vs VIX, expected move = sd × √24 × price, cushion = (price − short) ÷ expected move (${zig.chop_ratio.toFixed(2)}×, ${zig.expected_move.toFixed(1)} pts)`);
+ok(near(zig.cushion_xsp_em, (zig.price14 / 10 - (zig.price14 / 10 - 2)) / (zig.expected_move / 10), 1e-9), 'risk: XSP cushion uses its own short strike');
+const wickPct = riskInputs(day(Array.from({ length: 48 }, () => 7500), 16, 16)).wick_pct;
+ok(near(wickPct, 2 / 7500 * 100, 1e-9), `risk: wicks = average (high − low) per bar in % (${wickPct.toFixed(4)})`);
+ok(riskInputs({ ...day(line(7500, 7510), 16, 16), bars: makeBars(line(7500, 7510)).slice(1) }) === null && riskInputs({ ...day(line(7500, 7510), 16, 16), price14: NaN }) === null, 'risk: a missing bar or price gives no score');
+ok(riskInputs(day(line(7500, 7510), null, null)).vix_chg_pct === null && riskResult(day(line(7500, 7510), null, null)).score >= 0, 'risk: no VIX bars still scores (VIX part neutral)');
+
+// score range and one example day per light
+const scores = [rise, fall, flat, zig].filter(Boolean).map(i => Math.round(Object.values(riskParts(i)).reduce((a, b) => a + b, 0)));
+ok(scores.every(v => v >= 0 && v <= 100), `risk: score stays 0–100 (${scores})`);
+// zig-zag days: the price alternates between the line and the line + amp, short strike `gap` points under the last price
+const zigDay = (to, amp, vix14, gap) => { const path = line(7500, to).map((v, i) => v + (i % 2 ? amp : 0)); return riskResult(day(path, 16, vix14, { spxShort: path.at(-1) - gap })); };
+const green = riskResult(day(risePath, 16, 15.2, { spxShort: 7400 })), yellow = zigDay(7490, 8, 17, 30), orange = zigDay(7485, 10, 17.6, 25), red = zigDay(7400, 12, 20, 25);
+const seen = [green, yellow, orange, red].map(r => `${r.light}:${r.score}`).join(' ');
+ok(green.light === 'green' && yellow.light === 'yellow' && orange.light === 'orange' && red.light === 'red', `risk: one example day per light → ${seen}`);
+ok(red.reason.includes('falling') && red.reason.includes('VIX +'), `risk: reason names what is wrong → "${red.reason}"`);
+ok(/choppy/.test(orange.reason) || /VIX|cushion|dropped/.test(orange.reason), `risk: orange reason → "${orange.reason}"`);
+ok([0, 24, 25, 59, 60, 74, 75, 100].map(riskLight).join() === 'red,red,orange,orange,yellow,yellow,green,green', 'risk: cut-offs 25 / 60 / 75');
+
+const row = (d, x, s, extra = {}) => ({ d, spx_1400: 7500, spx_1555: s[0], spx_1600: s[1], xsp_1400: 750.6, xsp_1555: x[0], xsp_1600: x[1], spy_1400: 748.9, spy_1555: 749, spy_1600: 749.1, xsp_long: 745, xsp_short: 746, spx_long: 7470, spx_short: 7475, xsp_entry: null, spx_entry: null, xsp_sp_1400_bid: null, risk_score: null, risk_light: null, risk_reason: null, strikes_edited: false, note: null, source: 'backfill', ...extra });
+const FIX = () => [row('2026-12-08', [747, 745.4], [7485, 7472], { risk_score: 48, risk_light: 'orange', risk_reason: 'choppy 1.8× normal, VIX +6%', xsp_entry: 0.8, spx_entry: 4, xsp_sp_1400_bid: 4.2, xsp_sp_1400_ask: 5.2, xsp_sp_1400_mark: 4.7, spx_sp_1555_bid: 1, spx_sp_1555_ask: 1.5, spx_sp_1555_mark: 1.25 }), row('2026-12-07', [744, 746], [7465, 7475])];
 
 for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const [w, h, label] of [[1400, 900, 'desktop'], [390, 844, 'iPhone']]) {
   const tag = `${bn} ${label}`, browser = await bt.launch(), ctx = await browser.newContext({ viewport: { width: w, height: h } }), errs = [], writes = [];
@@ -46,13 +80,20 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   ok(JSON.stringify(math) === JSON.stringify(['FULL 1 20', 'PARTIAL 0.4 -40', 'WORTHLESS 0 -80', 'FULL 5 100', 'FULL 1 null']), `${tag}: status and P&L math ${JSON.stringify(math)}`);
   const text = sel => page.locator(sel).innerText().then(t => t.replace(/\s+/g, ' '));
   const heads = await page.locator('#xsp-table th').count(), first = await page.locator('#xsp-table tbody tr').first().getAttribute('data-d');
-  ok(heads === 22 && first === '2026-12-08', `${tag}: 22 columns, newest first (${heads}, ${first})`);
+  ok(heads === 23 && first === '2026-12-08', `${tag}: 23 columns, newest first (${heads}, ${first})`);
   ok(await text('#xsp-table tbody tr[data-d="2026-12-08"]').then(t => t.includes('4.20 / 5.20 / 4.70') && t.includes('1.00 / 1.50 / 1.25')) && (await page.locator('#xsp-table tbody tr[data-d="2026-12-07"] td[title^="Yahoo"]').first().innerText()) === '—', `${tag}: spread quotes shown, empty when none`);
   ok((await page.locator('#xsp-table th', { hasText: 'spread 3:55' }).count()) === 2 && (await page.locator('#xsp-table th', { hasText: 'Yahoo, may be ~15 min delayed' }).count()) === 4, `${tag}: quote columns say Yahoo may be delayed`);
   const colors = await page.evaluate(() => [[744.99, 745, 'xsp'], [745, 745, 'xsp'], [745.01, 745, 'xsp'], [746, 745, 'xsp'], [746.01, 745, 'xsp'], [7474, 7475, 'spx'], [7475, 7475, 'spx'], [7479.5, 7475, 'spx'], [7480, 7475, 'spx'], [7480.01, 7475, 'spx'], [null, 7475, 'spx']].map(a => xspColor(...a)));
   ok(JSON.stringify(colors) === JSON.stringify(['var(--red)', '', '#ff9f43', '#ff9f43', 'var(--green)', 'var(--red)', '', '#ff9f43', '#ff9f43', 'var(--green)', '']), `${tag}: colours red / none / orange (up to 1 strike) / green, XSP and SPX ${JSON.stringify(colors)}`);
   const priceColor = (d, n) => page.locator(`#xsp-table tbody tr[data-d="${d}"] td`).nth(n).evaluate(el => el.style.color);
-  ok((await Promise.all([2, 3, 5, 6].map(n => priceColor('2026-12-08', n)))).join() === 'var(--green),var(--red),rgb(255, 159, 67),var(--red)' && (await Promise.all([1, 4, 7, 8, 9].map(n => priceColor('2026-12-08', n)))).join('') === '', `${tag}: SPX / XSP 3:55 and 4:00 coloured (green, red, orange, red), 2:00 and SPY not`);
+  ok((await Promise.all([3, 4, 6, 7].map(n => priceColor('2026-12-08', n)))).join() === 'var(--green),var(--red),rgb(255, 159, 67),var(--red)' && (await Promise.all([2, 5, 8, 9, 10].map(n => priceColor('2026-12-08', n)))).join('') === '', `${tag}: SPX / XSP 3:55 and 4:00 coloured (green, red, orange, red), 2:00 and SPY not`);
+  const riskCell = d => page.locator(`#xsp-table tbody tr[data-d="${d}"] td.xsp-risk`);
+  ok((await riskCell('2026-12-08').innerText()) === '🟠 48' && (await riskCell('2026-12-08').getAttribute('title')) === '🟠 48 — choppy 1.8× normal, VIX +6%' && (await riskCell('2026-12-07').innerText()) === '—', `${tag}: Risk 2 PM shows light and score, hover gives the reason, empty when none`);
+  ok(!(await page.locator('#xsp-legend').isVisible()), `${tag}: legend hidden at first`);
+  await page.locator('#xsp-legend-btn').click();
+  const legend = await text('#xsp-legend');
+  ok(await page.locator('#xsp-legend').isVisible() && ['🟢 steady or rising, spreads almost always finished full', '🟡 mostly calm, likely holds', '🟠 choppy or VIX rising — trade smaller or skip', '🔴 big drops, VIX jumping — too risky today', 'Do not pay more than $4.25 (SPX) or $0.86 (XSP).'].every(l => legend.includes(l)), `${tag}: ⓘ legend shows the four lights and the price limits`);
+  await page.locator('#xsp-legend-btn').click();
   let totals = await text('#xsp-totals');
   ok(totals.includes('2 days') && totals.includes('XSP — 3:55: 1 FULL / 0 PARTIAL / 1 WORTHLESS · P&L +$20.00') && totals.includes('4:00: 1 FULL / 1 PARTIAL / 0 WORTHLESS · P&L −$40.00') && totals.includes('P&L +$100.00') && totals.includes('P&L −$200.00'), `${tag}: totals count every day, P&L only days with an entry: ${totals}`);
 
@@ -60,7 +101,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   const edit = async (d, f, v) => { await field(d, f).fill(v); await field(d, f).dispatchEvent('change'); await page.waitForTimeout(300); };
   await edit('2026-12-08', 'xsp_long', '746');
   ok((await field('2026-12-08', 'xsp_short').inputValue()) === '747' && writes.at(-1)?.body.strikes_edited === true && writes.at(-1)?.d === 'eq.2026-12-08', `${tag}: editing a strike moves the other one and is saved`);
-  ok((await priceColor('2026-12-08', 5)) === 'inherit' && (await priceColor('2026-12-08', 6)) === 'var(--red)', `${tag}: XSP 3:55 (747) turns from orange to no colour when the short strike becomes 747`);
+  ok((await priceColor('2026-12-08', 6)) === 'inherit' && (await priceColor('2026-12-08', 7)) === 'var(--red)', `${tag}: XSP 3:55 (747) turns from orange to no colour when the short strike becomes 747`);
   let line = await text('#xsp-table tbody tr[data-d="2026-12-08"]');
   ok(line.includes('FULL / WORTHLESS') && line.includes('+$20.00 / −$80.00'), `${tag}: strike edit recalculates status and P&L: ${line}`);
   await edit('2026-12-07', 'spx_entry', '3');

@@ -29,3 +29,97 @@ export function spreadQuote(long, short) {
   const bid = round2(long.bid - short.ask), ask = round2(long.ask - short.bid);
   return { bid, ask, mark: round2((bid + ask) / 2) };
 }
+
+// ===== STEP 142: 2 PM risk score and light =====
+// Inputs come from SPX (^GSPC) and ^VIX 5-minute bars between 10:00 and 14:00 ET: 48 bars 10:00–13:55, plus the 14:00 print.
+//   bars: [{ o, h, l, c } × 48]   price14: open of the 14:00 bar   vix10 / vix14: ^VIX at 10:00 and 14:00 (null when Yahoo has none)
+// "5-minute sd" = standard deviation of the 5-minute log returns; the VIX-implied one is VIX/100 ÷ √(252 × 78 bars a day).
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const BARS_BEFORE_2PM = 48, BARS_AFTER_2PM = 24;   // 10:00–14:00 and 14:00–16:00
+
+export function riskInputs({ bars, price14, vix10, vix14, spxShort, xspShort, xspPrice14 }) {
+  if (!Array.isArray(bars) || bars.length !== BARS_BEFORE_2PM || !Number.isFinite(price14)) return null;
+  if (bars.some(bar => !bar || ![bar.o, bar.h, bar.l, bar.c].every(Number.isFinite))) return null;
+  const points = [bars[0].o, ...bars.slice(0, -1).map(bar => bar.c), price14];   // 49 prices, 10:00 … 14:00
+  const returns = points.slice(1).map((price, i) => Math.log(price / points[i]));
+  const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
+  const sd = Math.sqrt(returns.reduce((a, r) => a + (r - mean) ** 2, 0) / (returns.length - 1));
+  // R² of a straight-line fit through the 49 prices; negative when the line points down
+  const n = points.length, xMean = (n - 1) / 2, yMean = points.reduce((a, b) => a + b, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  points.forEach((y, x) => { sxy += (x - xMean) * (y - yMean); sxx += (x - xMean) ** 2; syy += (y - yMean) ** 2; });
+  const r2 = syy > 0 ? (sxy * sxy) / (sxx * syy) * (sxy < 0 ? -1 : 1) : 0;
+  const high = Math.max(...bars.map(bar => bar.h), price14), low = Math.min(...bars.map(bar => bar.l), price14);
+  let runningHigh = bars[0].o, largestDrop = 0;   // biggest fall from any earlier high
+  for (const bar of bars) { runningHigh = Math.max(runningHigh, bar.h); largestDrop = Math.max(largestDrop, runningHigh - bar.l); }
+  largestDrop = Math.max(largestDrop, runningHigh - price14);
+  const haveVix = Number.isFinite(vix10) && Number.isFinite(vix14) && vix10 > 0 && vix14 > 0;
+  const impliedSd = haveVix ? vix14 / 100 / Math.sqrt(252 * 78) : null;
+  const expectedMove = sd * Math.sqrt(BARS_AFTER_2PM) * price14;   // points SPX is expected to move in the last 2 hours
+  const xspExpected = expectedMove / 10;
+  return {
+    trend_pct: (price14 / points[0] - 1) * 100,
+    up_share: returns.filter(r => r > 0).length / returns.length,
+    r2,
+    chop_ratio: impliedSd ? sd / impliedSd : null,
+    wick_pct: bars.reduce((a, bar) => a + (bar.h - bar.l) / bar.o, 0) / bars.length * 100,
+    drop_pts: largestDrop,
+    range_pos: high > low ? (price14 - low) / (high - low) : 0.5,
+    vix_chg_pct: haveVix ? (vix14 / vix10 - 1) * 100 : null,
+    expected_move: expectedMove,
+    cushion_spx_em: expectedMove > 0 && Number.isFinite(spxShort) ? (price14 - spxShort) / expectedMove : null,
+    cushion_xsp_em: xspExpected > 0 && Number.isFinite(xspShort) && Number.isFinite(xspPrice14) ? (xspPrice14 - xspShort) / xspExpected : null,
+    price14,
+  };
+}
+
+// Each of the 5 parts is worth 0–20 (20 = safest); the score is their sum. `lin` runs from 0 at `bad` to 20 at `good`.
+const lin = (value, bad, good) => 20 * clamp((value - bad) / (good - bad), 0, 1);
+const NEUTRAL = { chopRatio: 0.6, vix: 16, cushion: 14 };   // a missing input (no VIX bars) must not make a day look safe or dangerous
+
+export function riskParts(i) {
+  const falling = i.trend_pct < 0;
+  return {
+    // trend: 20 from +0.3 % up, 0 at −1 %; a steady fall (high R²) counts fully, a choppy fall only half
+    trend: lin(falling ? i.trend_pct * (0.5 + 0.5 * Math.abs(i.r2)) : i.trend_pct, -1, 0.3),
+    // choppiness: 70 % the 5-minute swings vs what the VIX implies (0.4× = calm, 1.2× = wild), 30 % the average bar range (wicks)
+    chop: 0.7 * lin(i.chop_ratio ?? NEUTRAL.chopRatio, 1.2, 0.4) + 0.3 * lin(i.wick_pct, 0.3, 0.06),
+    // drops: 60 % the biggest fall from a high (1 % of price = 0, 0.1 % = full), 40 % where 2 PM sits in the day's range (low = 0, mid or above = full)
+    drop: 0.6 * lin(i.drop_pts / i.price14 * 100, 1, 0.1) + 0.4 * lin(i.range_pos, 0, 0.5),
+    // VIX: 20 when flat or falling, 0 when up 15 % or more since 10:00
+    vix: i.vix_chg_pct == null ? NEUTRAL.vix : lin(i.vix_chg_pct, 15, 0),
+    // cushion: how many "expected moves" the 2 PM price is above the short strike (1.5 = full, 0.3 = none)
+    cushion: i.cushion_spx_em == null ? NEUTRAL.cushion : lin(i.cushion_spx_em, 0.3, 1.5),
+  };
+}
+
+// 3 cut-offs, tuned on the 59 backfilled days (STEP 142): green ≥ 75, yellow ≥ 60, orange ≥ 25, else red
+export const RISK_CUTOFFS = { green: 75, yellow: 60, orange: 25 };
+export const RISK_ICON = { green: '🟢', yellow: '🟡', orange: '🟠', red: '🔴' };
+
+export function riskLight(score) {
+  return score >= RISK_CUTOFFS.green ? 'green' : score >= RISK_CUTOFFS.yellow ? 'yellow' : score >= RISK_CUTOFFS.orange ? 'orange' : 'red';
+}
+
+// one short line naming the (up to two) weakest parts, e.g. "choppy 1.8× normal, VIX +6%"
+export function riskReason(i, parts) {
+  const words = {
+    trend: () => `${i.trend_pct < 0 ? 'falling' : 'drifting'} ${Math.abs(i.trend_pct).toFixed(1)}% since 10:00`,
+    chop: () => i.chop_ratio == null ? 'wide bars' : `choppy ${i.chop_ratio.toFixed(1)}× normal`,
+    drop: () => `dropped ${Math.round(i.drop_pts)} pts from the high${i.range_pos < 0.25 ? ', near the low' : ''}`,
+    vix: () => `VIX ${i.vix_chg_pct >= 0 ? '+' : ''}${Math.round(i.vix_chg_pct)}%`,
+    cushion: () => `cushion only ${i.cushion_spx_em.toFixed(1)}× expected move`,
+  };
+  const weak = Object.entries(parts).filter(([key, value]) => value < 12 && !(key === 'vix' && i.vix_chg_pct == null) && !(key === 'cushion' && i.cushion_spx_em == null))
+    .sort((a, b) => a[1] - b[1]).slice(0, 2);
+  if (!weak.length) return 'calm and steady';
+  return weak.map(([key]) => words[key]()).join(', ');
+}
+
+export function riskResult(inputs) {
+  const i = riskInputs(inputs);
+  if (!i) return null;
+  const parts = riskParts(i);
+  const score = Math.round(Object.values(parts).reduce((a, b) => a + b, 0));
+  return { inputs: i, score, light: riskLight(score), reason: riskReason(i, parts) };
+}
