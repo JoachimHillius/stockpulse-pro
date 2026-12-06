@@ -314,6 +314,7 @@ From now on, **every step** runs both of these. The report to the owner is just 
 - First time on a computer: `cd tests && npm run setup`, then `npm run login` once (saves the session to `~/.stockpulse/live-session.json`).
 - Full logs: `tests/output/` (gitignored). One suite only: `tests/release-check.sh journal-card`.
 - The release check uses a mocked database and a fixed weekday; it never touches real data. It needs internet for the app's CDN libraries.
+- **Waiting for the deploy: never poll the live site with `curl`** (repeated requests trigger Vercel's bot checkpoint, a 403 page, and can invalidate the saved login). Wait on the GitHub commit status instead: `gh api repos/JoachimHillius/stockpulse-pro/commits/<sha>/status --jq .state` (`<sha>` = the merge commit on `main`) until it says `success`, then run the live check once.
 - The live check is read-only: anything that could write is stopped before it leaves the browser.
 - Optional `~/.stockpulse/live-check.json` sets which Journal day and grouped ticker the live check looks for.
 - This repo is public: never put real trades, logins or keys in `tests/`. `.vercelignore` keeps `tests/` off the website.
