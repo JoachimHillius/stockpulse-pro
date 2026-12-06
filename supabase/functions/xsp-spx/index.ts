@@ -6,14 +6,16 @@
 //    pg_cron runs in UTC, so both daylight-saving variants are scheduled and this New York time check drops the wrong one.
 //  2 PM risk score (STEP 142): from the 10:00–14:00 SPX and ^VIX 5-minute bars, saved with the 2:00 row; rules.js holds the math.
 //  mode "backfill": every trading day Yahoo's 5-minute data still holds. Never overwrites an existing row.
+//  mode "quarter" (STEP 145): the 15-minute snapshots 2:15 … 3:45 PM into xsp_spx_15min + one Telegram message each.
 //  mode "risk": fills the risk score of stored days that have none.
 // Strikes, entries and notes the user typed are never overwritten.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
-import { alertText, riskResult, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
+import { alertText, quarterText, riskResult, slotAt, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
 import { yahooSession, YAHOO_UA } from '../_shared/yahoo.ts';
 
 const TABLE = 'xsp_spx_days';
+const QUARTER_TABLE = 'xsp_spx_15min';
 const YAHOO = { spx: '^GSPC', xsp: '^XSP', spy: 'SPY' } as const;
 type Name = keyof typeof YAHOO;
 type Bar = { o: number | null; h: number | null; l: number | null; c: number | null };
@@ -123,6 +125,20 @@ async function todaysCalls(session: { cookie: string; crumb: string }, symbol: s
   }
 }
 
+// bid / ask / mark of the spread (long call − short call) for each kind's own strikes; a kind Yahoo has no full quote for is left out
+// deno-lint-ignore no-explicit-any
+async function spreadQuotes(session: { cookie: string; crumb: string }, today: string, row: any, kinds: readonly ('xsp' | 'spx')[]) {
+  const found: Record<string, { bid: number; ask: number; mark: number }> = {};
+  for (const kind of kinds) {
+    const calls = await todaysCalls(session, kind === 'xsp' ? '^XSP' : '^SPX', today);
+    // deno-lint-ignore no-explicit-any
+    const leg = (strike: number) => { const c = (calls || []).find((x: any) => Math.abs(Number(x.strike) - strike) < 0.001); return c ? { bid: Number(c.bid), ask: Number(c.ask) } : null; };
+    const q = spreadQuote(leg(Number(row[`${kind}_long`])), leg(Number(row[`${kind}_short`])));
+    if (q) found[kind] = q;
+  }
+  return found;
+}
+
 // bid / ask / mark of today's row spreads at "1400" or "1555". Never overwrites a quote already stored.
 // deno-lint-ignore no-explicit-any
 async function recordQuotes(supa: any, owner: string, today: string, slot: '1400' | '1555') {
@@ -133,17 +149,53 @@ async function recordQuotes(supa: any, owner: string, today: string, slot: '1400
   const session = await yahooSession(15000);
   if (!session) return 'no_yahoo_session';
   const update: Record<string, unknown> = {};
-  for (const kind of kinds) {
-    const calls = await todaysCalls(session, kind === 'xsp' ? '^XSP' : '^SPX', today);
-    // deno-lint-ignore no-explicit-any
-    const leg = (strike: number) => { const c = (calls || []).find((x: any) => Math.abs(Number(x.strike) - strike) < 0.001); return c ? { bid: Number(c.bid), ask: Number(c.ask) } : null; };
-    const q = spreadQuote(leg(Number(row[`${kind}_long`])), leg(Number(row[`${kind}_short`])));
-    if (q) Object.assign(update, { [`${kind}_sp_${slot}_bid`]: q.bid, [`${kind}_sp_${slot}_ask`]: q.ask, [`${kind}_sp_${slot}_mark`]: q.mark });
-  }
+  for (const [kind, q] of Object.entries(await spreadQuotes(session, today, row, kinds))) Object.assign(update, { [`${kind}_sp_${slot}_bid`]: q.bid, [`${kind}_sp_${slot}_ask`]: q.ask, [`${kind}_sp_${slot}_mark`]: q.mark });
   if (!Object.keys(update).length) return 'no_quotes';
   const { error } = await supa.from(TABLE).update({ ...update, updated_at: new Date().toISOString() }).eq('user_id', owner).eq('d', today);
   if (error) throw new Error(error.message);
   return 'quotes_saved';
+}
+
+// STEP 145: one 15-minute snapshot (2:15 … 3:45 PM) with its Telegram message. Each slot is stored and sent once; a re-run only fills quotes that were missing.
+// deno-lint-ignore no-explicit-any
+async function recordQuarter(supa: any, owner: string, today: string, slot: string, url: string, key: string) {
+  const { data: row } = await supa.from(TABLE).select('*').eq('user_id', owner).eq('d', today).maybeSingle();
+  if (!row) return 'no_2pm_row';
+  const five = await Promise.all((['spx', 'xsp', 'spy'] as const).map(name => yahoo(YAHOO[name], 'interval=5m&range=1d')));
+  const latest = (bars: { t: number; o: number | null; c: number | null }[]) => {   // the slot's own bar (its open), else the last finished bar
+    const mine = bars.find(b => etDateOfTimestamp(b.t) === today && etTime(b.t) === slot && b.o != null);
+    return round2(mine ? mine.o : [...bars].reverse().find(b => etDateOfTimestamp(b.t) === today && etTime(b.t) < slot && b.c != null)?.c);
+  };
+  const [spx, xspOwn, spy] = five.map(latest);
+  if (spx == null) return 'no_price';
+  const xsp = xspOwn ?? round2(spx / 10);
+  const xspShort = Number(row.xsp_short), spxShort = Number(row.spx_short);
+  let quotes: Record<string, { bid: number; ask: number; mark: number }> = {};
+  try {
+    const session = await yahooSession(15000);
+    if (session) quotes = await spreadQuotes(session, today, row, ['xsp', 'spx']);
+  } catch (e) { console.error('[xsp-spx] quarter quotes', String(e).slice(0, 120)); }
+  const quoteColumns = Object.fromEntries(Object.entries(quotes).flatMap(([kind, q]) => [[`${kind}_bid`, q.bid], [`${kind}_ask`, q.ask], [`${kind}_mark`, q.mark]]));
+  const snapshot = { user_id: owner, d: today, t: slot, spx, xsp, spy, xsp_dist: round2(xsp - xspShort), spx_dist: round2(spx - spxShort), ...quoteColumns };
+  const { data: added, error } = await supa.from(QUARTER_TABLE).upsert([snapshot], { onConflict: 'user_id,d,t', ignoreDuplicates: true }).select('t');
+  if (error) throw new Error(error.message);
+  if (!added?.length) {   // second try: no second message, but a quote Yahoo has now is saved
+    const { data: stored } = await supa.from(QUARTER_TABLE).select('*').eq('user_id', owner).eq('d', today).eq('t', slot).maybeSingle();
+    const fill = Object.fromEntries(Object.entries(quoteColumns).filter(([k]) => stored && stored[k] == null));
+    if (Object.keys(fill).length) await supa.from(QUARTER_TABLE).update(fill).eq('user_id', owner).eq('d', today).eq('t', slot);
+    return 'already_recorded';
+  }
+  const text = quarterText({ slot, xsp, xspShort, spx, spxShort, xspMark: quotes.xsp?.mark, spxMark: quotes.spx?.mark });
+  const { error: outboxError } = await supa.from('telegram_outbox').insert({ text });
+  if (outboxError) {   // not queued: remove the row so the next try sends it
+    await supa.from(QUARTER_TABLE).delete().eq('user_id', owner).eq('d', today).eq('t', slot);
+    throw new Error('outbox: ' + outboxError.message);
+  }
+  await supa.from(QUARTER_TABLE).update({ sent_at: new Date().toISOString() }).eq('user_id', owner).eq('d', today).eq('t', slot);
+  const sent = await fetch(url + '/functions/v1/telegram-outbox', { method: 'POST',
+    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(30000) });
+  await sent.body?.cancel();
+  return 'recorded_and_sent';
 }
 
 // deno-lint-ignore no-explicit-any
@@ -205,6 +257,12 @@ Deno.serve(async (req: Request) => {
       let filled = 0;
       for (const row of stored || []) if (await fillRisk(s, vix, row)) filled++;
       return Response.json({ status: 'ok', checked: (stored || []).length, filled });
+    }
+
+    if (body.mode === 'quarter') {   // pg_cron fires at each slot and 2 minutes later; any other time does nothing
+      const slot = slotAt(hour, minute);
+      if (!isUsTradingDay(today) || !slot) return Response.json({ status: 'outside_window' });
+      return Response.json({ status: await recordQuarter(supa, owner, today, slot, url, key) });
     }
 
     const quoteWindow = hour === 15 && minute >= 55;   // the 3:55 PM quotes

@@ -57,6 +57,7 @@ ok(/choppy/.test(orange.reason) || /VIX|cushion|dropped/.test(orange.reason), `r
 ok([0, 24, 25, 59, 60, 74, 75, 100].map(riskLight).join() === 'red,red,orange,orange,yellow,yellow,green,green', 'risk: cut-offs 25 / 60 / 75');
 
 const row = (d, x, s, extra = {}) => ({ d, spx_1400: 7500, spx_1555: s[0], spx_1600: s[1], xsp_1400: 750.6, xsp_1555: x[0], xsp_1600: x[1], spy_1400: 748.9, spy_1555: 749, spy_1600: 749.1, xsp_long: 745, xsp_short: 746, spx_long: 7470, spx_short: 7475, xsp_entry: null, spx_entry: null, xsp_sp_1400_bid: null, risk_score: null, risk_light: null, risk_reason: null, strikes_edited: false, note: null, source: 'backfill', ...extra });
+const QUARTER = d => ['14:15', '14:30', '14:45', '15:00', '15:15', '15:30', '15:45'].map((t, i) => ({ d, t, spx: 7480 + i * 10, xsp: 748 + i, spy: 747.5, spx_dist: i * 5 - 5, xsp_dist: 2 - i, xsp_mark: i ? 1 : null, spx_mark: 4.85 }));
 const FIX = () => [row('2026-12-08', [747, 745.4], [7485, 7472], { risk_score: 48, risk_light: 'orange', risk_reason: 'choppy 1.8× normal, VIX +6%', xsp_entry: 0.8, spx_entry: 4, xsp_sp_1400_bid: 4.2, xsp_sp_1400_ask: 5.2, xsp_sp_1400_mark: 4.7, spx_sp_1555_bid: 1, spx_sp_1555_ask: 1.5, spx_sp_1555_mark: 1.25 }), row('2026-12-07', [744, 746], [7465, 7475])];
 
 for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const [w, h, label] of [[1400, 900, 'desktop'], [390, 844, 'iPhone']]) {
@@ -68,6 +69,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
     if (!u.hostname.endsWith('supabase.co')) return route.continue();
     if (p.includes('/functions/v1/')) return route.fulfill({ json: {} });
     if (p.endsWith('/rpc/sp_me')) return route.fulfill({ json: ME });
+    if (p.endsWith('/xsp_spx_15min')) return route.fulfill({ json: QUARTER('2026-12-08') });
     if (!p.endsWith('/xsp_spx_days')) return route.fulfill({ json: [] });
     if (m === 'GET') return route.fulfill({ json: FIX() });
     writes.push({ m, d: u.searchParams.get('d'), body: JSON.parse(route.request().postData() || '{}') });
@@ -94,6 +96,16 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   const legend = await text('#xsp-legend');
   ok(await page.locator('#xsp-legend').isVisible() && ['🟢 steady or rising, spreads almost always finished full', '🟡 mostly calm, likely holds', '🟠 choppy or VIX rising — trade smaller or skip', '🔴 big drops, VIX jumping — too risky today', 'Do not pay more than $4.25 (SPX) or $0.86 (XSP).'].every(l => legend.includes(l)), `${tag}: ⓘ legend shows the four lights and the price limits`);
   await page.locator('#xsp-legend-btn').click();
+  // STEP 145: "▸ 15 min" opens that day's 7 snapshots under its row
+  const quarter = page.locator('tr.xsp-q[data-q="2026-12-08"]');
+  ok((await quarter.count()) === 0 && (await page.locator('#xsp-table tbody tr[data-d="2026-12-08"] .xsp-qbtn').innerText()).includes('▸ 15 min'), `${tag}: 15 min list closed at first`);
+  await page.locator('#xsp-table tbody tr[data-d="2026-12-08"] .xsp-qbtn').click();
+  const qHeads = await quarter.locator("th").allTextContents();
+  ok((await quarter.locator('tbody tr').count()) === 7 && qHeads.join('|') === 'Time|SPX|XSP|SPY|XSP spread mark|SPX spread mark' && (await quarter.locator('tbody tr').first().innerText()).replace(/\s+/g, ' ') === '14:15 7,480.00 748.00 747.50 — 4.85', `${tag}: toggle opens 7 rows (${qHeads.join('|')})`);
+  const qColor = (row, cell) => quarter.locator('tbody tr').nth(row).locator('td').nth(cell).evaluate(el => el.style.color);
+  ok((await qColor(0, 1)) === 'var(--red)' && (await qColor(1, 1)) === 'inherit' && (await qColor(2, 1)) === 'rgb(255, 159, 67)' && (await qColor(3, 1)) === 'var(--green)' && (await qColor(0, 2)) === 'var(--green)' && (await qColor(2, 2)) === 'inherit' && (await qColor(3, 2)) === 'var(--red)', `${tag}: SPX / XSP coloured from the saved distance (red / none / orange / green)`);
+  await page.locator('#xsp-table tbody tr[data-d="2026-12-08"] .xsp-qbtn').click();
+  ok((await page.locator('#xsp-table tbody tr[data-d="2026-12-07"] .xsp-qbtn').innerText()).includes('15 min') && (await quarter.count()) === 0, `${tag}: toggle closes again`);
   let totals = await text('#xsp-totals');
   ok(totals.includes('2 days') && totals.includes('XSP — 3:55: 1 FULL / 0 PARTIAL / 1 WORTHLESS · P&L +$20.00') && totals.includes('4:00: 1 FULL / 1 PARTIAL / 0 WORTHLESS · P&L −$40.00') && totals.includes('P&L +$100.00') && totals.includes('P&L −$200.00'), `${tag}: totals count every day, P&L only days with an entry: ${totals}`);
 
