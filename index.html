@@ -688,6 +688,7 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
     <button class="nav-btn" onclick="goPage('earnings',this)">Earnings</button>
     <button class="nav-btn" onclick="goPage('tradelog',this)" style="white-space:normal;line-height:1.2;padding:0 10px;font-size:10px;">Trade<br>Log</button>
     <button class="nav-btn" onclick="goPage('journal',this)">Journal</button>
+    <button class="nav-btn" onclick="goPage('xsp',this)">XSP/SPX</button>
     <button class="nav-btn" onclick="goPage('settings',this)">Settings</button>
     <button class="nav-btn" onclick="showMarketMap()" style="color:#00d4ff;border-bottom-color:transparent;">⊞ Map</button>
     <button class="nav-btn" onclick="goPage('rangescan',this)">Range Scan</button>
@@ -1720,6 +1721,7 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
 <div id="page-rangescan" class="page" style="padding:0;"></div>
 <div id="page-singlepattern" class="page" style="padding:0;"></div>
 <div id="page-telegram" class="page" style="padding:0;"></div>
+<div id="page-xsp" class="page"></div>
 <div id="page-toscsv" class="page">
   <div style="max-width:1200px;">
 
@@ -6153,6 +6155,9 @@ function goPage(name,btn){
   }
   if(name==='singlepattern'){
     setTimeout(initSinglePattern,50);
+  }
+  if(name==='xsp'){
+    setTimeout(xspInit,50);
   }
   if(name==='telegram'){
     setTimeout(initTelegramNews,50);
@@ -22441,6 +22446,87 @@ async function tgLoadStars() {
 }
 function tgCount(sym) { if (!TG.rows) return 0; const g = tgGroups().groups.find(x => x.sym === sym); return g ? g.n : 0; }
 
+// ══ XSP/SPX (STEP 136): the 2:00 PM bull call debit spread, one row per trading day (table xsp_spx_days, filled by the xsp-spx function)
+const XSP = { rows: null, error: '' };
+const XSP_WIDTH = { xsp: 1, spx: 5 };
+// value of the spread when the index is at `price`, and where that is against the strikes
+function xspResult(price, long, short, entry) {
+  if (price == null || long == null || short == null) return { value: null, status: null, pnl: null };
+  const value = Math.round(Math.min(Math.max(price - long, 0), short - long) * 100) / 100;
+  const status = price >= short ? 'FULL' : price <= long ? 'WORTHLESS' : 'PARTIAL';
+  return { value, status, pnl: entry == null ? null : Math.round((value - entry) * 10000) / 100 };
+}
+function xspTotals(rows, kind) {
+  const at = time => {
+    const t = { FULL: 0, PARTIAL: 0, WORTHLESS: 0, pnl: 0, entries: 0 };
+    for (const r of rows) {
+      const entry = jrNum(r[kind + '_entry']);
+      const x = xspResult(jrNum(r[`${kind}_${time}`]), jrNum(r[kind + '_long']), jrNum(r[kind + '_short']), entry);
+      if (x.status) t[x.status]++;
+      if (x.pnl != null) { t.pnl = Math.round((t.pnl + x.pnl) * 100) / 100; t.entries++; }
+    }
+    return t;
+  };
+  return { 1555: at(1555), 1600: at(1600) };
+}
+async function xspInit() {
+  jrCss();
+  const page = document.getElementById('page-xsp');
+  if (!XSP.rows) page.innerHTML = '<div style="color:var(--text3);padding:30px;text-align:center;">Loading…</div>';
+  const supa = await getSupabaseAsync();
+  const { data, error } = await supa.from('xsp_spx_days').select('*').order('d', { ascending: false }).limit(1000);
+  XSP.error = error ? 'Could not load the XSP/SPX days. Open the tab again to retry.' : '';
+  if (!error) XSP.rows = data || [];
+  xspRender();
+}
+function xspRender() {
+  const page = document.getElementById('page-xsp'), rows = XSP.rows || [];
+  const price = v => v == null ? '—' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const money = v => v == null ? '—' : `<span class="${v > 0 ? 'jr-pos' : v < 0 ? 'jr-neg' : ''}">${jrMoney(v)}</span>`;
+  const tag = v => v == null ? '—' : `<span class="${v === 'FULL' ? 'jr-pos' : v === 'WORTHLESS' ? 'jr-neg' : 'jr-amb'}">${v}</span>`;
+  const input = (r, field, label, width) => `<input data-d="${jrEsc(r.d)}" data-f="${field}" aria-label="${label} ${jrEsc(r.d)}" inputmode="decimal" value="${r[field] == null ? '' : Number(r[field])}" onchange="xspEdit(this)" style="width:${width}px;background:var(--bg3);border:1px solid var(--border2);color:var(--text);border-radius:4px;padding:3px 5px;font-family:inherit;font-size:11.5px;">`;
+  const total = kind => {
+    const t = xspTotals(rows, kind);
+    const one = (time, label) => `${label}: <span class="jr-pos">${t[time].FULL} FULL</span> / <span class="jr-amb">${t[time].PARTIAL} PARTIAL</span> / <span class="jr-neg">${t[time].WORTHLESS} WORTHLESS</span> · P&L ${t[time].entries ? money(t[time].pnl) : '—'}`;
+    return `<div><b>${kind.toUpperCase()}</b> — ${one(1555, '3:55')} &nbsp;|&nbsp; ${one(1600, '4:00')}</div>`;
+  };
+  const spread = (r, kind) => {
+    const a = xspResult(jrNum(r[kind + '_1555']), jrNum(r[kind + '_long']), jrNum(r[kind + '_short']), jrNum(r[kind + '_entry']));
+    const b = xspResult(jrNum(r[kind + '_1600']), jrNum(r[kind + '_long']), jrNum(r[kind + '_short']), jrNum(r[kind + '_entry']));
+    const name = kind.toUpperCase(), w = kind === 'spx' ? 60 : 48;
+    return `<td style="border-left:2px solid var(--border2);">${input(r, kind + '_long', name + ' long strike', w)} / ${input(r, kind + '_short', name + ' short strike', w)}</td>`
+      + `<td>${tag(a.status)} / ${tag(b.status)}</td><td>${input(r, kind + '_entry', name + ' entry', 56)}</td><td>${money(a.pnl)} / ${money(b.pnl)}</td>`;
+  };
+  const body = rows.map(r => `<tr data-d="${jrEsc(r.d)}"><td>${jrEsc(r.d)}</td>${['spx', 'xsp', 'spy'].map(s => ['1400', '1555', '1600'].map((t, i) =>
+      `<td${i ? '' : ' style="border-left:2px solid var(--border2);"'}${s === 'xsp' && r.note ? ` title="${jrEsc(r.note)}"` : ''}>${price(r[`${s}_${t}`])}${s === 'xsp' && /calculated/.test(r.note || '') ? '*' : ''}</td>`).join('')).join('')}${spread(r, 'xsp')}${spread(r, 'spx')}</tr>`).join('');
+  const group = name => ['2:00', '3:55', '4:00'].map((t, i) => `<th${i ? '' : ' style="border-left:2px solid var(--border2);"'}>${name} ${t}</th>`).join('');
+  const cols = name => `<th style="border-left:2px solid var(--border2);">${name} spread</th><th>${name} status 3:55 / 4:00</th><th>${name} entry</th><th>${name} P&L 3:55 / 4:00</th>`;
+  page.innerHTML = `${XSP.error ? `<div class="jr-neg" style="margin-bottom:10px;">${jrEsc(XSP.error)}</div>` : ''}
+    <div id="xsp-totals" style="font-size:12px;line-height:1.9;margin-bottom:10px;"><div><b>${rows.length}</b> days</div>${total('xsp')}${total('spx')}</div>
+    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;"><table class="jr-tbl" id="xsp-table"><thead><tr><th>Date</th>${group('SPX')}${group('XSP')}${group('SPY')}${cols('XSP')}${cols('SPX')}</tr></thead><tbody>${body}</tbody></table></div>
+    ${rows.some(r => /calculated/.test(r.note || '')) ? '<div style="font-size:11px;color:var(--text3);margin-top:6px;">* XSP calculated from SPX ÷ 10</div>' : ''}`;
+}
+// a typed strike keeps the spread its fixed width, so the other strike follows it
+async function xspEdit(el) {
+  const d = el.dataset.d, field = el.dataset.f, row = (XSP.rows || []).find(r => r.d === d);
+  if (!row) return;
+  const [kind, part] = field.split('_'), text = el.value.trim(), value = jrNum(text);
+  const valid = /^\$?[\d,]*\.?\d+$/.test(text) && value >= 0;
+  if (part === 'entry' ? text && !(valid && value <= XSP_WIDTH[kind] * 10) : !(valid && value > 0)) { xspRender(); return; }
+  const patch = { updated_at: new Date().toISOString() };
+  if (part === 'entry') patch[field] = text ? value : null;
+  else {
+    patch[kind + '_long'] = part === 'long' ? value : Math.round((value - XSP_WIDTH[kind]) * 100) / 100;
+    patch[kind + '_short'] = part === 'short' ? value : Math.round((value + XSP_WIDTH[kind]) * 100) / 100;
+    patch.strikes_edited = true;
+  }
+  const supa = await getSupabaseAsync();
+  const { error } = await supa.from('xsp_spx_days').update(patch).eq('d', d);
+  if (error) XSP.error = `Not saved (${d}). Check your connection and type it again.`;
+  else { Object.assign(row, patch); XSP.error = ''; }
+  xspRender();
+}
+
 function initTelegramNews() {
   tgRender();
   tgLoad().then(tgRender);
@@ -23532,7 +23618,7 @@ const SPA_FEATURES = [   // key · label · how the nav button is found (its onc
   ['flowpredict', 'Flow Predictor', "goPage('flowpredict'"], ['toscsv', 'ThinkorSwim CSV', "goPage('toscsv'"], ['history', 'History / Outlook', "goPage('history'"],
   ['earnings', 'Earnings', "goPage('earnings'"], ['tradelog', 'Trade Log', "goPage('tradelog'"], ['journal', 'Journal', "goPage('journal'"],
   ['map', 'Map', 'showMarketMap('], ['rangescan', 'Range Scan', "goPage('rangescan'"], ['sp_penny', 'Single Pattern Penny', "spOpenGroup('penny'"],
-  ['sp_large', 'Single Pattern Large', "spOpenGroup('large'"], ['telegram', 'Telegram News', "goPage('telegram'"]];
+  ['sp_large', 'Single Pattern Large', "spOpenGroup('large'"], ['telegram', 'Telegram News', "goPage('telegram'"], ['xsp', 'XSP/SPX', "goPage('xsp'"]];
 const spaEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function spaClient() {   // the same client the whole app uses (it carries the signed-in user)
   if (SPA.c) return SPA.c;

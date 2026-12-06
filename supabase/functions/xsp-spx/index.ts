@@ -1,0 +1,159 @@
+// xsp-spx (STEP 136): records SPX / XSP / SPY at 2:00, 3:55 and 4:00 PM ET into public.xsp_spx_days (the owner's rows) and
+// sends the 2:00 PM strikes to Telegram through telegram_outbox.
+//  mode "auto" (default, pg_cron): 2 PM hour → record + alert once; 4 PM hour → record 3:55 and 4:00. Any other time: nothing.
+//    pg_cron runs in UTC, so both daylight-saving variants are scheduled and this New York time check drops the wrong one.
+//  mode "backfill": every trading day Yahoo's 5-minute data still holds. Never overwrites an existing row.
+// Strikes, entries and notes the user typed are never overwritten.
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import { etDateOfTimestamp, etToday, isUsTradingDay } from '../_shared/market-days.ts';
+import { alertText, spxStrikes, xspStrikes } from './rules.js';
+
+const TABLE = 'xsp_spx_days';
+const YAHOO = { spx: '^GSPC', xsp: '^XSP', spy: 'SPY' } as const;
+type Name = keyof typeof YAHOO;
+type Bar = { o: number | null; c: number | null };
+
+const round2 = (v: number | null | undefined) => (v == null ? null : Math.round(v * 100) / 100);
+const etTime = (seconds: number) => new Date(seconds * 1000).toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+
+async function yahoo(symbol: string, query: string) {
+  try {
+    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?${query}`,
+      { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; StockPulse/1.0)' }, signal: AbortSignal.timeout(15000) });
+    if (!res.ok) { await res.body?.cancel(); return []; }
+    const r = (await res.json())?.chart?.result?.[0];
+    const q = r?.indicators?.quote?.[0] || {};
+    return (r?.timestamp || []).map((t: number, i: number) => ({ t, o: q.open?.[i] ?? null, c: q.close?.[i] ?? null }));
+  } catch (e) {
+    console.error(`[xsp-spx] Yahoo ${symbol}: ${String(e).slice(0, 120)}`);
+    return [];
+  }
+}
+
+// { 'YYYY-MM-DD': { '14:00': bar, … } } from 5-minute bars, plus the daily closes
+async function load(name: Name, range: string) {
+  const [five, daily] = await Promise.all([yahoo(YAHOO[name], `interval=5m&range=${range}`), yahoo(YAHOO[name], 'interval=1d&range=6mo')]);
+  const bars: Record<string, Record<string, Bar>> = {}, closes: Record<string, number> = {};
+  for (const b of five) (bars[etDateOfTimestamp(b.t)] ||= {})[etTime(b.t)] = b;
+  for (const b of daily) if (b.c != null) closes[etDateOfTimestamp(b.t)] = b.c;
+  return { bars, closes };
+}
+type Series = Record<Name, Awaited<ReturnType<typeof load>>>;
+async function loadAll(range: string): Promise<Series> {
+  const [spx, xsp, spy] = await Promise.all([load('spx', range), load('xsp', range), load('spy', range)]);
+  return { spx, xsp, spy };
+}
+
+// 14:00 = open of the 14:00 bar; 15:55 = close of the 15:50 bar. XSP falls back to SPX ÷ 10 and says so.
+function dayPrices(s: Series, d: string) {
+  let calculated = false;
+  const pick = (name: Name, time: string, field: 'o' | 'c') => round2(s[name].bars[d]?.[time]?.[field]);
+  const withXsp = (own: number | null, spx: number | null) => {
+    if (own != null || spx == null) return own;
+    calculated = true;
+    return round2(spx / 10);
+  };
+  const spx1400 = pick('spx', '14:00', 'o'), spx1555 = pick('spx', '15:50', 'c');
+  const prices = {
+    spx_1400: spx1400, spy_1400: pick('spy', '14:00', 'o'), xsp_1400: withXsp(pick('xsp', '14:00', 'o'), spx1400),
+    spx_1555: spx1555, spy_1555: pick('spy', '15:50', 'c'), xsp_1555: withXsp(pick('xsp', '15:50', 'c'), spx1555),
+  };
+  return { prices, calculated };
+}
+
+// 4:00 = official close: price_history for SPX / SPY when given, else Yahoo's daily close
+function closePrices(s: Series, d: string, history: Record<string, number>) {
+  const spx = round2(history[`SPX ${d}`] ?? s.spx.closes[d]);
+  const xsp = round2(s.xsp.closes[d] ?? (spx == null ? null : spx / 10));
+  return { spx_1600: spx, spy_1600: round2(history[`SPY ${d}`] ?? s.spy.closes[d]), xsp_1600: xsp };
+}
+
+function strikes(prices: { spx_1400: number | null; xsp_1400: number | null }) {
+  const x = xspStrikes(prices.xsp_1400!), s = spxStrikes(prices.spx_1400!);
+  return { xsp_long: x.long, xsp_short: x.short, spx_long: s.long, spx_short: s.short };
+}
+
+// deno-lint-ignore no-explicit-any
+async function readHistory(supa: any, from: string) {
+  const { data, error } = await supa.from('price_history').select('symbol, trading_date, close')
+    .in('symbol', ['SPX', 'SPY']).gte('trading_date', from).limit(1000);
+  if (error) throw new Error('price_history: ' + error.message);
+  const map: Record<string, number> = {};
+  for (const r of data || []) map[`${r.symbol} ${r.trading_date}`] = Number(r.close);
+  return map;
+}
+
+Deno.serve(async (req: Request) => {
+  try {
+    const body = await req.json().catch(() => ({}));
+    const url = Deno.env.get('SUPABASE_URL')!, key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const supa = createClient(url, key);
+    const { data: owner, error: ownerError } = await supa.rpc('sp_owner');
+    if (ownerError || !owner) throw new Error('no owner');
+    const today = etToday();
+    const hour = Number(etTime(Date.now() / 1000).slice(0, 2));
+    const insert = async (rows: Record<string, unknown>[]) => {   // only days that have no row yet
+      const { data, error } = await supa.from(TABLE).upsert(rows, { onConflict: 'user_id,d', ignoreDuplicates: true }).select('d');
+      if (error) throw new Error(error.message);
+      return data || [];
+    };
+    const newRow = (s: Series, d: string, source: string, close: Record<string, number | null>) => {
+      const { prices, calculated } = dayPrices(s, d);
+      if (prices.spx_1400 == null) return null;   // no 2:00 PM bar (early close, or data not there yet)
+      return { user_id: owner, d, ...prices, ...close, ...strikes(prices), source, note: calculated ? 'XSP calculated from SPX' : null };
+    };
+
+    if (body.mode === 'backfill') {
+      const s = await loadAll('60d');
+      const days = Object.keys(s.spx.bars).filter(d => isUsTradingDay(d) && (d < today || (d === today && hour >= 16))).sort();
+      if (!days.length) return Response.json({ status: 'no_data' }, { status: 502 });
+      const history = await readHistory(supa, days[0]);
+      const rows = days.map(d => newRow(s, d, 'backfill', closePrices(s, d, history))).filter(r => r != null);
+      const added = await insert(rows as Record<string, unknown>[]);
+      return Response.json({ status: 'ok', days: rows.length, added: added.length, from: rows[0]?.d, to: rows.at(-1)?.d });
+    }
+
+    if (!isUsTradingDay(today) || (hour !== 14 && hour !== 16)) return Response.json({ status: 'outside_window' });
+    const s = await loadAll('5d');
+
+    if (hour === 14) {
+      const { prices, calculated } = dayPrices(s, today);
+      if (prices.spx_1400 == null) return Response.json({ status: 'no_2pm_bar' });
+      // only the 2:00 prices: the 3:55 bar does not exist yet
+      const added = await insert([{ user_id: owner, d: today, spx_1400: prices.spx_1400, xsp_1400: prices.xsp_1400, spy_1400: prices.spy_1400,
+        ...strikes(prices), source: 'live', note: calculated ? 'XSP calculated from SPX' : null }]);
+      if (!added.length) return Response.json({ status: 'already_recorded' });   // so the alert goes out once
+      const text = alertText({ xsp: prices.xsp_1400!, spx: prices.spx_1400, spy: prices.spy_1400!, xspFromSpx: calculated });
+      const { error } = await supa.from('telegram_outbox').insert({ text });
+      if (error) throw new Error('outbox: ' + error.message);
+      const sent = await fetch(url + '/functions/v1/telegram-outbox', { method: 'POST',
+        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(30000) });
+      await sent.body?.cancel();
+      return Response.json({ status: 'recorded_2pm' });
+    }
+
+    // 4 PM hour. price_history can still hold a part-day candle for today, so today uses Yahoo's close;
+    // the days before are then corrected from price_history.
+    const close = closePrices(s, today, {});
+    const row = newRow(s, today, 'live', close);   // covers a missed 2 PM run (no late alert)
+    if (row) await insert([row]);
+    const { prices } = dayPrices(s, today);
+    const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    for (const [k, v] of Object.entries({ ...prices, ...close })) if (v != null && !k.endsWith('_1400')) update[k] = v;
+    const { error } = await supa.from(TABLE).update(update).eq('user_id', owner).eq('d', today);
+    if (error) throw new Error(error.message);
+
+    const from = new Date(Date.parse(today) - 7 * 864e5).toISOString().slice(0, 10);
+    const history = await readHistory(supa, from);
+    for (const [k, v] of Object.entries(history)) {
+      const [symbol, d] = k.split(' ');
+      if (d >= today) continue;
+      const { error: fixError } = await supa.from(TABLE).update({ [symbol === 'SPX' ? 'spx_1600' : 'spy_1600']: round2(v) }).eq('user_id', owner).eq('d', d);
+      if (fixError) throw new Error(fixError.message);
+    }
+    return Response.json({ status: 'recorded_close' });
+  } catch (e) {
+    console.error('[xsp-spx]', String(e).slice(0, 200));
+    return Response.json({ status: 'error', error: String(e).slice(0, 160) }, { status: 500 });
+  }
+});
