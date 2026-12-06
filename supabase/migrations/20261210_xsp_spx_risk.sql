@@ -1,4 +1,4 @@
--- NOT APPLIED YET — run once in the Supabase SQL Editor. (STEP 142)
+-- ALREADY APPLIED — do not run again. (STEP 142: run in the Supabase SQL Editor.)
 -- STEP 142: 2 PM risk score and light for each XSP/SPX day. The xsp-spx function fills these from the 10:00–14:00 SPX and ^VIX 5-minute bars.
 -- Inputs (what the score is built from), then the 0–100 score (higher = safer), the light, and a one-line reason.
 -- The table already has row security (own_rows); new columns follow it.
