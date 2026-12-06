@@ -9,7 +9,7 @@
 //  mode "risk": fills the risk score of stored days that have none.
 // Strikes, entries and notes the user typed are never overwritten.
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { etDateOfTimestamp, etToday, isUsTradingDay } from '../_shared/market-days.ts';
+import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
 import { alertText, riskResult, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
 import { yahooSession, YAHOO_UA } from '../_shared/yahoo.ts';
 
@@ -19,7 +19,11 @@ type Name = keyof typeof YAHOO;
 type Bar = { o: number | null; h: number | null; l: number | null; c: number | null };
 
 const round2 = (v: number | null | undefined) => (v == null ? null : Math.round(v * 100) / 100);
-const etTime = (seconds: number) => new Date(seconds * 1000).toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+// One formatter each, built once: creating one per bar (tens of thousands of bars) used up the function's compute limit
+const etTimeFormat = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const etDayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+const etTime = (seconds: number) => etTimeFormat.format(new Date(seconds * 1000));
+const etDateOfTimestamp = (seconds: number) => etDayFormat.format(new Date(seconds * 1000));
 
 async function yahoo(symbol: string, query: string) {
   try {
