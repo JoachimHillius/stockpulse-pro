@@ -7,8 +7,8 @@ export function xspStrikes(price) {   // strikes $1 apart: long = base − 5, sh
   return { long, short: long + 1 };
 }
 
-export function spxStrikes(price) {   // strikes $5 apart: long = base − 25, short = long + 5
-  const long = floorTo(price, 5) - 25;
+export function spxStrikes(price) {   // strikes $5 apart: long = base − 30 (6 strikes in, STEP 139), short = long + 5
+  const long = floorTo(price, 5) - 30;
   return { long, short: long + 5 };
 }
 

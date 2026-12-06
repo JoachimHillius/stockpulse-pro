@@ -1,3 +1,4 @@
+-- ALREADY APPLIED — do not run again. (STEP 136: run in the Supabase SQL Editor before STEP 139.)
 -- STEP 136: XSP / SPX 2:00 PM debit-spread tracker. Run once in the SQL Editor.
 -- 1) one row per user per trading day, own rows only
 create table if not exists public.xsp_spx_days (
