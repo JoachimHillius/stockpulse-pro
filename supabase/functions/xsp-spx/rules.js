@@ -123,3 +123,37 @@ export function riskResult(inputs) {
   const score = Math.round(Object.values(parts).reduce((a, b) => a + b, 0));
   return { inputs: i, score, light: riskLight(score), reason: riskReason(i, parts) };
 }
+
+// ===== STEP 145: 15-minute updates between 2:00 and 4:00 PM ET =====
+export const QUARTER_SLOTS = ['14:15', '14:30', '14:45', '15:00', '15:15', '15:30', '15:45'];
+const SLOT_WINDOW_MINUTES = 4;   // pg_cron fires at the slot and 2 minutes later; 2:20 is not a slot
+
+// the slot ("14:15" …) that New York time hh:mm belongs to, or null
+export function slotAt(hour, minute) {
+  const now = hour * 60 + minute;
+  return QUARTER_SLOTS.find(slot => { const start = Number(slot.slice(0, 2)) * 60 + Number(slot.slice(3)); return now >= start && now - start <= SLOT_WINDOW_MINUTES; }) || null;
+}
+export const slotLabel = slot => `${Number(slot.slice(0, 2)) - 12}:${slot.slice(3)} PM`;   // all slots are after noon
+
+const STRIKE_WIDTH = { xsp: 1, spx: 5 };
+// same colours as the tab: below the short strike red, exactly on it white, up to one strike above orange, more than that green
+export function distanceInfo(price, short, kind) {
+  if (!Number.isFinite(price) || !Number.isFinite(short)) return null;
+  const distance = round2(price - short);
+  return { distance, color: distance < 0 ? 'red' : distance === 0 ? 'white' : distance <= STRIKE_WIDTH[kind] ? 'orange' : 'green' };
+}
+const DOT = { red: '🔴', white: '⚪', orange: '🟠', green: '🟢' };
+const money = v => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const strikeText = v => String(v);
+
+// "XSP/SPX 2:30 PM — XSP 748.20 · 🟢 +2.20 over 746 · SPX 7,512.40 · 🟢 +37.40 over 7475 · spread mark XSP 0.97 / SPX 4.85"
+// marks missing → that part (or the whole "spread mark" part) is left out
+export function quarterText({ slot, xsp, xspShort, spx, spxShort, xspMark, spxMark }) {
+  const leg = (name, price, short, kind) => {
+    const info = distanceInfo(price, short, kind);
+    const side = !info ? '' : info.distance < 0 ? ` · ${DOT[info.color]} −${money(-info.distance)} under ${strikeText(short)}` : info.distance === 0 ? ` · ${DOT[info.color]} 0.00 on ${strikeText(short)}` : ` · ${DOT[info.color]} +${money(info.distance)} over ${strikeText(short)}`;
+    return `${name} ${money(price)}${side}`;
+  };
+  const marks = [['XSP', xspMark], ['SPX', spxMark]].filter(([, v]) => Number.isFinite(v)).map(([name, v]) => `${name} ${money(v)}`);
+  return `XSP/SPX ${slotLabel(slot)} — ${leg('XSP', xsp, xspShort, 'xsp')} · ${leg('SPX', spx, spxShort, 'spx')}${marks.length ? ` · spread mark ${marks.join(' / ')}` : ''}`;
+}

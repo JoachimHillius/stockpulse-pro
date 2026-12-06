@@ -22447,7 +22447,8 @@ async function tgLoadStars() {
 function tgCount(sym) { if (!TG.rows) return 0; const g = tgGroups().groups.find(x => x.sym === sym); return g ? g.n : 0; }
 
 // ══ XSP/SPX (STEP 136): the 2:00 PM bull call debit spread, one row per trading day (table xsp_spx_days, filled by the xsp-spx function)
-const XSP = { rows: null, error: '', legend: false };
+const XSP = { rows: null, error: '', legend: false, quarter: {}, open: {} };
+const XSP_SLOTS = ['14:15', '14:30', '14:45', '15:00', '15:15', '15:30', '15:45'];   // STEP 145: 15-minute snapshots
 const XSP_ICON = { green: '🟢', yellow: '🟡', orange: '🟠', red: '🔴' };   // STEP 142: 2 PM risk light
 const XSP_WIDTH = { xsp: 1, spx: 5 };
 // value of the spread when the index is at `price`, and where that is against the strikes
@@ -22461,7 +22462,10 @@ function xspResult(price, long, short, entry) {
 // below it red · exactly on it no colour · up to one strike above orange · more than one strike above green
 function xspColor(price, short, kind) {
   if (price == null || short == null) return '';
-  const distance = Math.round((price - short) * 100) / 100;
+  return xspDistColor(Math.round((price - short) * 100) / 100, kind);
+}
+function xspDistColor(distance, kind) {   // the same rule from a saved distance (price − short strike)
+  if (distance == null) return '';
   return distance < 0 ? 'var(--red)' : distance === 0 ? '' : distance <= XSP_WIDTH[kind] ? '#ff9f43' : 'var(--green)';
 }
 function xspTotals(rows, kind) {
@@ -22485,6 +22489,9 @@ async function xspInit() {
   const { data, error } = await supa.from('xsp_spx_days').select('*').order('d', { ascending: false }).limit(1000);
   XSP.error = error ? 'Could not load the XSP/SPX days. Open the tab again to retry.' : '';
   if (!error) XSP.rows = data || [];
+  // the 15-minute snapshots: a failure here (e.g. table not there yet) only leaves the 15 min lists empty
+  const quarter = await supa.from('xsp_spx_15min').select('*').order('d', { ascending: false }).limit(2000);
+  if (!quarter.error) { XSP.quarter = {}; for (const q of quarter.data || []) (XSP.quarter[q.d] ||= {})[String(q.t).slice(0, 5)] = q; }
   xspRender();
 }
 function xspRender() {
@@ -22510,8 +22517,15 @@ function xspRender() {
   // STEP 142: light + score; hovering gives the one-line reason. The score is saved by the xsp-spx function, never calculated here.
   const risk = r => { const icon = XSP_ICON[r.risk_light];
     return icon && r.risk_score != null ? `<td class="xsp-risk" style="white-space:nowrap;" title="${jrEsc(`${icon} ${r.risk_score} — ${r.risk_reason || ''}`)}">${icon} ${Number(r.risk_score)}</td>` : '<td class="xsp-risk">—</td>'; };
-  const body = rows.map(r => `<tr data-d="${jrEsc(r.d)}"><td>${jrEsc(r.d)}</td>${risk(r)}${['spx', 'xsp', 'spy'].map(s => ['1400', '1555', '1600'].map((t, i) =>
-      `<td style="${i ? '' : 'border-left:2px solid var(--border2);'}${s !== 'spy' && t !== '1400' ? `color:${xspColor(jrNum(r[`${s}_${t}`]), jrNum(r[`${s}_short`]), s) || 'inherit'};` : ''}"${s === 'xsp' && r.note ? ` title="${jrEsc(r.note)}"` : ''}>${price(r[`${s}_${t}`])}${s === 'xsp' && /calculated/.test(r.note || '') ? '*' : ''}</td>`).join('')).join('')}${spread(r, 'xsp')}${spread(r, 'spx')}</tr>`).join('');
+  // STEP 145: the day's 7 snapshots under its row
+  const mark = v => v == null ? '—' : Number(v).toFixed(2);
+  const dist = (q, kind) => { const d = jrNum(q[kind + '_dist']); return `<td style="color:${xspDistColor(d, kind) || 'inherit'};" title="${d == null ? '' : (d > 0 ? '+' : '') + d.toFixed(2) + ' from the short strike'}">${price(q[kind])}</td>`; };
+  const quarterRows = d => `<tr class="xsp-q" data-q="${jrEsc(d)}"><td colspan="23"><table class="jr-tbl" style="width:auto;margin:2px 0 6px 18px;"><thead><tr><th>Time</th><th>SPX</th><th>XSP</th><th>SPY</th><th>XSP spread mark</th><th>SPX spread mark</th></tr></thead><tbody>${XSP_SLOTS.map(t => {
+    const q = (XSP.quarter[d] || {})[t];
+    return q ? `<tr data-t="${t}"><td>${t}</td>${dist(q, 'spx')}${dist(q, 'xsp')}<td>${price(q.spy)}</td><td>${mark(q.xsp_mark)}</td><td>${mark(q.spx_mark)}</td></tr>` : `<tr data-t="${t}"><td>${t}</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>`;
+  }).join('')}</tbody></table></td></tr>`;
+  const body = rows.map(r => `<tr data-d="${jrEsc(r.d)}"><td>${jrEsc(r.d)}<br><button type="button" class="jr-btn sm xsp-qbtn" aria-expanded="${!!XSP.open[r.d]}" onclick="xspQuarter('${jrEsc(r.d)}')" style="padding:0 6px;font-size:10.5px;white-space:nowrap;">${XSP.open[r.d] ? '▾' : '▸'} 15 min</button></td>${risk(r)}${['spx', 'xsp', 'spy'].map(s => ['1400', '1555', '1600'].map((t, i) =>
+      `<td style="${i ? '' : 'border-left:2px solid var(--border2);'}${s !== 'spy' && t !== '1400' ? `color:${xspColor(jrNum(r[`${s}_${t}`]), jrNum(r[`${s}_short`]), s) || 'inherit'};` : ''}"${s === 'xsp' && r.note ? ` title="${jrEsc(r.note)}"` : ''}>${price(r[`${s}_${t}`])}${s === 'xsp' && /calculated/.test(r.note || '') ? '*' : ''}</td>`).join('')).join('')}${spread(r, 'xsp')}${spread(r, 'spx')}</tr>${XSP.open[r.d] ? quarterRows(r.d) : ''}`).join('');
   const group = name => ['2:00', '3:55', '4:00'].map((t, i) => `<th${i ? '' : ' style="border-left:2px solid var(--border2);"'}>${name} ${t}</th>`).join('');
   const note = '<div style="font-weight:400;text-transform:none;font-size:9px;color:var(--text3);">Yahoo, may be ~15 min delayed</div>';
   const cols = name => `<th style="border-left:2px solid var(--border2);">${name} spread</th><th>${name} spread 2:00 (bid / ask / mark)${note}</th><th>${name} spread 3:55 (bid / ask / mark)${note}</th><th>${name} status 3:55 / 4:00</th><th>${name} entry</th><th>${name} P&L 3:55 / 4:00</th>`;
@@ -22523,6 +22537,7 @@ function xspRender() {
     <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;"><table class="jr-tbl" id="xsp-table"><thead><tr><th>Date</th><th>Risk 2 PM <button type="button" id="xsp-legend-btn" class="jr-btn sm" aria-label="What the lights mean" aria-expanded="${XSP.legend}" onclick="xspLegend()" style="padding:0 5px;">ⓘ</button></th>${group('SPX')}${group('XSP')}${group('SPY')}${cols('XSP')}${cols('SPX')}</tr></thead><tbody>${body}</tbody></table></div>
     ${rows.some(r => /calculated/.test(r.note || '')) ? '<div style="font-size:11px;color:var(--text3);margin-top:6px;">* XSP calculated from SPX ÷ 10</div>' : ''}`;
 }
+function xspQuarter(d) { XSP.open[d] = !XSP.open[d]; xspRender(); }
 function xspLegend() { XSP.legend = !XSP.legend; xspRender(); }
 // a typed strike keeps the spread its fixed width, so the other strike follows it
 async function xspEdit(el) {
