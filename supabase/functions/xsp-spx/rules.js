@@ -18,3 +18,14 @@ export function alertText({ xsp, spx, spy, xspFromSpx }) {
   const a = xspStrikes(xsp), b = spxStrikes(spx);
   return `XSP/SPX 2:00 PM — XSP ${price2(xsp)} → ${a.long} / ${a.short} · SPX ${price2(spx)} → ${b.long} / ${b.short} · SPY ${price2(spy)}${xspFromSpx ? ' (XSP calculated from SPX)' : ''}`;
 }
+
+const round2 = v => Math.round(v * 100) / 100;
+const quoted = leg => leg && Number.isFinite(leg.bid) && Number.isFinite(leg.ask) && leg.ask > 0;   // 0 / 0 = no live market
+
+// STEP 141: bull call debit spread = buy the long call, sell the short call.
+//   ask = what it costs to buy now = long ask − short bid;  bid = what it sells for = long bid − short ask;  mark = their average
+export function spreadQuote(long, short) {
+  if (!quoted(long) || !quoted(short)) return null;
+  const bid = round2(long.bid - short.ask), ask = round2(long.ask - short.bid);
+  return { bid, ask, mark: round2((bid + ask) / 2) };
+}

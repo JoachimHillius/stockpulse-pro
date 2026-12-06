@@ -22456,6 +22456,13 @@ function xspResult(price, long, short, entry) {
   const status = price >= short ? 'FULL' : price <= long ? 'WORTHLESS' : 'PARTIAL';
   return { value, status, pnl: entry == null ? null : Math.round((value - entry) * 10000) / 100 };
 }
+// STEP 141: colour of a 3:55 / 4:00 price from its distance to the short strike (one strike = XSP 1, SPX 5):
+// below it red · exactly on it no colour · up to one strike above orange · more than one strike above green
+function xspColor(price, short, kind) {
+  if (price == null || short == null) return '';
+  const distance = Math.round((price - short) * 100) / 100;
+  return distance < 0 ? 'var(--red)' : distance === 0 ? '' : distance <= XSP_WIDTH[kind] ? '#ff9f43' : 'var(--green)';
+}
 function xspTotals(rows, kind) {
   const at = time => {
     const t = { FULL: 0, PARTIAL: 0, WORTHLESS: 0, pnl: 0, entries: 0 };
@@ -22490,17 +22497,20 @@ function xspRender() {
     const one = (time, label) => `${label}: <span class="jr-pos">${t[time].FULL} FULL</span> / <span class="jr-amb">${t[time].PARTIAL} PARTIAL</span> / <span class="jr-neg">${t[time].WORTHLESS} WORTHLESS</span> · P&L ${t[time].entries ? money(t[time].pnl) : '—'}`;
     return `<div><b>${kind.toUpperCase()}</b> — ${one(1555, '3:55')} &nbsp;|&nbsp; ${one(1600, '4:00')}</div>`;
   };
+  const quote = (r, kind, slot) => { const q = ['bid', 'ask', 'mark'].map(k => r[`${kind}_sp_${slot}_${k}`]);
+    return `<td title="Yahoo, may be ~15 min delayed">${q.some(v => v == null) ? '—' : q.map(v => Number(v).toFixed(2)).join(' / ')}</td>`; };
   const spread = (r, kind) => {
     const a = xspResult(jrNum(r[kind + '_1555']), jrNum(r[kind + '_long']), jrNum(r[kind + '_short']), jrNum(r[kind + '_entry']));
     const b = xspResult(jrNum(r[kind + '_1600']), jrNum(r[kind + '_long']), jrNum(r[kind + '_short']), jrNum(r[kind + '_entry']));
     const name = kind.toUpperCase(), w = kind === 'spx' ? 60 : 48;
     return `<td style="border-left:2px solid var(--border2);">${input(r, kind + '_long', name + ' long strike', w)} / ${input(r, kind + '_short', name + ' short strike', w)}</td>`
-      + `<td>${tag(a.status)} / ${tag(b.status)}</td><td>${input(r, kind + '_entry', name + ' entry', 56)}</td><td>${money(a.pnl)} / ${money(b.pnl)}</td>`;
+      + quote(r, kind, '1400') + quote(r, kind, '1555') + `<td>${tag(a.status)} / ${tag(b.status)}</td><td>${input(r, kind + '_entry', name + ' entry', 56)}</td><td>${money(a.pnl)} / ${money(b.pnl)}</td>`;
   };
   const body = rows.map(r => `<tr data-d="${jrEsc(r.d)}"><td>${jrEsc(r.d)}</td>${['spx', 'xsp', 'spy'].map(s => ['1400', '1555', '1600'].map((t, i) =>
-      `<td${i ? '' : ' style="border-left:2px solid var(--border2);"'}${s === 'xsp' && r.note ? ` title="${jrEsc(r.note)}"` : ''}>${price(r[`${s}_${t}`])}${s === 'xsp' && /calculated/.test(r.note || '') ? '*' : ''}</td>`).join('')).join('')}${spread(r, 'xsp')}${spread(r, 'spx')}</tr>`).join('');
+      `<td style="${i ? '' : 'border-left:2px solid var(--border2);'}${s !== 'spy' && t !== '1400' ? `color:${xspColor(jrNum(r[`${s}_${t}`]), jrNum(r[`${s}_short`]), s) || 'inherit'};` : ''}"${s === 'xsp' && r.note ? ` title="${jrEsc(r.note)}"` : ''}>${price(r[`${s}_${t}`])}${s === 'xsp' && /calculated/.test(r.note || '') ? '*' : ''}</td>`).join('')).join('')}${spread(r, 'xsp')}${spread(r, 'spx')}</tr>`).join('');
   const group = name => ['2:00', '3:55', '4:00'].map((t, i) => `<th${i ? '' : ' style="border-left:2px solid var(--border2);"'}>${name} ${t}</th>`).join('');
-  const cols = name => `<th style="border-left:2px solid var(--border2);">${name} spread</th><th>${name} status 3:55 / 4:00</th><th>${name} entry</th><th>${name} P&L 3:55 / 4:00</th>`;
+  const note = '<div style="font-weight:400;text-transform:none;font-size:9px;color:var(--text3);">Yahoo, may be ~15 min delayed</div>';
+  const cols = name => `<th style="border-left:2px solid var(--border2);">${name} spread</th><th>${name} spread 2:00 (bid / ask / mark)${note}</th><th>${name} spread 3:55 (bid / ask / mark)${note}</th><th>${name} status 3:55 / 4:00</th><th>${name} entry</th><th>${name} P&L 3:55 / 4:00</th>`;
   page.innerHTML = `${XSP.error ? `<div class="jr-neg" style="margin-bottom:10px;">${jrEsc(XSP.error)}</div>` : ''}
     <div id="xsp-totals" style="font-size:12px;line-height:1.9;margin-bottom:10px;"><div><b>${rows.length}</b> days</div>${total('xsp')}${total('spx')}</div>
     <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;"><table class="jr-tbl" id="xsp-table"><thead><tr><th>Date</th>${group('SPX')}${group('XSP')}${group('SPY')}${cols('XSP')}${cols('SPX')}</tr></thead><tbody>${body}</tbody></table></div>
