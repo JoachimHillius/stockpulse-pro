@@ -1,4 +1,4 @@
--- NOT APPLIED YET — run once in the Supabase SQL Editor. (STEP 145)
+-- ALREADY APPLIED — do not run again. (STEP 145: run in the Supabase SQL Editor.)
 -- STEP 145: XSP/SPX 15-minute snapshots 2:15 … 3:45 PM ET (one row per day and slot), saved by the xsp-spx function (mode "quarter").
 create table if not exists public.xsp_spx_15min (
   user_id uuid not null default public.sp_owner(),
