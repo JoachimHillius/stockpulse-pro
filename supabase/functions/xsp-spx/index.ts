@@ -193,7 +193,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (body.mode === 'risk') {   // one-off: scores the days that are stored without a risk score (the 60 days Yahoo's 5-minute bars still hold)
-      const [s, vix] = await Promise.all([loadAll('60d'), loadVix('60d')]);
+      // only SPX and VIX are needed (XSP/SPY prices come from the stored row); loading all three hit the function's compute limit
+      const [spx, vix] = await Promise.all([load('spx', '60d'), loadVix('60d')]);
+      const s = { spx } as unknown as Series;
       const { data: stored, error } = await supa.from(TABLE).select('*').eq('user_id', owner).is('risk_score', null).limit(1000);
       if (error) throw new Error(error.message);
       let filled = 0;
