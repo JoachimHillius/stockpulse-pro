@@ -12,11 +12,43 @@ export function spxStrikes(price) {   // strikes $5 apart: long = base − 30 (6
   return { long, short: long + 5 };
 }
 
+// ===== STEP 151: event days are red =====
+// Dates and times (ET) copied ONLY from the official calendars, read on 2026-12-06:
+//   Fed decisions = 2nd day of each FOMC meeting, and FOMC minutes releases: https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+//   CPI releases: https://www.bls.gov/schedule/news_release/cpi.htm and https://www.bls.gov/schedule/2026/home.htm
+// Not on those pages yet, so NOT listed: FOMC minutes of the 2027 meetings (2027-02 … 2027-06). 2026-12-30 minutes was given by the user.
+// Covers 2026-09-01 (the backfilled days) through 2027-06-30. Add the next ones here when the calendars publish them.
+export const EVENTS = [
+  { d: '2026-09-11', time: '8:30 AM', name: 'CPI' },
+  { d: '2026-09-16', time: '2:00 PM', name: 'Fed decision' },
+  { d: '2026-10-07', time: '2:00 PM', name: 'FOMC minutes' },
+  { d: '2026-10-14', time: '8:30 AM', name: 'CPI' },
+  { d: '2026-10-28', time: '2:00 PM', name: 'Fed decision' },
+  { d: '2026-11-10', time: '8:30 AM', name: 'CPI' },
+  { d: '2026-11-18', time: '2:00 PM', name: 'FOMC minutes' },
+  { d: '2026-12-09', time: '2:00 PM', name: 'Fed decision' },
+  { d: '2026-12-10', time: '8:30 AM', name: 'CPI' },
+  { d: '2026-12-30', time: '2:00 PM', name: 'FOMC minutes' },
+  { d: '2027-01-13', time: '8:30 AM', name: 'CPI' },
+  { d: '2027-01-27', time: '2:00 PM', name: 'Fed decision' },
+  { d: '2027-02-11', time: '8:30 AM', name: 'CPI' },
+  { d: '2027-03-10', time: '8:30 AM', name: 'CPI' },
+  { d: '2027-03-17', time: '2:00 PM', name: 'Fed decision' },
+  { d: '2027-04-13', time: '8:30 AM', name: 'CPI' },
+  { d: '2027-04-28', time: '2:00 PM', name: 'Fed decision' },
+  { d: '2027-05-12', time: '8:30 AM', name: 'CPI' },
+  { d: '2027-06-09', time: '2:00 PM', name: 'Fed decision' },
+  { d: '2027-06-10', time: '8:30 AM', name: 'CPI' },
+];
+export const eventOn = d => EVENTS.find(e => e.d === d) || null;
+export const eventNote = event => `${event.name} today ${event.time}`;   // "Fed decision today 2:00 PM"
+const eventWarning = event => (event ? `⚠ ${eventNote(event)} — too risky to trade\n` : '');
+
 const price2 = v => (v == null ? '—' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
-export function alertText({ xsp, spx, spy, xspFromSpx }) {
+export function alertText({ xsp, spx, spy, xspFromSpx, event }) {
   const a = xspStrikes(xsp), b = spxStrikes(spx);
-  return `XSP/SPX 2:00 PM — XSP ${price2(xsp)} → ${a.long} / ${a.short} · SPX ${price2(spx)} → ${b.long} / ${b.short} · SPY ${price2(spy)}${xspFromSpx ? ' (XSP calculated from SPX)' : ''}`;
+  return `${eventWarning(event)}XSP/SPX 2:00 PM — XSP ${price2(xsp)} → ${a.long} / ${a.short} · SPX ${price2(spx)} → ${b.long} / ${b.short} · SPY ${price2(spy)}${xspFromSpx ? ' (XSP calculated from SPX)' : ''}`;
 }
 
 const round2 = v => Math.round(v * 100) / 100;
@@ -116,12 +148,15 @@ export function riskReason(i, parts) {
   return weak.map(([key]) => words[key]()).join(', ');
 }
 
-export function riskResult(inputs) {
+// On an event day (STEP 151) the light is forced red; the calculated score is kept and the reason starts with the event.
+export const eventReason = (event, score) => `${eventNote(event)} — 🔴 (score ${score})`;
+export function riskResult(inputs, date) {
   const i = riskInputs(inputs);
   if (!i) return null;
   const parts = riskParts(i);
   const score = Math.round(Object.values(parts).reduce((a, b) => a + b, 0));
-  return { inputs: i, score, light: riskLight(score), reason: riskReason(i, parts) };
+  const event = date ? eventOn(date) : null;
+  return { inputs: i, score, light: event ? 'red' : riskLight(score), reason: event ? eventReason(event, score) : riskReason(i, parts) };
 }
 
 // ===== STEP 145: 15-minute updates between 2:00 and 4:00 PM ET =====
@@ -148,12 +183,12 @@ const strikeText = v => String(v);
 
 // "XSP/SPX 2:30 PM — XSP 748.20 · 🟢 +2.20 over 746 · SPX 7,512.40 · 🟢 +37.40 over 7475 · spread mark XSP 0.97 / SPX 4.85"
 // marks missing → that part (or the whole "spread mark" part) is left out
-export function quarterText({ slot, xsp, xspShort, spx, spxShort, xspMark, spxMark }) {
+export function quarterText({ slot, xsp, xspShort, spx, spxShort, xspMark, spxMark, event }) {
   const leg = (name, price, short, kind) => {
     const info = distanceInfo(price, short, kind);
     const side = !info ? '' : info.distance < 0 ? ` · ${DOT[info.color]} −${money(-info.distance)} under ${strikeText(short)}` : info.distance === 0 ? ` · ${DOT[info.color]} 0.00 on ${strikeText(short)}` : ` · ${DOT[info.color]} +${money(info.distance)} over ${strikeText(short)}`;
     return `${name} ${money(price)}${side}`;
   };
   const marks = [['XSP', xspMark], ['SPX', spxMark]].filter(([, v]) => Number.isFinite(v)).map(([name, v]) => `${name} ${money(v)}`);
-  return `XSP/SPX ${slotLabel(slot)} — ${leg('XSP', xsp, xspShort, 'xsp')} · ${leg('SPX', spx, spxShort, 'spx')}${marks.length ? ` · spread mark ${marks.join(' / ')}` : ''}`;
+  return `${eventWarning(event)}XSP/SPX ${slotLabel(slot)} — ${leg('XSP', xsp, xspShort, 'xsp')} · ${leg('SPX', spx, spxShort, 'spx')}${marks.length ? ` · spread mark ${marks.join(' / ')}` : ''}`;
 }

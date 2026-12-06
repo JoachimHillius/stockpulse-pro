@@ -96,6 +96,12 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   const legend = await text('#xsp-legend');
   ok(await page.locator('#xsp-legend').isVisible() && ['🟢 steady or rising, spreads almost always finished full', '🟡 mostly calm, likely holds', '🟠 choppy or VIX rising — trade smaller or skip', '🔴 big drops, VIX jumping — too risky today', 'Do not pay more than $4.25 (SPX) or $0.86 (XSP).'].every(l => legend.includes(l)), `${tag}: ⓘ legend shows the four lights and the price limits`);
   await page.locator('#xsp-legend-btn').click();
+  // STEP 151: banner on the event day itself (the test clock says Wed 2026-12-09, the Fed decision) and the note on an event row
+  ok((await text('#xsp-event-banner')) === '⚠ Fed decision today 2:00 PM — light set to red', `${tag}: banner above the table on the day itself`);
+  await page.evaluate(() => { XSP.rows.push({ d: '2026-09-16', risk_score: 82, risk_light: 'red', risk_reason: 'Fed decision today 2:00 PM — 🔴 (score 82)' }, { d: '2026-09-17', risk_score: 82, risk_light: 'green', risk_reason: 'calm and steady' }); xspRender(); });
+  const evCell = d => page.locator(`#xsp-table tbody tr[data-d="${d}"] td.xsp-risk`);
+  ok((await evCell('2026-09-16').innerText()).replace(/\s+/g, ' ') === '🔴 82 ⚠ Fed decision' && (await evCell('2026-09-16').getAttribute('title')) === '⚠ Fed decision today 2:00 PM — light set to red' && (await evCell('2026-09-17').innerText()) === '🟢 82' && (await evCell('2026-09-17').getAttribute('title')) === '🟢 82 — calm and steady', `${tag}: event row shows the red light, its score and the note; a normal row is unchanged`);
+  await page.evaluate(() => { XSP.rows = XSP.rows.filter(r => r.d >= '2026-12-01'); xspRender(); });
   // STEP 145: "▸ 15 min" opens that day's 7 snapshots under its row
   const quarter = page.locator('tr.xsp-q[data-q="2026-12-08"]');
   ok((await quarter.count()) === 0 && (await page.locator('#xsp-table tbody tr[data-d="2026-12-08"] .xsp-qbtn').innerText()).includes('▸ 15 min'), `${tag}: 15 min list closed at first`);

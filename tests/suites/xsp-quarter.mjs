@@ -1,6 +1,7 @@
 // STEP 145: the 15-minute updates — slot check, distance / colour math, message text, and the function itself (stub database, fake Yahoo, no Telegram).
 import { register } from 'node:module';
-import { slotAt, slotLabel, distanceInfo, quarterText, QUARTER_SLOTS } from '../../supabase/functions/xsp-spx/rules.js';
+import fs from 'node:fs';
+import { slotAt, slotLabel, distanceInfo, quarterText, alertText, riskResult, EVENTS, eventOn, QUARTER_SLOTS } from '../../supabase/functions/xsp-spx/rules.js';
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 
 // ---- slots
@@ -22,12 +23,29 @@ ok(quarterText(base) === 'XSP/SPX 2:30 PM — XSP 748.20 · 🟢 +2.20 over 746 
 ok(quarterText({ ...base, spxMark: 4.85 }).endsWith('· spread mark SPX 4.85') && quarterText({ ...base, xspMark: 0.97 }).endsWith('· spread mark XSP 0.97'), 'message with one mark names only that one');
 ok(quarterText({ ...base, slot: '15:45', xsp: 745.5, spx: 7475, xspMark: 0, spxMark: 0.1 }) === 'XSP/SPX 3:45 PM — XSP 745.50 · 🔴 −0.50 under 746 · SPX 7,475.00 · ⚪ 0.00 on 7475 · spread mark XSP 0.00 / SPX 0.10', 'message: red below, white on the strike, a 0.00 mark is still a mark');
 
+// ---- STEP 151: event days (made-up bars; the dates are the real calendar entries)
+const must = [['2026-09-16', 'Fed decision', '2:00 PM'], ['2026-10-28', 'Fed decision', '2:00 PM'], ['2026-12-09', 'Fed decision', '2:00 PM'], ['2026-12-10', 'CPI', '8:30 AM'], ['2026-12-30', 'FOMC minutes', '2:00 PM'], ['2027-01-13', 'CPI', '8:30 AM'], ['2027-01-27', 'Fed decision', '2:00 PM']];
+ok(must.every(([d, name, time]) => eventOn(d)?.name === name && eventOn(d)?.time === time) && eventOn('2026-12-08') === null, 'event list holds the required dates; a normal day has none');
+ok(EVENTS.every((e, i) => /^\d{4}-\d\d-\d\d$/.test(e.d) && (!i || EVENTS[i - 1].d <= e.d)) && EVENTS[0].d >= '2026-09-01' && EVENTS.at(-1).d <= '2027-06-30', 'event list is dated, in order, 2026-09-01 … 2027-06-30');
+const htmlEvents = [...fs.readFileSync(new URL('../../index.html', import.meta.url), 'utf8').match(/const XSP_EVENTS = \[([\s\S]*?)\];\n/)[1].matchAll(/\['([\d-]+)', '([^']+)', '([^']+)'\]/g)].map(m => `${m[1]}|${m[2]}|${m[3]}`);
+ok(JSON.stringify(htmlEvents) === JSON.stringify(EVENTS.map(e => `${e.d}|${e.time}|${e.name}`)), 'the tab\'s copy of the event list equals the function\'s');
+const dayPath = Array.from({ length: 48 }, (_, i) => 7500 + i * 0.5);
+const riskDay = { bars: dayPath.map((c, i) => { const o = i ? dayPath[i - 1] : dayPath[0]; return { o, h: Math.max(o, c) + 1, l: Math.min(o, c) - 1, c }; }), price14: 7524, vix10: 16, vix14: 15.5, spxShort: 7440, xspShort: 744, xspPrice14: 752.4 };
+const normal = riskResult(riskDay, '2026-12-08'), eventDay = riskResult(riskDay, '2026-12-09'), noDate = riskResult(riskDay);
+ok(normal.light === 'green' && noDate.light === 'green' && normal.reason === 'calm and steady' && normal.score === noDate.score, `normal day unchanged: ${normal.light} ${normal.score} "${normal.reason}"`);
+ok(eventDay.light === 'red' && eventDay.score === normal.score && eventDay.reason === `Fed decision today 2:00 PM — 🔴 (score ${normal.score})`, `event day: forced red, same score, reason "${eventDay.reason}"`);
+const fedEvent = eventOn('2026-12-09');
+ok(alertText({ xsp: 750.6, spx: 7500, spy: 748.9, event: fedEvent }) === '⚠ Fed decision today 2:00 PM — too risky to trade\nXSP/SPX 2:00 PM — XSP 750.60 → 745 / 746 · SPX 7,500.00 → 7470 / 7475 · SPY 748.90', '2 PM alert gets the warning as its first line');
+ok(alertText({ xsp: 750.6, spx: 7500, spy: 748.9 }).startsWith('XSP/SPX 2:00 PM') && alertText({ xsp: 750.6, spx: 7500, spy: 748.9, event: eventOn('2026-12-10') }).startsWith('⚠ CPI today 8:30 AM — too risky to trade\n'), 'normal-day alert unchanged; CPI wording');
+ok(quarterText({ ...base, event: fedEvent }).startsWith('⚠ Fed decision today 2:00 PM — too risky to trade\nXSP/SPX 2:30 PM — ') && quarterText(base).startsWith('XSP/SPX 2:30 PM'), '15-minute message: warning first line on an event day only');
+
 // ---- the function: stub database + fake Yahoo (day 2026-12-09, a Wednesday)
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, n) { if (s.startsWith('npm:@supabase')) return { url: ${JSON.stringify(new URL('../lib/stub-supabase.mjs', import.meta.url).href)}, shortCircuit: true }; return n(s, c); }`));
 const { DB } = await import('../lib/stub-supabase.mjs');
 let handler; const sentToFunction = [];
 globalThis.Deno = { serve: h => { handler = h; }, env: { get: k => k === 'SUPABASE_URL' ? 'http://stub.invalid' : 'x' } };
-const DAY = '2026-12-09', unix = hhmm => Date.parse(`${DAY}T${hhmm}:00-05:00`) / 1000;
+const DAY = '2026-12-08'; let barDay = DAY;   // the day the fake Yahoo bars are for
+const unix = hhmm => Date.parse(`${barDay}T${hhmm}:00-05:00`) / 1000;
 let optionsAvailable = true;
 globalThis.fetch = async (url, init) => {
   url = String(url);
@@ -69,6 +87,15 @@ ok(result.status === 'recorded_and_sent' && stored.xsp_mark == null && stored.sp
 optionsAvailable = true; at(`${DAY}T19:47:00Z`); await call();
 ok(DB.tables.xsp_spx_15min[0].spx_mark === 4.85 && DB.tables.telegram_outbox.length === 1, 'the retry fills a quote that was missing, still no second message');
 
+reset(); DB.tables.xsp_spx_days[0].d = '2026-12-09'; barDay = '2026-12-09'; at('2026-12-09T19:30:00Z');
+await call(); barDay = DAY;
+ok(DB.tables.telegram_outbox[0]?.text.startsWith('⚠ Fed decision today 2:00 PM — too risky to trade\nXSP/SPX 2:30 PM — '), '15-minute update on the Fed day carries the warning (function)');
+reset(); at(`${DAY}T19:30:00Z`); await call();
+ok(!DB.tables.telegram_outbox[0].text.includes('⚠'), 'normal day: no warning (function)');
+// one-off: stored past event days turn red, keeping their score; other days stay as they are
+reset(); DB.tables.xsp_spx_days = [{ user_id: 'owner-test', d: '2026-09-16', risk_score: 82, risk_light: 'green', risk_reason: 'calm and steady' }, { user_id: 'owner-test', d: '2026-09-17', risk_score: 90, risk_light: 'green', risk_reason: 'calm and steady' }, { user_id: 'owner-test', d: '2026-10-14', risk_score: null }];
+const fixed = await (await handler(new Request('http://x', { method: 'POST', body: JSON.stringify({ mode: 'event_lights' }) }))).json(), [fed, other, noScore] = DB.tables.xsp_spx_days;
+ok(fixed.changed.join() === '2026-09-16' && fed.risk_light === 'red' && fed.risk_score === 82 && fed.risk_reason === 'Fed decision today 2:00 PM — 🔴 (score 82)' && other.risk_light === 'green' && other.risk_reason === 'calm and steady' && noScore.risk_light === undefined, 'past event day turned red with its score kept; a normal day and a day without a score untouched');
 reset(); at(`${DAY}T19:20:00Z`);
 ok((await call()).status === 'outside_window' && !DB.tables.xsp_spx_15min.length && !DB.tables.telegram_outbox.length, '14:20 → nothing');
 reset(); DB.tables.xsp_spx_days = []; at(`${DAY}T19:15:00Z`);

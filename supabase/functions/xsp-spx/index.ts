@@ -7,11 +7,12 @@
 //  2 PM risk score (STEP 142): from the 10:00–14:00 SPX and ^VIX 5-minute bars, saved with the 2:00 row; rules.js holds the math.
 //  mode "backfill": every trading day Yahoo's 5-minute data still holds. Never overwrites an existing row.
 //  mode "quarter" (STEP 145): the 15-minute snapshots 2:15 … 3:45 PM into xsp_spx_15min + one Telegram message each.
+//  mode "event_lights" (STEP 151): sets the stored light of past event days to red.
 //  mode "risk": fills the risk score of stored days that have none.
 // Strikes, entries and notes the user typed are never overwritten.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
-import { alertText, quarterText, riskResult, slotAt, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
+import { alertText, eventOn, eventReason, quarterText, riskResult, slotAt, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
 import { yahooSession, YAHOO_UA } from '../_shared/yahoo.ts';
 
 const TABLE = 'xsp_spx_days';
@@ -71,7 +72,7 @@ function riskColumns(s: Series, vix: Record<string, Record<string, Bar>>, d: str
   if (!day?.['14:00']?.o || bars.some(b => !b || b.o == null || b.h == null || b.l == null || b.c == null)) return null;
   const result = riskResult({ bars: bars.map(b => ({ o: b!.o, h: b!.h, l: b!.l, c: b!.c })), price14: day['14:00'].o,
     vix10: vix[d]?.['10:00']?.o ?? null, vix14: vix[d]?.['14:00']?.o ?? null,
-    spxShort: strikes.spx_short, xspShort: strikes.xsp_short, xspPrice14: strikes.xsp_1400 });
+    spxShort: strikes.spx_short, xspShort: strikes.xsp_short, xspPrice14: strikes.xsp_1400 }, d);
   if (!result) return null;
   const i = result.inputs, n = (v: number | null) => (v == null ? null : Math.round(v * 10000) / 10000);
   return { risk_trend_pct: n(i.trend_pct), risk_up_share: n(i.up_share), risk_r2: n(i.r2), risk_chop_ratio: n(i.chop_ratio), risk_wick_pct: n(i.wick_pct),
@@ -185,7 +186,7 @@ async function recordQuarter(supa: any, owner: string, today: string, slot: stri
     if (Object.keys(fill).length) await supa.from(QUARTER_TABLE).update(fill).eq('user_id', owner).eq('d', today).eq('t', slot);
     return 'already_recorded';
   }
-  const text = quarterText({ slot, xsp, xspShort, spx, spxShort, xspMark: quotes.xsp?.mark, spxMark: quotes.spx?.mark });
+  const text = quarterText({ slot, xsp, xspShort, spx, spxShort, xspMark: quotes.xsp?.mark, spxMark: quotes.spx?.mark, event: eventOn(today) });
   const { error: outboxError } = await supa.from('telegram_outbox').insert({ text });
   if (outboxError) {   // not queued: remove the row so the next try sends it
     await supa.from(QUARTER_TABLE).delete().eq('user_id', owner).eq('d', today).eq('t', slot);
@@ -248,6 +249,20 @@ Deno.serve(async (req: Request) => {
       return Response.json({ status: 'ok', days: rows.length, added: added.length, from: rows[0]?.d, to: rows.at(-1)?.d });
     }
 
+    if (body.mode === 'event_lights') {   // one-off (STEP 151): stored days that fall on an event date → light red + the event as the reason; the score stays
+      const { data: stored, error } = await supa.from(TABLE).select('d, risk_score').eq('user_id', owner).limit(1000);
+      if (error) throw new Error(error.message);
+      const changed: string[] = [];
+      for (const row of stored || []) {
+        const event = eventOn(row.d);
+        if (!event || row.risk_score == null) continue;
+        const { error: updateError } = await supa.from(TABLE).update({ risk_light: 'red', risk_reason: eventReason(event, row.risk_score), updated_at: new Date().toISOString() }).eq('user_id', owner).eq('d', row.d);
+        if (updateError) throw new Error(updateError.message);
+        changed.push(row.d);
+      }
+      return Response.json({ status: 'ok', changed });
+    }
+
     if (body.mode === 'risk') {   // one-off: scores the days that are stored without a risk score (the 60 days Yahoo's 5-minute bars still hold)
       // only SPX and VIX are needed (XSP/SPY prices come from the stored row); loading all three hit the function's compute limit
       const [spx, vix] = await Promise.all([load('spx', '60d'), loadVix('60d')]);
@@ -283,7 +298,7 @@ Deno.serve(async (req: Request) => {
         } catch (e) { console.error('[xsp-spx] risk', String(e).slice(0, 120)); return 'risk_error'; }
       };
       if (!added.length) return Response.json({ status: 'already_recorded', risk: await riskNow(), quotes: await recordQuotes(supa, owner, today, '1400') });   // so the alert goes out once
-      const text = alertText({ xsp: prices.xsp_1400!, spx: prices.spx_1400, spy: prices.spy_1400!, xspFromSpx: calculated });
+      const text = alertText({ xsp: prices.xsp_1400!, spx: prices.spx_1400, spy: prices.spy_1400!, xspFromSpx: calculated, event: eventOn(today) });
       const { error } = await supa.from('telegram_outbox').insert({ text });
       if (error) throw new Error('outbox: ' + error.message);
       const sent = await fetch(url + '/functions/v1/telegram-outbox', { method: 'POST',
