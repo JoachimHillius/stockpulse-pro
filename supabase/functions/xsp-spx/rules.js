@@ -42,7 +42,9 @@ export const EVENTS = [
 ];
 export const eventOn = d => EVENTS.find(e => e.d === d) || null;
 export const eventNote = event => `${event.name} today ${event.time}`;   // "Fed decision today 2:00 PM"
-const eventWarning = event => (event ? `⚠ ${eventNote(event)} — too risky to trade\n` : '');
+// STEP 152: a Fed decision forces red ("too risky to trade"); CPI and FOMC minutes force at least orange ("trade smaller or skip")
+export const eventLevel = event => (event.name === 'Fed decision' ? 'red' : 'orange');
+const eventWarning = event => (event ? `⚠ ${eventNote(event)} — ${eventLevel(event) === 'red' ? 'too risky to trade' : 'trade smaller or skip'}\n` : '');
 
 const price2 = v => (v == null ? '—' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
@@ -148,15 +150,20 @@ export function riskReason(i, parts) {
   return weak.map(([key]) => words[key]()).join(', ');
 }
 
-// On an event day (STEP 151) the light is forced red; the calculated score is kept and the reason starts with the event.
-export const eventReason = (event, score) => `${eventNote(event)} — 🔴 (score ${score})`;
+// On an event day (STEP 151/152) the light is forced (Fed decision red, CPI / minutes at least orange); the calculated score is kept and the reason starts with the event.
+// light and reason of an event day from the calculated light: red stays red, otherwise the event's own level
+export function eventResult(event, score, calculatedLight) {
+  const light = eventLevel(event) === 'red' || calculatedLight === 'red' ? 'red' : 'orange';
+  return { light, reason: `${eventNote(event)} — ${RISK_ICON[light]} (score ${score})` };
+}
 export function riskResult(inputs, date) {
   const i = riskInputs(inputs);
   if (!i) return null;
   const parts = riskParts(i);
   const score = Math.round(Object.values(parts).reduce((a, b) => a + b, 0));
   const event = date ? eventOn(date) : null;
-  return { inputs: i, score, light: event ? 'red' : riskLight(score), reason: event ? eventReason(event, score) : riskReason(i, parts) };
+  const calculated = riskLight(score), forced = event ? eventResult(event, score, calculated) : null;
+  return { inputs: i, score, light: forced ? forced.light : calculated, reason: forced ? forced.reason : riskReason(i, parts) };
 }
 
 // ===== STEP 145: 15-minute updates between 2:00 and 4:00 PM ET =====

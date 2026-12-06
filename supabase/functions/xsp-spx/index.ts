@@ -12,7 +12,7 @@
 // Strikes, entries and notes the user typed are never overwritten.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
-import { alertText, eventOn, eventReason, quarterText, riskResult, slotAt, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
+import { alertText, eventOn, eventResult, quarterText, riskLight, riskResult, slotAt, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
 import { yahooSession, YAHOO_UA } from '../_shared/yahoo.ts';
 
 const TABLE = 'xsp_spx_days';
@@ -249,16 +249,18 @@ Deno.serve(async (req: Request) => {
       return Response.json({ status: 'ok', days: rows.length, added: added.length, from: rows[0]?.d, to: rows.at(-1)?.d });
     }
 
-    if (body.mode === 'event_lights') {   // one-off (STEP 151): stored days that fall on an event date → light red + the event as the reason; the score stays
+    if (body.mode === 'event_lights') {   // one-off (STEP 151): stored days that fall on an event date → the forced light + the event as the reason; the score stays
       const { data: stored, error } = await supa.from(TABLE).select('d, risk_score').eq('user_id', owner).limit(1000);
       if (error) throw new Error(error.message);
-      const changed: string[] = [];
+      const changed: Record<string, string> = {};
       for (const row of stored || []) {
         const event = eventOn(row.d);
         if (!event || row.risk_score == null) continue;
-        const { error: updateError } = await supa.from(TABLE).update({ risk_light: 'red', risk_reason: eventReason(event, row.risk_score), updated_at: new Date().toISOString() }).eq('user_id', owner).eq('d', row.d);
+        // the score decides the calculated light again (the stored light was already forced), then the event's level is applied
+        const forced = eventResult(event, row.risk_score, riskLight(row.risk_score));
+        const { error: updateError } = await supa.from(TABLE).update({ risk_light: forced.light, risk_reason: forced.reason, updated_at: new Date().toISOString() }).eq('user_id', owner).eq('d', row.d);
         if (updateError) throw new Error(updateError.message);
-        changed.push(row.d);
+        changed[row.d] = forced.light;
       }
       return Response.json({ status: 'ok', changed });
     }

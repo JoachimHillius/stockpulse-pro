@@ -1,7 +1,7 @@
 // STEP 145: the 15-minute updates — slot check, distance / colour math, message text, and the function itself (stub database, fake Yahoo, no Telegram).
 import { register } from 'node:module';
 import fs from 'node:fs';
-import { slotAt, slotLabel, distanceInfo, quarterText, alertText, riskResult, EVENTS, eventOn, QUARTER_SLOTS } from '../../supabase/functions/xsp-spx/rules.js';
+import { slotAt, slotLabel, distanceInfo, quarterText, alertText, riskResult, eventResult, EVENTS, eventOn, QUARTER_SLOTS } from '../../supabase/functions/xsp-spx/rules.js';
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 
 // ---- slots
@@ -36,7 +36,14 @@ ok(normal.light === 'green' && noDate.light === 'green' && normal.reason === 'ca
 ok(eventDay.light === 'red' && eventDay.score === normal.score && eventDay.reason === `Fed decision today 2:00 PM — 🔴 (score ${normal.score})`, `event day: forced red, same score, reason "${eventDay.reason}"`);
 const fedEvent = eventOn('2026-12-09');
 ok(alertText({ xsp: 750.6, spx: 7500, spy: 748.9, event: fedEvent }) === '⚠ Fed decision today 2:00 PM — too risky to trade\nXSP/SPX 2:00 PM — XSP 750.60 → 745 / 746 · SPX 7,500.00 → 7470 / 7475 · SPY 748.90', '2 PM alert gets the warning as its first line');
-ok(alertText({ xsp: 750.6, spx: 7500, spy: 748.9 }).startsWith('XSP/SPX 2:00 PM') && alertText({ xsp: 750.6, spx: 7500, spy: 748.9, event: eventOn('2026-12-10') }).startsWith('⚠ CPI today 8:30 AM — too risky to trade\n'), 'normal-day alert unchanged; CPI wording');
+ok(alertText({ xsp: 750.6, spx: 7500, spy: 748.9 }).startsWith('XSP/SPX 2:00 PM') && alertText({ xsp: 750.6, spx: 7500, spy: 748.9, event: eventOn('2026-12-10') }).startsWith('⚠ CPI today 8:30 AM — trade smaller or skip\n') && alertText({ xsp: 750.6, spx: 7500, spy: 748.9, event: eventOn('2026-12-30') }).startsWith('⚠ FOMC minutes today 2:00 PM — trade smaller or skip\n'), 'normal-day alert unchanged; CPI and minutes say "trade smaller or skip", the Fed day "too risky to trade"');
+const cpiDay = riskResult(riskDay, '2026-12-10'), minutesDay = riskResult(riskDay, '2026-12-30');
+ok(cpiDay.light === 'orange' && cpiDay.score === normal.score && cpiDay.reason === `CPI today 8:30 AM — 🟠 (score ${normal.score})` && minutesDay.light === 'orange' && minutesDay.reason.startsWith('FOMC minutes today 2:00 PM — 🟠'), `CPI / minutes day: calculated green → forced orange, score kept: "${cpiDay.reason}"`);
+const redBars = Array.from({ length: 48 }, (_, i) => 7500 - i * 5), redDay = { ...riskDay, bars: redBars.map((c, i) => { const o = i ? redBars[i - 1] : redBars[0]; return { o, h: Math.max(o, c) + 8, l: Math.min(o, c) - 8, c }; }), price14: 7260, vix14: 24, spxShort: 7262 };
+const redCpi = riskResult(redDay, '2026-12-10'), redNormal = riskResult(redDay, '2026-12-08');
+ok(redNormal.light === 'red' && redCpi.light === 'red' && redCpi.score === redNormal.score && redCpi.reason === `CPI today 8:30 AM — 🔴 (score ${redNormal.score})`, `a calculated red on a CPI day stays red: "${redCpi.reason}"`);
+ok(eventResult(eventOn('2026-12-09'), 90, 'green').light === 'red' && eventResult(eventOn('2026-12-10'), 90, 'green').light === 'orange' && eventResult(eventOn('2026-12-10'), 10, 'red').light === 'red', 'forced levels: Fed red, CPI orange, calculated red kept');
+ok(quarterText({ ...base, event: eventOn('2026-12-10') }).startsWith('⚠ CPI today 8:30 AM — trade smaller or skip\nXSP/SPX 2:30 PM — '), '15-minute message on a CPI day: "trade smaller or skip"');
 ok(quarterText({ ...base, event: fedEvent }).startsWith('⚠ Fed decision today 2:00 PM — too risky to trade\nXSP/SPX 2:30 PM — ') && quarterText(base).startsWith('XSP/SPX 2:30 PM'), '15-minute message: warning first line on an event day only');
 
 // ---- the function: stub database + fake Yahoo (day 2026-12-09, a Wednesday)
@@ -93,9 +100,10 @@ ok(DB.tables.telegram_outbox[0]?.text.startsWith('⚠ Fed decision today 2:00 PM
 reset(); at(`${DAY}T19:30:00Z`); await call();
 ok(!DB.tables.telegram_outbox[0].text.includes('⚠'), 'normal day: no warning (function)');
 // one-off: stored past event days turn red, keeping their score; other days stay as they are
-reset(); DB.tables.xsp_spx_days = [{ user_id: 'owner-test', d: '2026-09-16', risk_score: 82, risk_light: 'green', risk_reason: 'calm and steady' }, { user_id: 'owner-test', d: '2026-09-17', risk_score: 90, risk_light: 'green', risk_reason: 'calm and steady' }, { user_id: 'owner-test', d: '2026-10-14', risk_score: null }];
-const fixed = await (await handler(new Request('http://x', { method: 'POST', body: JSON.stringify({ mode: 'event_lights' }) }))).json(), [fed, other, noScore] = DB.tables.xsp_spx_days;
-ok(fixed.changed.join() === '2026-09-16' && fed.risk_light === 'red' && fed.risk_score === 82 && fed.risk_reason === 'Fed decision today 2:00 PM — 🔴 (score 82)' && other.risk_light === 'green' && other.risk_reason === 'calm and steady' && noScore.risk_light === undefined, 'past event day turned red with its score kept; a normal day and a day without a score untouched');
+reset(); DB.tables.xsp_spx_days = [{ user_id: 'owner-test', d: '2026-09-16', risk_score: 82, risk_light: 'red', risk_reason: 'old' }, { user_id: 'owner-test', d: '2026-09-17', risk_score: 90, risk_light: 'green', risk_reason: 'calm and steady' }, { user_id: 'owner-test', d: '2026-10-14', risk_score: null },
+  { user_id: 'owner-test', d: '2026-09-11', risk_score: 81, risk_light: 'red', risk_reason: 'old' }, { user_id: 'owner-test', d: '2026-11-10', risk_score: 10, risk_light: 'red', risk_reason: 'old' }];
+const fixed = await (await handler(new Request('http://x', { method: 'POST', body: JSON.stringify({ mode: 'event_lights' }) }))).json(), [fed, other, noScore, cpi, redCpiRow] = DB.tables.xsp_spx_days;
+ok(JSON.stringify(fixed.changed) === JSON.stringify({ '2026-09-16': 'red', '2026-09-11': 'orange', '2026-11-10': 'red' }) && cpi.risk_light === 'orange' && cpi.risk_reason === 'CPI today 8:30 AM — 🟠 (score 81)' && cpi.risk_score === 81 && redCpiRow.risk_light === 'red' && redCpiRow.risk_reason === 'CPI today 8:30 AM — 🔴 (score 10)' && fed.risk_light === 'red' && fed.risk_score === 82 && fed.risk_reason === 'Fed decision today 2:00 PM — 🔴 (score 82)' && other.risk_light === 'green' && other.risk_reason === 'calm and steady' && noScore.risk_light === undefined, 'past event days: Fed red, CPI orange (or red when the score says red), scores kept; a normal day and a day without a score untouched');
 reset(); at(`${DAY}T19:20:00Z`);
 ok((await call()).status === 'outside_window' && !DB.tables.xsp_spx_15min.length && !DB.tables.telegram_outbox.length, '14:20 → nothing');
 reset(); DB.tables.xsp_spx_days = []; at(`${DAY}T19:15:00Z`);
