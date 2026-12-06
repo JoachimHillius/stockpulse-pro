@@ -22448,6 +22448,28 @@ function tgCount(sym) { if (!TG.rows) return 0; const g = tgGroups().groups.find
 
 // ══ XSP/SPX (STEP 136): the 2:00 PM bull call debit spread, one row per trading day (table xsp_spx_days, filled by the xsp-spx function)
 const XSP = { rows: null, error: '', legend: false, quarter: {}, open: {} };
+// STEP 151: event days (Fed decision / FOMC minutes / CPI) — a copy of EVENTS in supabase/functions/xsp-spx/rules.js (a test keeps the two equal)
+const XSP_EVENTS = [['2026-09-11', '8:30 AM', 'CPI'],
+  ['2026-09-16', '2:00 PM', 'Fed decision'],
+  ['2026-10-07', '2:00 PM', 'FOMC minutes'],
+  ['2026-10-14', '8:30 AM', 'CPI'],
+  ['2026-10-28', '2:00 PM', 'Fed decision'],
+  ['2026-11-10', '8:30 AM', 'CPI'],
+  ['2026-11-18', '2:00 PM', 'FOMC minutes'],
+  ['2026-12-09', '2:00 PM', 'Fed decision'],
+  ['2026-12-10', '8:30 AM', 'CPI'],
+  ['2026-12-30', '2:00 PM', 'FOMC minutes'],
+  ['2027-01-13', '8:30 AM', 'CPI'],
+  ['2027-01-27', '2:00 PM', 'Fed decision'],
+  ['2027-02-11', '8:30 AM', 'CPI'],
+  ['2027-03-10', '8:30 AM', 'CPI'],
+  ['2027-03-17', '2:00 PM', 'Fed decision'],
+  ['2027-04-13', '8:30 AM', 'CPI'],
+  ['2027-04-28', '2:00 PM', 'Fed decision'],
+  ['2027-05-12', '8:30 AM', 'CPI'],
+  ['2027-06-09', '2:00 PM', 'Fed decision'],
+  ['2027-06-10', '8:30 AM', 'CPI']];
+const xspEvent = d => { const e = XSP_EVENTS.find(x => x[0] === d); return e ? { time: e[1], name: e[2], note: `⚠ ${e[2]} today ${e[1]} — light set to red` } : null; };
 const XSP_SLOTS = ['14:15', '14:30', '14:45', '15:00', '15:15', '15:30', '15:45'];   // STEP 145: 15-minute snapshots
 const XSP_ICON = { green: '🟢', yellow: '🟡', orange: '🟠', red: '🔴' };   // STEP 142: 2 PM risk light
 const XSP_WIDTH = { xsp: 1, spx: 5 };
@@ -22516,7 +22538,9 @@ function xspRender() {
   };
   // STEP 142: light + score; hovering gives the one-line reason. The score is saved by the xsp-spx function, never calculated here.
   const risk = r => { const icon = XSP_ICON[r.risk_light];
-    return icon && r.risk_score != null ? `<td class="xsp-risk" style="white-space:nowrap;" title="${jrEsc(`${icon} ${r.risk_score} — ${r.risk_reason || ''}`)}">${icon} ${Number(r.risk_score)}</td>` : '<td class="xsp-risk">—</td>'; };
+    const event = xspEvent(r.d);
+    return icon && r.risk_score != null ? `<td class="xsp-risk" style="white-space:nowrap;" title="${jrEsc(event ? event.note : `${icon} ${r.risk_score} — ${r.risk_reason || ''}`)}">${icon} ${Number(r.risk_score)}${event ? `<div class="xsp-event-note" style="font-size:10px;color:var(--red);">⚠ ${jrEsc(event.name)}</div>` : ''}</td>` : '<td class="xsp-risk">—</td>'; };
+  const todayEvent = xspEvent(new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }));
   // STEP 145: the day's 7 snapshots under its row
   const mark = v => v == null ? '—' : Number(v).toFixed(2);
   const dist = (q, kind) => { const d = jrNum(q[kind + '_dist']); return `<td style="color:${xspDistColor(d, kind) || 'inherit'};" title="${d == null ? '' : (d > 0 ? '+' : '') + d.toFixed(2) + ' from the short strike'}">${price(q[kind])}</td>`; };
@@ -22530,6 +22554,7 @@ function xspRender() {
   const note = '<div style="font-weight:400;text-transform:none;font-size:9px;color:var(--text3);">Yahoo, may be ~15 min delayed</div>';
   const cols = name => `<th style="border-left:2px solid var(--border2);">${name} spread</th><th>${name} spread 2:00 (bid / ask / mark)${note}</th><th>${name} spread 3:55 (bid / ask / mark)${note}</th><th>${name} status 3:55 / 4:00</th><th>${name} entry</th><th>${name} P&L 3:55 / 4:00</th>`;
   page.innerHTML = `${XSP.error ? `<div class="jr-neg" style="margin-bottom:10px;">${jrEsc(XSP.error)}</div>` : ''}
+    ${todayEvent ? `<div id="xsp-event-banner" style="font-size:13px;font-weight:600;color:var(--red);border:1px solid var(--red);border-radius:8px;padding:8px 12px;margin-bottom:10px;">${jrEsc(todayEvent.note)}</div>` : ''}
     <div id="xsp-legend" style="display:${XSP.legend ? 'block' : 'none'};font-size:12px;line-height:1.8;background:var(--bg3);border:1px solid var(--border2);border-radius:8px;padding:8px 12px;margin-bottom:10px;">
       <div>🟢 steady or rising, spreads almost always finished full</div><div>🟡 mostly calm, likely holds</div><div>🟠 choppy or VIX rising — trade smaller or skip</div><div>🔴 big drops, VIX jumping — too risky today</div>
       <div style="margin-top:4px;"><b>Do not pay more than $4.25 (SPX) or $0.86 (XSP).</b></div></div>
