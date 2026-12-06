@@ -1,3 +1,4 @@
+-- ALREADY APPLIED — do not run again. (STEP 141: run in the Supabase SQL Editor.)
 -- STEP 141: XSP / SPX spread quotes from Yahoo at 2:00 PM and 3:55 PM ET. Run once in the SQL Editor.
 -- bid / ask / mark of the row's own long/short strikes (0DTE). Yahoo, may be ~15 min delayed. Empty for backfilled days.
 alter table public.xsp_spx_days
