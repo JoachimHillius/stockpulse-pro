@@ -4,20 +4,26 @@
 //    4 PM hour → record 3:55 and 4:00 prices. Any other time: nothing.
 //  Spread quotes (STEP 141) are Yahoo option bid/ask of the row's own strikes, 0DTE: may be ~15 min delayed. A leg Yahoo does not return leaves the quote empty.
 //    pg_cron runs in UTC, so both daylight-saving variants are scheduled and this New York time check drops the wrong one.
+//  2 PM risk score (STEP 142): from the 10:00–14:00 SPX and ^VIX 5-minute bars, saved with the 2:00 row; rules.js holds the math.
 //  mode "backfill": every trading day Yahoo's 5-minute data still holds. Never overwrites an existing row.
+//  mode "risk": fills the risk score of stored days that have none.
 // Strikes, entries and notes the user typed are never overwritten.
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { etDateOfTimestamp, etToday, isUsTradingDay } from '../_shared/market-days.ts';
-import { alertText, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
+import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
+import { alertText, riskResult, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
 import { yahooSession, YAHOO_UA } from '../_shared/yahoo.ts';
 
 const TABLE = 'xsp_spx_days';
 const YAHOO = { spx: '^GSPC', xsp: '^XSP', spy: 'SPY' } as const;
 type Name = keyof typeof YAHOO;
-type Bar = { o: number | null; c: number | null };
+type Bar = { o: number | null; h: number | null; l: number | null; c: number | null };
 
 const round2 = (v: number | null | undefined) => (v == null ? null : Math.round(v * 100) / 100);
-const etTime = (seconds: number) => new Date(seconds * 1000).toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+// One formatter each, built once: creating one per bar (tens of thousands of bars) used up the function's compute limit
+const etTimeFormat = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const etDayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+const etTime = (seconds: number) => etTimeFormat.format(new Date(seconds * 1000));
+const etDateOfTimestamp = (seconds: number) => etDayFormat.format(new Date(seconds * 1000));
 
 async function yahoo(symbol: string, query: string) {
   try {
@@ -26,7 +32,7 @@ async function yahoo(symbol: string, query: string) {
     if (!res.ok) { await res.body?.cancel(); return []; }
     const r = (await res.json())?.chart?.result?.[0];
     const q = r?.indicators?.quote?.[0] || {};
-    return (r?.timestamp || []).map((t: number, i: number) => ({ t, o: q.open?.[i] ?? null, c: q.close?.[i] ?? null }));
+    return (r?.timestamp || []).map((t: number, i: number) => ({ t, o: q.open?.[i] ?? null, h: q.high?.[i] ?? null, l: q.low?.[i] ?? null, c: q.close?.[i] ?? null }));
   } catch (e) {
     console.error(`[xsp-spx] Yahoo ${symbol}: ${String(e).slice(0, 120)}`);
     return [];
@@ -45,6 +51,31 @@ type Series = Record<Name, Awaited<ReturnType<typeof load>>>;
 async function loadAll(range: string): Promise<Series> {
   const [spx, xsp, spy] = await Promise.all([load('spx', range), load('xsp', range), load('spy', range)]);
   return { spx, xsp, spy };
+}
+
+// STEP 142: ^VIX 5-minute bars by day and time, like load() but without the daily closes
+async function loadVix(range: string) {
+  const bars: Record<string, Record<string, Bar>> = {};
+  for (const b of await yahoo('^VIX', `interval=5m&range=${range}`)) (bars[etDateOfTimestamp(b.t)] ||= {})[etTime(b.t)] = b;
+  return bars;
+}
+
+// The 2 PM risk columns for day d from the 10:00–14:00 bars (nothing after 2 PM is used). Null when a bar is missing; no VIX bars still scores.
+// `strikes` = the row's own short strikes and 2:00 XSP price, so a strike you edited is what the cushion is measured against.
+function riskColumns(s: Series, vix: Record<string, Record<string, Bar>>, d: string,
+  strikes: { spx_short: number | null; xsp_short: number | null; xsp_1400: number | null }) {
+  const day = s.spx.bars[d];
+  const bars = [10, 11, 12, 13].flatMap(h => [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55].map(m => day?.[`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`]));
+  if (!day?.['14:00']?.o || bars.some(b => !b || b.o == null || b.h == null || b.l == null || b.c == null)) return null;
+  const result = riskResult({ bars: bars.map(b => ({ o: b!.o, h: b!.h, l: b!.l, c: b!.c })), price14: day['14:00'].o,
+    vix10: vix[d]?.['10:00']?.o ?? null, vix14: vix[d]?.['14:00']?.o ?? null,
+    spxShort: strikes.spx_short, xspShort: strikes.xsp_short, xspPrice14: strikes.xsp_1400 });
+  if (!result) return null;
+  const i = result.inputs, n = (v: number | null) => (v == null ? null : Math.round(v * 10000) / 10000);
+  return { risk_trend_pct: n(i.trend_pct), risk_up_share: n(i.up_share), risk_r2: n(i.r2), risk_chop_ratio: n(i.chop_ratio), risk_wick_pct: n(i.wick_pct),
+    risk_drop_pts: n(i.drop_pts), risk_range_pos: n(i.range_pos), risk_vix_chg_pct: n(i.vix_chg_pct), risk_expected_move: n(i.expected_move),
+    risk_cushion_spx_em: n(i.cushion_spx_em), risk_cushion_xsp_em: n(i.cushion_xsp_em),
+    risk_score: result.score, risk_light: result.light, risk_reason: result.reason };
 }
 
 // 14:00 = open of the 14:00 bar; 15:55 = close of the 15:50 bar. XSP falls back to SPX ÷ 10 and says so.
@@ -139,26 +170,47 @@ Deno.serve(async (req: Request) => {
       if (error) throw new Error(error.message);
       return data || [];
     };
-    const newRow = (s: Series, d: string, source: string, close: Record<string, number | null>) => {
+    const newRow = (s: Series, d: string, source: string, close: Record<string, number | null>, vix: Record<string, Record<string, Bar>> = {}) => {
       const { prices, calculated } = dayPrices(s, d);
       if (prices.spx_1400 == null) return null;   // no 2:00 PM bar (early close, or data not there yet)
-      return { user_id: owner, d, ...prices, ...close, ...strikes(prices), source, note: calculated ? 'XSP calculated from SPX' : null };
+      const strike = strikes(prices);
+      return { user_id: owner, d, ...prices, ...close, ...strike, ...riskColumns(s, vix, d, { ...strike, xsp_1400: prices.xsp_1400 }), source, note: calculated ? 'XSP calculated from SPX' : null };
+    };
+    // fills the risk columns of one stored row when it has none yet (never overwrites a score)
+    const fillRisk = async (s: Series, vix: Record<string, Record<string, Bar>>, row: Record<string, unknown>) => {
+      if (row.risk_score != null) return false;
+      const columns = riskColumns(s, vix, String(row.d), { spx_short: Number(row.spx_short), xsp_short: Number(row.xsp_short), xsp_1400: Number(row.xsp_1400) });
+      if (!columns) return false;
+      const { error } = await supa.from(TABLE).update({ ...columns, updated_at: new Date().toISOString() }).eq('user_id', owner).eq('d', row.d);
+      if (error) throw new Error(error.message);
+      return true;
     };
 
     if (body.mode === 'backfill') {
-      const s = await loadAll('60d');
+      const [s, vix] = await Promise.all([loadAll('60d'), loadVix('60d')]);
       const days = Object.keys(s.spx.bars).filter(d => isUsTradingDay(d) && (d < today || (d === today && hour >= 16))).sort();
       if (!days.length) return Response.json({ status: 'no_data' }, { status: 502 });
       const history = await readHistory(supa, days[0]);
-      const rows = days.map(d => newRow(s, d, 'backfill', closePrices(s, d, history))).filter(r => r != null);
+      const rows = days.map(d => newRow(s, d, 'backfill', closePrices(s, d, history), vix)).filter(r => r != null);
       const added = await insert(rows as Record<string, unknown>[]);
       return Response.json({ status: 'ok', days: rows.length, added: added.length, from: rows[0]?.d, to: rows.at(-1)?.d });
+    }
+
+    if (body.mode === 'risk') {   // one-off: scores the days that are stored without a risk score (the 60 days Yahoo's 5-minute bars still hold)
+      // only SPX and VIX are needed (XSP/SPY prices come from the stored row); loading all three hit the function's compute limit
+      const [spx, vix] = await Promise.all([load('spx', '60d'), loadVix('60d')]);
+      const s = { spx } as unknown as Series;
+      const { data: stored, error } = await supa.from(TABLE).select('*').eq('user_id', owner).is('risk_score', null).limit(1000);
+      if (error) throw new Error(error.message);
+      let filled = 0;
+      for (const row of stored || []) if (await fillRisk(s, vix, row)) filled++;
+      return Response.json({ status: 'ok', checked: (stored || []).length, filled });
     }
 
     const quoteWindow = hour === 15 && minute >= 55;   // the 3:55 PM quotes
     if (!isUsTradingDay(today) || (hour !== 14 && hour !== 16 && !quoteWindow)) return Response.json({ status: 'outside_window' });
     if (quoteWindow) return Response.json({ status: await recordQuotes(supa, owner, today, '1555') });
-    const s = await loadAll('5d');
+    const [s, vix] = await Promise.all([loadAll('5d'), hour === 14 || hour === 16 ? loadVix('5d') : Promise.resolve({})]);
 
     if (hour === 14) {
       const { prices, calculated } = dayPrices(s, today);
@@ -166,20 +218,26 @@ Deno.serve(async (req: Request) => {
       // only the 2:00 prices: the 3:55 bar does not exist yet
       const added = await insert([{ user_id: owner, d: today, spx_1400: prices.spx_1400, xsp_1400: prices.xsp_1400, spy_1400: prices.spy_1400,
         ...strikes(prices), source: 'live', note: calculated ? 'XSP calculated from SPX' : null }]);
-      if (!added.length) return Response.json({ status: 'already_recorded', quotes: await recordQuotes(supa, owner, today, '1400') });   // so the alert goes out once
+      const riskNow = async () => {   // the risk score is saved even if the quotes fail; a failure here must not stop the alert or the quotes
+        try {
+          const { data: stored } = await supa.from(TABLE).select('*').eq('user_id', owner).eq('d', today).maybeSingle();
+          return stored ? ((await fillRisk(s, vix, stored)) ? 'risk_saved' : 'no_risk') : 'no_row';
+        } catch (e) { console.error('[xsp-spx] risk', String(e).slice(0, 120)); return 'risk_error'; }
+      };
+      if (!added.length) return Response.json({ status: 'already_recorded', risk: await riskNow(), quotes: await recordQuotes(supa, owner, today, '1400') });   // so the alert goes out once
       const text = alertText({ xsp: prices.xsp_1400!, spx: prices.spx_1400, spy: prices.spy_1400!, xspFromSpx: calculated });
       const { error } = await supa.from('telegram_outbox').insert({ text });
       if (error) throw new Error('outbox: ' + error.message);
       const sent = await fetch(url + '/functions/v1/telegram-outbox', { method: 'POST',
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(30000) });
       await sent.body?.cancel();
-      return Response.json({ status: 'recorded_2pm', quotes: await recordQuotes(supa, owner, today, '1400') });   // after the alert, so a slow Yahoo can't delay it
+      return Response.json({ status: 'recorded_2pm', risk: await riskNow(), quotes: await recordQuotes(supa, owner, today, '1400') });   // after the alert, so a slow Yahoo can't delay it
     }
 
     // 4 PM hour. price_history can still hold a part-day candle for today, so today uses Yahoo's close;
     // the days before are then corrected from price_history.
     const close = closePrices(s, today, {});
-    const row = newRow(s, today, 'live', close);   // covers a missed 2 PM run (no late alert)
+    const row = newRow(s, today, 'live', close, vix);   // covers a missed 2 PM run (no late alert)
     if (row) await insert([row]);
     const { prices } = dayPrices(s, today);
     const update: Record<string, unknown> = { updated_at: new Date().toISOString() };

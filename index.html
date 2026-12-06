@@ -22447,7 +22447,8 @@ async function tgLoadStars() {
 function tgCount(sym) { if (!TG.rows) return 0; const g = tgGroups().groups.find(x => x.sym === sym); return g ? g.n : 0; }
 
 // ══ XSP/SPX (STEP 136): the 2:00 PM bull call debit spread, one row per trading day (table xsp_spx_days, filled by the xsp-spx function)
-const XSP = { rows: null, error: '' };
+const XSP = { rows: null, error: '', legend: false };
+const XSP_ICON = { green: '🟢', yellow: '🟡', orange: '🟠', red: '🔴' };   // STEP 142: 2 PM risk light
 const XSP_WIDTH = { xsp: 1, spx: 5 };
 // value of the spread when the index is at `price`, and where that is against the strikes
 function xspResult(price, long, short, entry) {
@@ -22506,16 +22507,23 @@ function xspRender() {
     return `<td style="border-left:2px solid var(--border2);">${input(r, kind + '_long', name + ' long strike', w)} / ${input(r, kind + '_short', name + ' short strike', w)}</td>`
       + quote(r, kind, '1400') + quote(r, kind, '1555') + `<td>${tag(a.status)} / ${tag(b.status)}</td><td>${input(r, kind + '_entry', name + ' entry', 56)}</td><td>${money(a.pnl)} / ${money(b.pnl)}</td>`;
   };
-  const body = rows.map(r => `<tr data-d="${jrEsc(r.d)}"><td>${jrEsc(r.d)}</td>${['spx', 'xsp', 'spy'].map(s => ['1400', '1555', '1600'].map((t, i) =>
+  // STEP 142: light + score; hovering gives the one-line reason. The score is saved by the xsp-spx function, never calculated here.
+  const risk = r => { const icon = XSP_ICON[r.risk_light];
+    return icon && r.risk_score != null ? `<td class="xsp-risk" style="white-space:nowrap;" title="${jrEsc(`${icon} ${r.risk_score} — ${r.risk_reason || ''}`)}">${icon} ${Number(r.risk_score)}</td>` : '<td class="xsp-risk">—</td>'; };
+  const body = rows.map(r => `<tr data-d="${jrEsc(r.d)}"><td>${jrEsc(r.d)}</td>${risk(r)}${['spx', 'xsp', 'spy'].map(s => ['1400', '1555', '1600'].map((t, i) =>
       `<td style="${i ? '' : 'border-left:2px solid var(--border2);'}${s !== 'spy' && t !== '1400' ? `color:${xspColor(jrNum(r[`${s}_${t}`]), jrNum(r[`${s}_short`]), s) || 'inherit'};` : ''}"${s === 'xsp' && r.note ? ` title="${jrEsc(r.note)}"` : ''}>${price(r[`${s}_${t}`])}${s === 'xsp' && /calculated/.test(r.note || '') ? '*' : ''}</td>`).join('')).join('')}${spread(r, 'xsp')}${spread(r, 'spx')}</tr>`).join('');
   const group = name => ['2:00', '3:55', '4:00'].map((t, i) => `<th${i ? '' : ' style="border-left:2px solid var(--border2);"'}>${name} ${t}</th>`).join('');
   const note = '<div style="font-weight:400;text-transform:none;font-size:9px;color:var(--text3);">Yahoo, may be ~15 min delayed</div>';
   const cols = name => `<th style="border-left:2px solid var(--border2);">${name} spread</th><th>${name} spread 2:00 (bid / ask / mark)${note}</th><th>${name} spread 3:55 (bid / ask / mark)${note}</th><th>${name} status 3:55 / 4:00</th><th>${name} entry</th><th>${name} P&L 3:55 / 4:00</th>`;
   page.innerHTML = `${XSP.error ? `<div class="jr-neg" style="margin-bottom:10px;">${jrEsc(XSP.error)}</div>` : ''}
+    <div id="xsp-legend" style="display:${XSP.legend ? 'block' : 'none'};font-size:12px;line-height:1.8;background:var(--bg3);border:1px solid var(--border2);border-radius:8px;padding:8px 12px;margin-bottom:10px;">
+      <div>🟢 steady or rising, spreads almost always finished full</div><div>🟡 mostly calm, likely holds</div><div>🟠 choppy or VIX rising — trade smaller or skip</div><div>🔴 big drops, VIX jumping — too risky today</div>
+      <div style="margin-top:4px;"><b>Do not pay more than $4.25 (SPX) or $0.86 (XSP).</b></div></div>
     <div id="xsp-totals" style="font-size:12px;line-height:1.9;margin-bottom:10px;"><div><b>${rows.length}</b> days</div>${total('xsp')}${total('spx')}</div>
-    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;"><table class="jr-tbl" id="xsp-table"><thead><tr><th>Date</th>${group('SPX')}${group('XSP')}${group('SPY')}${cols('XSP')}${cols('SPX')}</tr></thead><tbody>${body}</tbody></table></div>
+    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;"><table class="jr-tbl" id="xsp-table"><thead><tr><th>Date</th><th>Risk 2 PM <button type="button" id="xsp-legend-btn" class="jr-btn sm" aria-label="What the lights mean" aria-expanded="${XSP.legend}" onclick="xspLegend()" style="padding:0 5px;">ⓘ</button></th>${group('SPX')}${group('XSP')}${group('SPY')}${cols('XSP')}${cols('SPX')}</tr></thead><tbody>${body}</tbody></table></div>
     ${rows.some(r => /calculated/.test(r.note || '')) ? '<div style="font-size:11px;color:var(--text3);margin-top:6px;">* XSP calculated from SPX ÷ 10</div>' : ''}`;
 }
+function xspLegend() { XSP.legend = !XSP.legend; xspRender(); }
 // a typed strike keeps the spread its fixed width, so the other strike follows it
 async function xspEdit(el) {
   const d = el.dataset.d, field = el.dataset.f, row = (XSP.rows || []).find(r => r.d === d);
