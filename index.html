@@ -7236,8 +7236,9 @@ function showHoverPopup(sym, triggerEl){
   // Build content (reuses the same popup as ticker detail)
   const {html, convScore} = buildTickerPopup(sym);
   const spPanel = (typeof _spPopPanel === 'function') ? _spPopPanel(sym) : '';   // Single Pattern rows only
-  content.innerHTML = `<div id="hp-info" data-sym="${sym}" style="padding:8px 12px;border-bottom:1px solid var(--border2);">${typeof TI !== 'undefined' && TI[sym] ? tiHtml(TI[sym].d) : '<span style="font-size:11px;color:#8090a0;">COMPANY · loading…</span>'}</div><div id="hp-phase" data-sym="${sym}" style="display:none;padding:8px 12px;border-bottom:1px solid var(--border2);font-size:11.5px;line-height:1.5;color:var(--text2);"></div>` + spPanel + `<div id="hp-vol" data-sym="${sym}" style="padding:8px 12px;border-bottom:1px solid var(--border2);font-size:11px;color:#8090a0;">VOLUME TODAY · loading…</div>` + buildBreakoutPanel(sym) + html + buildLevelPanel(sym) + (typeof jcPopupHtml === 'function' ? jcPopupHtml(sym) : '');
+  content.innerHTML = `<div id="hp-info" data-sym="${sym}" style="padding:8px 12px;border-bottom:1px solid var(--border2);">${typeof TI !== 'undefined' && TI[sym] ? tiHtml(TI[sym].d) : '<span style="font-size:11px;color:#8090a0;">COMPANY · loading…</span>'}</div><div id="hp-phase" data-sym="${sym}" style="display:none;padding:8px 12px;border-bottom:1px solid var(--border2);font-size:11.5px;line-height:1.5;color:var(--text2);"></div>` + spPanel + `<div id="hp-float" data-sym="${sym}" style="display:none;padding:8px 12px;border-bottom:1px solid var(--border2);font-size:11.5px;line-height:1.5;color:var(--text2);"></div><div id="hp-vol" data-sym="${sym}" style="padding:8px 12px;border-bottom:1px solid var(--border2);font-size:11px;color:#8090a0;">VOLUME TODAY · loading…</div>` + buildBreakoutPanel(sym) + html + buildLevelPanel(sym) + (typeof jcPopupHtml === 'function' ? jcPopupHtml(sym) : '');
   _hpLoadVol(sym);
+  _hpLoadFloat(sym);
   if (typeof phPop === 'function') phPop(sym);   // runner phase + rating (STEP 89)
   if (typeof tiGet === 'function') tiGet(sym).then(d => { const el = document.getElementById('hp-info'); if (el && el.dataset.sym === sym) el.innerHTML = tiHtml(d); }).catch(() => {});
   if (typeof jcPop === 'function') jcPop(sym);   // candle chart at the bottom: 1 year · Day
@@ -17349,6 +17350,39 @@ function _spPopPanel(sym) {
       <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin-bottom:6px;">SINGLE PATTERN · TRADE</div>${trade}
       <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">RSI · LAST 10 DAYS</div><div style="font-size:10.5px;">${_spRsi10(r)}</div>
       <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">OPTIONS SPREAD</div>${spr}</div>`;
+}
+// STEP 156: one line with the float and shares out now, and the change since the oldest saved row. Hidden when nothing is saved.
+// Number formats and the "outdated" rule match supabase/functions/float-sync/rules.js.
+const _hpShares = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'K' : String(Math.round(n));
+function _hpFloatLine(rows, items) {
+  const oldest = rows[0], now = rows[rows.length - 1]; if (!now) return '';
+  const floatNow = Number(now.float_shares), outNow = Number(now.shares_out);
+  const stale = floatNow > 0 && outNow > 0 && floatNow < outNow * 0.05;
+  const since = new Date(oldest.seen_at).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' });
+  const change = field => { const from = Number(oldest[field]), to = Number(now[field]);
+    const pct = from > 0 && to > 0 ? Math.round((to - from) / from * 100) : 0;
+    return pct ? ` (${pct > 0 ? '+' : '−'}${Math.abs(pct).toLocaleString('en-US')}% since ${since})` : ''; };
+  const filing = (Array.isArray(items) ? items : []).filter(i => i && i.form && /^\d{4}-\d{2}-\d{2}/.test(i.d || '')).sort((a, b) => (a.d < b.d ? 1 : -1))[0];
+  const parts = [];
+  if (outNow > 0) parts.push(`Shares out <b style="color:var(--text);">${_hpShares(outNow)}</b>${change('shares_out')}`);
+  if (floatNow > 0) parts.push(`Float <b style="color:var(--text);">${_hpShares(floatNow)}</b>${stale ? ' <span style="color:var(--amber);">float may be outdated</span>' : change('float_shares')}`);
+  if (filing) { const [, m, d] = filing.d.slice(0, 10).split('-').map(Number);
+    const kind = filing.kind === 'buyback' ? 'buyback' : filing.kind === 'shelf' ? 'shelf' : /^424B/.test(filing.form) ? 'offering' : 'filing';
+    parts.push(`last ${kind} ${_spEsc(filing.form)} ${m}/${d}`); }
+  return parts.length ? `<div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin-bottom:4px;">FLOAT / SHARES OUT</div><div>${parts.join(' · ')}</div>` : '';
+}
+async function _hpLoadFloat(sym) {
+  try {
+    const supa = await getSupabaseAsync(); if (!supa) return;
+    const [hist, dil] = await Promise.all([
+      supa.from('symbol_float_hist').select('float_shares,shares_out,seen_at').eq('symbol', sym).order('seen_at', { ascending: true }).limit(1000),
+      supa.from('sp_dilution').select('items').eq('symbol', sym).limit(1),
+    ]);
+    if (hist.error) throw hist.error;
+    const el = document.getElementById('hp-float'); if (!el || el.dataset.sym !== sym) return;
+    const html = _hpFloatLine(hist.data || [], dil.data?.[0]?.items);
+    el.innerHTML = html; el.style.display = html ? 'block' : 'none';
+  } catch (err) { console.warn('[hp float]', err); }
 }
 // Pop-up: today's running volume (pre-market + regular + after-hours) vs yesterday's full volume — fast-scan mode "vol".
 async function _hpLoadVol(sym) {
