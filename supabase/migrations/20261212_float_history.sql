@@ -1,4 +1,4 @@
--- STEP 156: float / shares-out history. Run once in the Supabase SQL Editor.
+-- ALREADY APPLIED — do not run again. (STEP 156: run in the Supabase SQL Editor.)
 -- symbol_float keeps only the latest values; this keeps one row per change. Market data, not per user.
 
 create table if not exists public.symbol_float_hist (
