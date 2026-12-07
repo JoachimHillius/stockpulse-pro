@@ -1,4 +1,4 @@
-// A tiny in-memory stand-in for @supabase/supabase-js, used only to run the xsp-spx function in tests (no network, made-up data).
+// A tiny in-memory stand-in for @supabase/supabase-js, used only to run edge functions (xsp-spx, float-sync) in tests (no network, made-up data).
 // Supports the calls the function makes: select / insert / upsert(ignoreDuplicates) / update / delete with .eq / .is / .in / .gte, maybeSingle.
 export const DB = { tables: {}, calls: [] };
 const KEYS = { xsp_spx_15min: ['user_id', 'd', 't'], xsp_spx_days: ['user_id', 'd'], telegram_outbox: null };
@@ -36,4 +36,4 @@ class Query {
   }
   then(resolve, reject) { return Promise.resolve(this.run()).then(resolve, reject); }
 }
-export function createClient() { return { from: table => new Query(table), rpc: async () => ({ data: 'owner-test', error: null }) }; }
+export function createClient() { return { from: table => new Query(table), rpc: async name => ({ data: DB.rpc?.[name] ?? 'owner-test', error: null }) }; }
