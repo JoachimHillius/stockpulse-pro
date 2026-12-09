@@ -1,4 +1,4 @@
-// STEP 159: Live mode never shows an old day's list; the header date comes from the scan's own date. Made-up scans, fixed clock (Wed 2026-12-09 12:00 ET).
+// STEP 159: Live mode never shows an old day's list; the header date: Last close = next trading day after the scan, Live = the scan day itself. Made-up scans, fixed clock (Wed 2026-12-09 12:00 ET).
 import { chromium, webkit, APP_FILE } from '../lib/harness.mjs';
 import http from 'node:http'; import fs from 'node:fs';
 const html = fs.readFileSync(APP_FILE);
@@ -42,7 +42,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   saved('live', '2026-12-08', 'OLDLIVE', '2026-12-08T20:00:00Z');
   await go('small', 'live'); let v = await view(page);
   ok(calls.length === 1 && calls[0].name === 'jr_live_scan' && snaps.length === 2 && snaps[1].d === TODAY && snaps[1].kind === 'live' && v.rows[0] === 'FRESH' && !v.rows.includes('OLDLIVE'), `${tag}: Live with yesterday's scan → scans once and saves (${calls.length} scan, ${snaps.length} saved, ${v.rows})`);
-  ok(/→ list for 12\/10/.test(v.h) && !/12\/8/.test(v.h), `${tag}: header from the scan's own date (${v.h})`);
+  ok(/LIVE.* → list for 12\/9/.test(v.h) && !/12\/8|12\/10/.test(v.h), `${tag}: live scan of today → list for today (${v.h})`);
   // switching away and back, closing, reloading: today's scan is saved → no more scans
   await go(null, 'close'); await go(null, 'live'); await page.evaluate(() => jrEodClose()); await go('small', 'live');
   ok(calls.filter(c => c.name === 'jr_live_scan').length === 1, `${tag}: switch mode / reopen → no second scan`);
@@ -65,13 +65,13 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   await page.evaluate(() => { delete JR.eod.data.penny; });
   saved('penny', '2026-12-04', 'CLOSEX', '2026-12-04T21:00:00Z'); snaps.at(-1).mode = 'close';
   n = calls.length; await go('small', 'close'); v = await view(page);
-  ok(calls.length === n && v.rows[0] === 'CLOSEX' && /close of 12\/4 → list for 12\/7/.test(v.h), `${tag}: Last close opens the saved close scan, no scan (${v.h})`);
+  ok(calls.length === n && v.rows[0] === 'CLOSEX' && /close of 12\/4 → list for 12\/7/.test(v.h), `${tag}: Last close Fri 12/4 → list for Mon 12/7 (${v.h})`);
 
   // 5. a date picked in the box still shows that day's saved live scan, header from its date
   saved('live', '2026-12-07', 'MONDAY', '2026-12-07T10:59:00Z');
   await go('small', 'live'); n = calls.length;
   await page.fill('#jr-eod-date', '2026-12-07'); await page.waitForTimeout(1200); v = await view(page);
-  ok(calls.length === n && v.rows[0] === 'MONDAY' && /12\/7 → list for 12\/8/.test(v.h), `${tag}: picked date shows the 12/7 live scan: "${v.h}"`);
+  ok(calls.length === n && v.rows[0] === 'MONDAY' && /12\/7 → list for 12\/7/.test(v.h), `${tag}: picked date shows the 12/7 live scan, list for 12/7: "${v.h}"`);
 
   // 6. the pop-out with an old live scan scans once
   await page.evaluate(() => jrEodClose()); await page.close();
