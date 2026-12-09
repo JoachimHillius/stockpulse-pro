@@ -21020,6 +21020,13 @@ function jrEodWire(m) {
   m.focus({ preventScroll: true });
   if (!window.__jrEodResize) { window.__jrEodResize = true; addEventListener('resize', () => jrEodPlace()); }
 }
+// STEP 165: a Live scan older than this is rerun (on open / switch / reload / pop-out), and an open window reruns it on its own at this pace
+const JR_LIVE_MAX_AGE = 15 * 60000;
+setInterval(() => {
+  const E = JR.eod;
+  if (!E || !document.getElementById('jr-eod') || E.date || E.mode[E.tab] !== 'live' || (!POP.is && jrEodS().min)) return;   // closed, a picked date, Last close, or shrunk (un-shrinking rescans a stale one)
+  jrEodScan(null, null, true);
+}, JR_LIVE_MAX_AGE);
 async function jrEodScan(tab, mode, run) {
   if (!POP.is && popScanOpen()) { if (popOpen('scan')) return; }   // the pop-out is open: focus it instead of opening a second copy
   if (!JR.eod) {   // 4 AM – 4 PM on a weekday opens on 🌅 Live, otherwise on the last close
@@ -21050,8 +21057,10 @@ async function jrEodScan(tab, mode, run) {
       const saved = await jrEodSaved(k, date), have = E.data[key];
       // a result whose save failed (or that finished while we were reading) stays if it is newer than the saved one
       // STEP 159: Live never shows an old day — a saved live scan from before today is not shown, a fresh scan runs once instead (a picked date is left alone)
-      const oldLive = !!saved && live && !date && saved.d !== jrToday();
-      if (oldLive) run = !(have && !have.err && !have.none && !have.rebuilt && have.d === jrToday());   // today's result already in this window (even if its save failed) stays
+      // STEP 165: ...and neither one older than 15 minutes (a 4:18 AM scan was still shown at 8:00 AM) — same rule for a scan already in this window
+      const stale = r => r.d !== jrToday() || Date.now() - r.at > JR_LIVE_MAX_AGE;
+      const oldLive = !!saved && live && !date && stale(saved);
+      if (oldLive) run = !(have && !have.err && !have.none && !have.rebuilt && !stale(have));   // a fresh result already in this window (even if its save failed) stays
       else if (saved) { if (!have || have.err || have.none || have.rebuilt || have.at <= saved.at) E.data[key] = saved; }
       else if (date && live) E.data[key] = { at: 0, rows: [], none: true };
       else run = !have || !!have.err || !!have.none;
