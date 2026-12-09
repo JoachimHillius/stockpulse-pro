@@ -1,4 +1,4 @@
--- STEP 162: coverage gap. Run once in the Supabase SQL Editor.
+-- ALREADY APPLIED — do not run again. (STEP 162: run in the Supabase SQL Editor.)
 -- 1) coverage_symbols: stocks enrolled for daily prices by the coverage-sync function. get_sync_universe() now includes them
 --    (sync-price-history only loads symbols that get_sync_universe() returns — a pending row in price_sync_status alone is not enough).
 -- 2) coverage_backfill: the slow-load queue for older stocks with no daily prices. coverage_state: its pause / back-off.
