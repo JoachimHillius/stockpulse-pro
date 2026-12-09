@@ -3,10 +3,11 @@
 // priority scan (price-scan: built-in watchlist + user_watchlist + rsi_universe) and stores the quotes in market_live.
 // A stock up >= PROMOTE_PCT today (price >= $0.10) is promoted into hot_list for the rest of the day; promoted stocks are
 // written into price_live every run, so check_spike_alerts() gives them the same 👀 / ⚡ alerts as Watchlist stocks.
-// The symbol list (market_symbols) is refreshed from nasdaqtrader.com when it is older than 6 days (or body.refresh_symbols).
+// The symbol list (market_symbols) is refreshed from nasdaqtrader.com once a day (or body.refresh_symbols); a symbol stays 7 days after it is last listed, and while on hot_list (STEP 162).
 // No price history is loaded for these stocks; the volume check uses Yahoo's 10-day average volume.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { needsRefresh, pruneMarketSymbols } from "./rules.js";
 
 const YAHOO_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 interface YahooSession { cookie: string; crumb: string; }
@@ -113,8 +114,9 @@ async function refreshSymbolList(supa: any): Promise<number> {
     const { error } = await supa.from('market_symbols').upsert(list.slice(i, i + 1000), { onConflict: 'symbol' });
     if (error) throw new Error('market_symbols upsert failed: ' + error.message);
   }
-  // Drop delisted symbols (not seen in this refresh).
-  await supa.from('market_symbols').delete().lt('updated_at', nowIso);
+  // STEP 162: a symbol the directory stops listing stays for 7 days (and while it is on hot_list) — a listing move or a bad file must not blind the scan.
+  try { const removed = await pruneMarketSymbols(supa); if (removed.length) console.log('[wide-scan] removed after 7 days missing:', removed.length); }
+  catch (e) { console.error('[wide-scan] prune failed:', String(e).slice(0, 120)); }
   return list.length;
 }
 
@@ -125,10 +127,10 @@ Deno.serve(async (req: Request) => {
     const body = await req.json().catch(() => ({}));
     const supa = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 
-    // 1. Symbol list (weekly, or on request).
+    // 1. Symbol list (once per New York day — the first run of the day, before 4 AM ET — or on request).
     let refreshed: number | null = null;
     const { data: newest } = await supa.from('market_symbols').select('updated_at').order('updated_at', { ascending: false }).limit(1);
-    const stale = !newest?.length || (Date.now() - new Date(newest[0].updated_at).getTime()) > 6 * 86400_000;
+    const stale = !newest?.length || needsRefresh(newest[0].updated_at);
     if (body.refresh_symbols || stale) {
       try { refreshed = await refreshSymbolList(supa); } catch (e) { console.error('[wide-scan] symbol refresh failed:', String(e).slice(0, 160)); }
     }
