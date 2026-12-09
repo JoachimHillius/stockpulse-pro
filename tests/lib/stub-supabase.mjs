@@ -1,7 +1,7 @@
 // A tiny in-memory stand-in for @supabase/supabase-js, used only to run edge functions (xsp-spx, float-sync) in tests (no network, made-up data).
-// Supports the calls the function makes: select / insert / upsert(ignoreDuplicates) / update / delete with .eq / .is / .in / .gte, maybeSingle.
+// Supports the calls the functions make: select / insert / upsert(ignoreDuplicates) / update / delete with .eq / .is / .in / .gte / .lt / .range, maybeSingle.
 export const DB = { tables: {}, calls: [] };
-const KEYS = { xsp_spx_15min: ['user_id', 'd', 't'], xsp_spx_days: ['user_id', 'd'], telegram_outbox: null };
+const KEYS = { xsp_spx_15min: ['user_id', 'd', 't'], xsp_spx_days: ['user_id', 'd'], telegram_outbox: null, coverage_symbols: ['symbol'], coverage_backfill: ['symbol'], price_sync_status: ['symbol'] };
 const rows = name => (DB.tables[name] ||= []);
 
 class Query {
@@ -11,6 +11,8 @@ class Query {
   is(column, value) { this.filters.push(r => (r[column] ?? null) === value); return this; }
   in(column, values) { this.filters.push(r => values.includes(r[column])); return this; }
   gte(column, value) { this.filters.push(r => r[column] >= value); return this; }
+  lt(column, value) { this.filters.push(r => r[column] < value); return this; }
+  range(from, to) { this.rangeFrom = from; this.rangeTo = to; return this; }
   order() { return this; }
   limit() { return this; }
   insert(payload) { this.op = 'insert'; this.payload = [].concat(payload); return this; }
@@ -22,7 +24,7 @@ class Query {
     const table = rows(this.table), match = r => this.filters.every(f => f(r));
     DB.calls.push([this.op, this.table, this.payload]);
     let out = [];
-    if (this.op === 'select') out = table.filter(match);
+    if (this.op === 'select') { out = table.filter(match); if (this.rangeFrom != null) out = out.slice(this.rangeFrom, this.rangeTo + 1); }
     else if (this.op === 'insert') { for (const r of this.payload) table.push({ ...r }); out = this.payload; }
     else if (this.op === 'upsert') {
       const key = KEYS[this.table];
