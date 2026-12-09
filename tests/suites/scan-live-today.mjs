@@ -1,4 +1,4 @@
-// STEP 159: Live mode never shows an old day's list; the header date: Last close = next trading day after the scan, Live = the scan day itself. Made-up scans, fixed clock (Wed 2026-12-09 12:00 ET).
+// STEP 165: a saved Live scan older than 15 minutes is rerun too (14 min → no scan, 16 min → one scan, open window → every 15 min). STEP 159: Live mode never shows an old day's list; the header date: Last close = next trading day after the scan, Live = the scan day itself. Made-up scans, fixed clock (Wed 2026-12-09 12:00 ET).
 import { chromium, webkit, APP_FILE } from '../lib/harness.mjs';
 import http from 'node:http'; import fs from 'node:fs';
 const html = fs.readFileSync(APP_FILE);
@@ -12,8 +12,9 @@ const row = (symbol, d, o = {}) => ({ symbol, close: 2.5, chg: 12, vol: 2e6, rv:
 
 for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const [w, h, label] of [[1400, 900, 'desktop'], [390, 844, 'iPhone']]) {
   const tag = `${bn} ${label}`;
-  const browser = await bt.launch(), ctx = await browser.newContext({ viewport: { width: w, height: h } }), errs = [], calls = [], snaps = []; let clock = Date.now() - 36e5, nid = 0;
+  const browser = await bt.launch(), ctx = await browser.newContext({ viewport: { width: w, height: h } }), errs = [], calls = [], snaps = []; let clock = 0, nid = 0;
   await ctx.addInitScript(s => { localStorage.setItem('sp-auth', JSON.stringify(s)); }, SESSION);
+  await ctx.addInitScript(() => { const real = window.setInterval; window.__ivs = []; window.setInterval = (f, t, ...a) => { window.__ivs.push({ f, t }); return real(f, t, ...a); }; });   // lets the test see the 15-minute timer
   await ctx.route('**/*', async route => {
     const u = new URL(route.request().url()), p = u.pathname, m = route.request().method();
     if (u.hostname.includes('finnhub') || u.hostname.includes('yahoo')) return route.fulfill({ json: [] });
@@ -26,7 +27,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
       return route.fulfill({ json: name === 'jr_eod_scan' ? [row('EODX', b.p_d || TODAY)] : [row('FRESH', TODAY, { sess: 'regular' })] });
     }
     if (name === 'jr_eod_snaps') {
-      if (m === 'POST') { const x = { id: ++nid, scanned_at: new Date(clock += 1000).toISOString(), ...body() }; snaps.push(x); return route.fulfill({ status: 201, json: [{ scanned_at: x.scanned_at }] }); }
+      if (m === 'POST') { const x = { id: ++nid, scanned_at: new Date(clock = Math.max(clock + 1, Date.now())).toISOString(), ...body() }; snaps.push(x); return route.fulfill({ status: 201, json: [{ scanned_at: x.scanned_at }] }); }
       const eq = k => (u.searchParams.get(k) || '').replace('eq.', '');
       return route.fulfill({ json: snaps.filter(x => x.kind === eq('kind') && (!eq('d') || x.d === eq('d'))).sort((a, b) => b.scanned_at.localeCompare(a.scanned_at)).slice(0, 1) });
     }
@@ -36,6 +37,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   let page = await open();
   const view = pg => pg.evaluate(() => { const m = document.getElementById('jr-eod'); return { h: m.querySelector('h3')?.textContent.replace(/\s+/g, ' ').trim(), rows: [...m.querySelectorAll('#jr-eod-tbl tr td:nth-child(3) b')].map(b => b.textContent) }; });
   const go = async (a, b) => { await page.evaluate(([a, b]) => jrEodScan(a, b), [a, b]); await page.waitForTimeout(600); };
+  const ago = min => new Date(Date.now() - min * 60000).toISOString();
   const saved = (kind, d, sym, at) => snaps.push({ id: ++nid, kind, d, tab: 'small', mode: 'live', scanned_at: at, rows: [row(sym, d)] });
 
   // 1. Live, newest saved scan is from yesterday → one fresh scan, saved
@@ -50,7 +52,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   ok(calls.filter(c => c.name === 'jr_live_scan').length === 1 && v.rows[0] === 'FRESH', `${tag}: after a reload shows today's saved scan, no scan`);
 
   // 2. Live, saved scan is from today → shown as it is
-  saved('llive', TODAY, 'TODAYLG', '2026-12-09T14:00:00Z'); snaps.at(-1).tab = 'large';
+  saved('llive', TODAY, 'TODAYLG', ago(14)); snaps.at(-1).tab = 'large';
   let n = calls.length; await go('large', 'live'); v = await view(page);
   ok(calls.length === n && v.rows[0] === 'TODAYLG', `${tag}: Live with today's scan → no scan (${v.rows})`);
 
@@ -72,6 +74,28 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   await go('small', 'live'); n = calls.length;
   await page.fill('#jr-eod-date', '2026-12-07'); await page.waitForTimeout(1200); v = await view(page);
   ok(calls.length === n && v.rows[0] === 'MONDAY' && /12\/7 → list for 12\/7/.test(v.h), `${tag}: picked date shows the 12/7 live scan, list for 12/7: "${v.h}"`);
+
+  // 7. STEP 165 — age rule: 14 minutes old → shown; 16 minutes old → one new scan
+  snaps.length = 0; await page.evaluate(() => { JR.eod.data = {}; JR.eod.date = ''; }); saved('live', TODAY, 'AGE14', ago(14)); n = calls.length;
+  await go('small', 'live'); v = await view(page);
+  ok(calls.length === n && v.rows[0] === 'AGE14', `${tag}: saved 14 minutes ago → no scan (${v.rows})`);
+  snaps.length = 0; await page.evaluate(() => { JR.eod.data = {}; JR.eod.date = ''; }); saved('live', TODAY, 'AGE16', ago(16)); n = calls.length;
+  await go('small', 'live'); v = await view(page);
+  ok(calls.length === n + 1 && v.rows[0] === 'FRESH' && snaps.length === 2, `${tag}: saved 16 minutes ago → scans once and saves (${calls.length - n} scan, ${v.rows})`);
+  // the open window rescans on its own every 15 minutes (the page clock is moved 16 minutes on)
+  const iv = await page.evaluate(() => window.__ivs.filter(x => x.t === 900000).length);
+  ok(iv === 1, `${tag}: one 15-minute timer (${iv})`);
+  n = calls.length; await page.evaluate(() => window.__ivs.find(x => x.t === 900000).f()); await page.waitForTimeout(600);
+  ok(calls.length === n + 1 && calls.at(-1).name === 'jr_live_scan', `${tag}: open window → the 15-minute timer rescans Live (${calls.length - n})`);
+  await page.evaluate(() => { const real = Date.now; Date.now = () => real() + 16 * 60000; });
+  // (a fresh scan was just saved, so with the clock 16 minutes on, opening again counts it as old)
+  n = calls.length; await go('small', 'live');
+  ok(calls.length === n + 1, `${tag}: 16 minutes later, switching back → scans once (${calls.length - n})`);
+  // Last close: the timer and reopening leave it alone
+  await go('small', 'close'); n = calls.length; await page.evaluate(() => window.__ivs.find(x => x.t === 900000).f()); await page.waitForTimeout(500);
+  ok(calls.length === n, `${tag}: Last close → the timer does not scan`);
+  await go('small', 'live'); await page.evaluate(() => jrEodClose()); n = calls.length; await page.evaluate(() => window.__ivs.find(x => x.t === 900000).f()); await page.waitForTimeout(500);
+  ok(calls.length === n, `${tag}: window closed → the timer does not scan`);
 
   // 6. the pop-out with an old live scan scans once
   await page.evaluate(() => jrEodClose()); await page.close();

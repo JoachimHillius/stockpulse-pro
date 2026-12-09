@@ -16,7 +16,7 @@ const SYM = 'AAPL';
 const row = (symbol, d, o = {}) => ({ symbol, close: 2.5, chg: 12, vol: 2e6, rv: 3, dollars: 5e6, cl: 0.9, runner: 0, spikes: 0, ig_d: null, rot: null, ah: null, phase: null, score: 50, d, ...o });
 for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const [w, h, label] of [[1400, 900, 'desktop'], [390, 844, 'iPhone']]) {
   const tag = `${bn} ${label}`;
-  const browser = await bt.launch(), ctx = await browser.newContext({ viewport: { width: w, height: h } }), errs = [], calls = [], snaps = []; let failIns = false, clock = Date.now() - 36e5, nid = 0;
+  const browser = await bt.launch(), ctx = await browser.newContext({ viewport: { width: w, height: h } }), errs = [], calls = [], snaps = []; let failIns = false, clock = 0, nid = 0;
   await ctx.addInitScript(s => { localStorage.setItem('sp-auth', JSON.stringify(s)); }, SESSION);
   await ctx.route('**/*', async route => {
     const u = new URL(route.request().url()), p = u.pathname, m = route.request().method();
@@ -34,7 +34,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
     if (name === 'jr_eod_snaps') {
       if (m === 'POST') {
         if (failIns) return route.fulfill({ status: 500, json: { message: 'insert boom' } });
-        const x = { id: ++nid, scanned_at: new Date(clock += 1000).toISOString(), ...body() }; snaps.push(x); return route.fulfill({ status: 201, json: [{ scanned_at: x.scanned_at }] });
+        const x = { id: ++nid, scanned_at: new Date(clock = Math.max(clock + 1, Date.now())).toISOString(), ...body() }; snaps.push(x); return route.fulfill({ status: 201, json: [{ scanned_at: x.scanned_at }] });
       }
       const eq = k => (u.searchParams.get(k) || '').replace('eq.', '');
       const out = snaps.filter(x => x.kind === eq('kind') && (!eq('d') || x.d === eq('d'))).sort((a, b) => b.scanned_at.localeCompare(a.scanned_at)).slice(0, 1);
