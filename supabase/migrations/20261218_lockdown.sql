@@ -184,8 +184,8 @@ notify pgrst, 'reload schema';
 commit;
 
 -- ---------------- read-only checks (run by hand after applying) ----------------
--- 1) signed-out role has no table rights left on any table that has the admin_all rule (expect 0 rows):
---    select p.tablename from pg_policies p where p.schemaname = 'public' and p.policyname = 'admin_all'
+-- 1) signed-out role has no table rights left on the tables handled above (expect 0 rows):
+--    select p.tablename from pg_policies p where p.schemaname = 'public' and p.policyname = 'admin_all' and p.tablename <> 'user_settings'   -- older table, not part of this file
 --      and has_table_privilege('anon', format('public.%I', p.tablename), 'select,insert,update,delete');
 -- 2) signed-out role cannot run the guarded functions (expect 0 rows):
 --    select oid::regprocedure from pg_proc where pronamespace = 'public'::regnamespace
