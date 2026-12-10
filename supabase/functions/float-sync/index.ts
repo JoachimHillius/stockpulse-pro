@@ -8,6 +8,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { alertText, inUniverse } from "./rules.js";
+import { addTier } from "../_shared/tier.ts";
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 
@@ -40,7 +41,7 @@ async function checkChange(supa: any, row: any): Promise<boolean> {
   if (!inUniverse(await lastPrice(supa, row.symbol))) return false;
   const filings = await supa.from('sp_dilution').select('items').eq('symbol', row.symbol).maybeSingle();
   if (filings.error) throw new Error(filings.error.message);
-  const { error: outboxError } = await supa.from('telegram_outbox').insert({ text: alertText(row.symbol, previous, row, filings.data?.items) });
+  const { error: outboxError } = await supa.from('telegram_outbox').insert({ text: await addTier(supa, alertText(row.symbol, previous, row, filings.data?.items)) });
   if (outboxError) throw new Error('outbox: ' + outboxError.message);
   return true;
 }

@@ -1,7 +1,7 @@
 // A tiny in-memory stand-in for @supabase/supabase-js, used only to run edge functions (xsp-spx, float-sync) in tests (no network, made-up data).
 // Supports the calls the functions make: select / insert / upsert(ignoreDuplicates) / update / delete with .eq / .is / .in / .gte / .lt / .range, maybeSingle.
 export const DB = { tables: {}, calls: [] };
-const KEYS = { xsp_spx_15min: ['user_id', 'd', 't'], xsp_spx_days: ['user_id', 'd'], telegram_outbox: null, coverage_symbols: ['symbol'], coverage_backfill: ['symbol'], price_sync_status: ['symbol'] };
+const KEYS = { xsp_spx_15min: ['user_id', 'd', 't'], xsp_spx_days: ['user_id', 'd'], telegram_outbox: null, coverage_symbols: ['symbol'], coverage_backfill: ['symbol'], price_sync_status: ['symbol'], nextday_outlook: ['user_id', 'symbol', 'd'], nextday_runs: ['user_id', 'd'], nextday_model: ['user_id'], outlook35: ['user_id', 'symbol', 'd'], outlook35_state: ['user_id', 'symbol'], outlook35_runs: ['user_id', 'symbol', 'd'] };
 const rows = name => (DB.tables[name] ||= []);
 
 class Query {
@@ -19,7 +19,8 @@ class Query {
   upsert(payload, options = {}) { this.op = 'upsert'; this.payload = [].concat(payload); this.options = options; return this; }
   update(payload) { this.op = 'update'; this.payload = payload; return this; }
   delete() { this.op = 'delete'; return this; }
-  maybeSingle() { this.single = true; return this; }
+  maybeSingle() { this.one = true; return this; }
+  single() { this.one = true; return this; }
   run() {
     const table = rows(this.table), match = r => this.filters.every(f => f(r));
     DB.calls.push([this.op, this.table, this.payload]);
@@ -29,13 +30,14 @@ class Query {
     else if (this.op === 'upsert') {
       const key = KEYS[this.table];
       for (const r of this.payload) {
-        if (key && table.some(x => key.every(k => x[k] === r[k]))) continue;   // ignoreDuplicates
+        const same = key && table.find(x => key.every(k => x[k] === r[k]));
+        if (same) { if (!this.options.ignoreDuplicates) { Object.assign(same, r); out.push(r); } continue; }   // a duplicate is skipped, or (without ignoreDuplicates) updated
         table.push({ ...r }); out.push(r);
       }
     } else if (this.op === 'update') { for (const r of table.filter(match)) { Object.assign(r, this.payload); out.push(r); } }
     else if (this.op === 'delete') { for (const r of table.filter(match)) { table.splice(table.indexOf(r), 1); out.push(r); } }
-    return this.single ? { data: out[0] ?? null, error: null } : { data: this.op === 'select' || this.returning ? out : null, error: null };
+    return this.one ? { data: out[0] ?? null, error: null } : { data: this.op === 'select' || this.returning ? out : null, error: null };
   }
   then(resolve, reject) { return Promise.resolve(this.run()).then(resolve, reject); }
 }
-export function createClient() { return { from: table => new Query(table), rpc: async name => ({ data: DB.rpc?.[name] ?? 'owner-test', error: null }) }; }
+export function createClient() { return { auth: { getUser: async () => ({ data: { user: { id: 'owner-test' } } }) }, from: table => new Query(table), rpc: async (name, args) => { const handler = DB.rpc?.[name]; return { data: typeof handler === 'function' ? handler(args) : handler ?? 'owner-test', error: null }; } }; }

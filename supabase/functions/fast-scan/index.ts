@@ -28,6 +28,7 @@
 //  v14 (STEP 101): the runner label on 🚀 / 📈 shows today's strength meter (meter_state) — 1–5 squares, 🟪 above +50%.
 //  mode "diag": checks the bot (webhook / another program already reading its messages) without reading any message.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { addTier } from "../_shared/tier.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
@@ -341,7 +342,7 @@ Deno.serve(async (req: Request) => {
       const texts = msgs.map((m, k) => { const a = alerts[k], v = volLine(va[a.symbol]);
         const t = v ? m.replace(/\nSTOP /, v + '\nSTOP ') : m;
         return runners.has(a.symbol) && (a.kind === '1m' || a.kind === '5m' || a.kind === 'hi') ? bar(a.symbol) + (big.has(a.symbol) ? '\n🔥🔥 RUNNER ' : '\n🔥 RUNNER ') + t : t; });
-      await supa.from('telegram_outbox').insert(texts.map(text => ({ text }))); await flush();
+      await supa.from('telegram_outbox').insert(await Promise.all(texts.map(async text => ({ text: await addTier(supa, text) })))); await flush();
     }
     return Response.json({ cmds, on_list: syms.length, priced: got.length, sent: msgs.length, muted: muted.size, vol_refreshed: await refreshP });
   } catch (e) {

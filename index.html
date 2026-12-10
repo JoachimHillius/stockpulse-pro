@@ -8400,6 +8400,8 @@ async function saveFlowToSupabase(rows){
       }
     } catch(e){ console.warn('[Supabase] level computation error for', d, e); }
   }
+  // STEP 168: the Next day outlook uses the day's OMEN flow — work it out again now that it is saved (no answer needed, nothing is sent to Telegram)
+  try { supa.functions.invoke('next-day',{body:{mode:'refresh'}}).catch(()=>{}); } catch(_) {}
   console.log('[Supabase] Inserted',totalInserted,'rows total');
 }
 
@@ -17346,10 +17348,176 @@ function _spPopPanel(sym) {
     spr = `<div style="display:flex;gap:6px;flex-wrap:wrap;">${box('SPREAD', `${pct.toFixed(1)}%`, c, pct <= 10 ? 'tight' : pct <= 20 ? 'OK' : 'too wide')}${box('BID / ASK', `${Number(x.bid).toFixed(2)} / ${Number(x.ask).toFixed(2)}`, '', `$${Number(x.spread).toFixed(2)} wide`)}${box('CONTRACT', `${m}/${d} $${Number.isInteger(k) ? k : k.toFixed(2)}C`, '', `vol ${Number(x.vol || 0).toLocaleString()} · OI ${Number(x.oi || 0).toLocaleString()}`)}</div>
       <div style="font-size:9.5px;color:#8090a0;margin-top:4px;">At-the-money call, first expiry 5+ days out · checked ${_spWhen(x.checked_at)} ET · green ≤10%, yellow 10–20%, red >20%</div>`;
   }
-  return `<div style="padding:10px 12px;border-bottom:1px solid var(--border2);">
+  return _ndPanel(sym, r) + `<div style="padding:10px 12px;border-bottom:1px solid var(--border2);">
       <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin-bottom:6px;">SINGLE PATTERN · TRADE</div>${trade}
       <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">RSI · LAST 10 DAYS</div><div style="font-size:10.5px;">${_spRsi10(r)}</div>
       <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">OPTIONS SPREAD</div>${spr}</div>`;
+}
+// ══ STEP 168: "Next day" at the top of the Single Pattern pop-up — the 14 JR_MAG stocks (others: "not covered yet").
+// The server (supabase/functions/next-day) works out one pooled outlook per stock at 4:20 PM ET and after each OMEN upload; this only draws it.
+const ND = { cache: {}, status: '' };
+const ND_ICON = { green: '🟢', orange: '🟠', red: '🔴' };
+const _ndSigned = (v, d = 1) => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d);
+// "What's unusual" — the only things coloured here. A copy of unusualFlags() in supabase/functions/next-day/rules.js (a test runs both on the same cases).
+function _ndUnusual({ rsi = null, streakDir = null, streakN = 0, omenChg = null, move = null, newsVerdict = null } = {}) {
+  const green = [], red = [];
+  if (rsi != null && rsi < 30) green.push(`RSI ${Math.round(rsi)} (under 30)`);
+  if (streakDir === 'down' && streakN >= 4) green.push(`${streakN}↓ day down streak`);
+  if (omenChg != null && omenChg >= 30) green.push(`flow ${_ndSigned(omenChg, 0)}`);
+  if (move != null && move <= -4) green.push(`down ${Math.abs(move).toFixed(1)}% today (bounce setup)`);
+  if (newsVerdict === 'good') green.push('good news');
+  if (rsi != null && rsi > 70) red.push(`RSI ${Math.round(rsi)} (over 70)`);
+  if (omenChg != null && omenChg <= -30) red.push(`flow ${_ndSigned(omenChg, 0)}`);
+  if (newsVerdict === 'bad') red.push('bad news');
+  return { green, red };
+}
+function _ndFlagsHtml(sym, r, o) {
+  const arr = Array.isArray(r && r.rsi10) ? r.rsi10.filter(x => x && x.v != null) : [], rsi = arr.length ? Number(arr[arr.length - 1].v) : null;
+  const n = typeof _spNews !== 'undefined' ? _spNews[sym] : null;
+  const f = _ndUnusual({ rsi, streakDir: o ? o.streak_dir : null, streakN: o ? o.streak_n || 0 : 0, omenChg: o && o.omen_chg != null ? Number(o.omen_chg) : null, move: o && o.move_pct != null ? Number(o.move_pct) : null, newsVerdict: n ? n.verdict : null });
+  const chip = (t, c) => `<span class="nd-flag" data-c="${c}" style="display:inline-block;margin:3px 4px 0 0;padding:0 8px;border-radius:10px;border:1px solid var(--${c});color:var(--${c});background:${c === 'green' ? 'rgba(0,229,176,0.12)' : 'rgba(255,61,90,0.12)'};font-size:10.5px;">${_spEsc(t)}</span>`;
+  const html = f.green.map(t => chip(t, 'green')).join('') + f.red.map(t => chip(t, 'red')).join('');
+  return html ? `<div id="nd-unusual" style="margin-top:4px;"><span style="font-size:9px;letter-spacing:1px;color:#e0e0e0;">UNUSUAL</span> ${html}</div>` : '';
+}
+function _ndPanel(sym, r) {
+  const wrap = body => `<div id="hp-nextday" data-sym="${_spEsc(sym)}" style="padding:10px 12px;border-bottom:1px solid var(--border2);">${body}</div>`;
+  if (!JR_MAG.includes(sym)) return wrap(`<div style="font-size:11px;color:#8090a0;">Next day: not covered yet</div>${_ndFlagsHtml(sym, r, null)}`);
+  setTimeout(() => _ndLoad(sym, r), 0);
+  return wrap('<div style="font-size:11px;color:#8090a0;">NEXT DAY · loading…</div>');
+}
+async function _ndLoad(sym, r) {
+  const el = () => { const e = document.getElementById('hp-nextday'); return e && e.dataset.sym === sym ? e : null; };
+  try {
+    const supa = await getSupabaseAsync(); if (!supa) throw new Error('no client');
+    const [o, etf, model, up, m35] = await Promise.all([
+      supa.from('nextday_outlook').select('*').eq('symbol', sym).order('d', { ascending: false }).limit(1),
+      supa.from('nextday_etf').select('long_etf,inverse_etf').eq('symbol', sym).maybeSingle(),
+      sym === 'TSLA' ? supa.from('nextday_model').select('tos_note').maybeSingle() : Promise.resolve({ data: null }),
+      sym === 'TSLA' ? supa.from('nextday_uploads').select('id,d,slot,uploaded_at,file_time,last,summary').eq('symbol', 'TSLA').order('uploaded_at', { ascending: false }).limit(1) : Promise.resolve({ data: [] }),
+      supa.from('outlook35').select('*').eq('symbol', sym).order('d', { ascending: false }).limit(1),
+    ]);
+    ND.cache[sym] = { m: m35.error ? null : (m35.data || [])[0] || null, o: o.error ? null : (o.data || [])[0] || null, etf: etf.error ? null : etf.data, model: model.error ? null : model.data, upload: up.error ? null : (up.data || [])[0] || null, r };
+  } catch (e) { console.warn('[next day]', e); ND.cache[sym] = { m: null, o: null, etf: null, model: null, upload: null, r }; }
+  _ndRender(sym);
+}
+function _ndUploadLine(u) {
+  if (!u || !u.summary) return '<span style="color:#8090a0;">No thinkorswim file uploaded yet.</span>';
+  const s = u.summary, pc = s.totalExToday && s.totalExToday.pcVol, nx = s.next, n0 = v => v == null ? '—' : Number(v).toLocaleString('en-US');
+  const md = d => { const [, m, dd] = String(d).slice(0, 10).split('-').map(Number); return `${m}/${dd}`; };
+  return `<span style="color:#8090a0;">${md(u.d)} ${_spEsc(u.slot)}:</span> put/call volume <b>${pc == null ? '—' : Number(pc).toFixed(2)}</b> <span style="color:#8090a0;">(without options expiring that day)</span>${nx ? ` · max pain <b>${nx.maxPain ?? '—'}</b> (${md(nx.exp)})${nx.bigCall ? ` · biggest call strike <b>${nx.bigCall.strike}</b> (${n0(nx.bigCall.vol)})` : ''}${nx.bigPut ? ` · biggest put strike <b>${nx.bigPut.strike}</b> (${n0(nx.bigPut.vol)})` : ''}` : ''}`;
+}
+// ══ STEP 169: the "next 3-5 days" meter. The server (supabase/functions/outlook35) tests the signals on 2018-2023 and 2024-today and writes one row per stock;
+// this only draws it. Cut-offs match lightOfStats() in outlook35/rules.js: green 62%+ (and +1.5% average), red 42% or less (or −1.0% average).
+const _nd35Color = {
+  rsi: v => v == null ? '' : v < 30 ? 'green' : v > 70 ? 'red' : '',
+  move5: v => v == null ? '' : v <= -3 ? 'red' : v >= 3 ? 'green' : '',
+  market5: v => v == null ? '' : v <= -2 ? 'red' : v >= 2 ? 'green' : '',
+  vix: v => v == null ? '' : v >= 25 ? 'red' : '',
+  vix5: v => v == null ? '' : v >= 25 ? 'red' : '',
+  oil5: v => v == null ? '' : v > 5 ? 'red' : v < -5 ? 'green' : '',
+  ma: v => v == null ? '' : v < 0 ? 'red' : '',
+};
+function _nd35Facts(f) {
+  if (!f) return '';
+  const pc = (v, d = 1) => v == null ? '—' : `${_ndSigned(Number(v), d)}%`, n = v => v == null ? null : Number(v);
+  const part = (text, color) => `<span class="nd-fact"${color ? ` data-c="${color}" style="color:var(--${color});font-weight:600;"` : ''}>${_spEsc(text)}</span>`;
+  const maText = (label, d) => d == null ? `${label} —` : `${label} ${d >= 0 ? 'above' : 'below'} ${pc(d)}`;
+  const candle = { hammer: 'hammer', bullEngulf: 'bullish engulfing', bearEngulf: 'bearish engulfing', doji: 'doji' }[f.candle] || 'no pattern';
+  const candleColor = f.candle === 'hammer' || f.candle === 'bullEngulf' ? 'green' : f.candle === 'bearEngulf' ? 'red' : '';
+  const sector = f.sector ? `${f.sector} ${pc(f.sector1)} today / ${pc(f.sector5)} in 5d` : 'no sector';
+  const mk = (name, a, b) => `${name} ${pc(a)} / ${pc(b)}`;
+  const asof = f.asof || {}, md = d => { const [, mm, dd] = String(d).slice(0, 10).split('-').map(Number); return `${mm}/${dd}`; };
+  const old = (...syms) => { const d = syms.map(x => asof[x]).filter(Boolean).sort()[0]; return d ? ` (as of ${md(d)})` : ''; };   // values older than 1 trading day say so
+  const bits = [
+    part(f.rsi == null ? 'RSI —' : `RSI ${Math.round(f.rsi)}`, _nd35Color.rsi(n(f.rsi))),
+    part(sector + (f.sector ? old(f.sector) : ''), _nd35Color.move5(n(f.sector5))),
+    part(`${mk('SPY', f.spy1, f.spy5)}${old('SPY')} · ${mk('QQQ', f.qqq1, f.qqq5)}${old('QQQ')}`, _nd35Color.market5(Math.min(n(f.spy5) ?? 99, n(f.qqq5) ?? 99) === 99 ? null : Math.min(n(f.spy5), n(f.qqq5)))),
+    part((f.vix == null ? 'VIX —' : `VIX ${Number(f.vix).toFixed(1)} (${pc(f.vix5, 0)} in 5d)`) + old('VIX'), _nd35Color.vix(n(f.vix)) || _nd35Color.vix5(n(f.vix5))),
+    part(`oil ${pc(f.oil5)} in 5d${old('USO')}`, _nd35Color.oil5(n(f.oil5))),
+    part(`${maText('50d', n(f.d50))} · ${maText('100d', n(f.d100))} · ${maText('200d', n(f.d200))}`, _nd35Color.ma(n(f.d200))),
+    part(`candle: ${candle}`, candleColor),
+  ];
+  return `<div id="nd35-facts" style="font-size:11px;margin-top:6px;line-height:1.6;">${bits.join('<span style="color:#8090a0;"> | </span>')}</div>`;
+}
+function _nd35Html(sym, m, etf) {
+  const grey = t => `<div style="font-size:11px;color:#8090a0;margin-top:4px;">${t}</div>`;
+  if (!m) return grey(['SPCX', 'ANT'].includes(sym) ? 'Not enough price history for a tested 3–5 day meter yet.' : 'No 3–5 day meter yet — the first one is worked out at 9:45 AM ET.');
+  const light = m.light, hasOdds = m.up5 != null && m.n > 0, pos = hasOdds ? Math.max(0, Math.min(100, Math.round(Number(m.up5)))) : 50;
+  const money = v => v == null ? '—' : `${v >= 0 ? '+' : '−'}$${Math.abs(Number(v)).toFixed(Math.abs(Number(v)) < 10 ? 2 : 0)}`;
+  const name = light === 'green' ? etf && etf.long_etf : light === 'red' ? etf && etf.inverse_etf : '';
+  const call = light === 'green' ? `<b style="color:var(--green);">↑ ${_spEsc(name || '')}</b>` : light === 'red' ? `<b style="color:var(--red);">↓ ${_spEsc(name || '')}</b>` : '';
+  const used = Array.isArray(m.used) ? m.used : [], active = Array.isArray(m.active) ? m.active : [];
+  const labelOf = nm => (active.find(a => a.name === nm) || {}).label || nm;
+  const md = d => { const [, mm, dd] = String(d).slice(0, 10).split('-').map(Number); return `${mm}/${dd}`; };
+  const odds = hasOdds
+    ? `<div style="margin-top:4px;font-size:12.5px;"><b id="nd35-odds">${Math.round(Number(m.up5))}% up in 3–5 days</b> <span style="color:#8090a0;">(n=${m.n})</span> ${call}
+        <button type="button" class="fbtn" onclick="_ndEditEtf('${_spEsc(sym)}')" title="Edit the ETF names for ${_spEsc(sym)}" aria-label="Edit ETF names" style="padding:0 5px;margin-left:4px;">✎</button></div>
+      <div style="font-size:11.5px;margin-top:3px;"><span id="nd35-exp">expected 5-day move: <b>${money(m.exp_usd)}</b> (${_ndSigned(Number(m.avg5), 1)}%)</span> · <span id="nd35-reach">bounce reach: <b>${money(m.reach_usd)}</b> (${Math.round(Number(m.reach5))}% of cases reach +5%)</span></div>
+      <div style="font-size:10px;color:#8090a0;margin-top:2px;">Based on: ${used.map(labelOf).map(_spEsc).join(' + ')} · tested 2024–today</div>`
+    : grey(m.why === 'not enough data' ? 'Not enough data: the signals active now have fewer than 40 test cases.' : 'No tested signal is active right now.');
+  const arrow = m.conv_dir === 'up' ? '↑' : m.conv_dir === 'down' ? '↓' : '', cc = m.conviction === 'HIGH' ? (m.conv_dir === 'down' ? 'red' : 'green') : '';
+  const conviction = m.conviction ? `<div id="nd35-conviction" data-level="${_spEsc(m.conviction)}" style="font-size:11.5px;margin-top:3px;">Conviction: <b${cc ? ` data-c="${cc}" style="color:var(--${cc});"` : ''}>${_spEsc(m.conviction)}${arrow ? ' ' + arrow : ''}</b> <span style="color:#8090a0;">(${m.conv_k ? `${m.conv_k} agree${Array.isArray(m.conv_families) && m.conv_families.length ? ': ' + m.conv_families.map(_spEsc).join(', ') : ''}` : 'no tested signals agree'})</span></div>` : '';
+  const ln = m.line || null, part = (label, x) => x ? `<span class="nd-lp"${x.tone === 'green' || x.tone === 'red' ? ` data-c="${x.tone}" style="color:var(--${x.tone});font-weight:600;"` : x.tone === 'grey' ? ' data-c="grey" style="color:#8090a0;"' : ''}>${label}: ${_spEsc(x.text)}</span>` : '';
+  const lineHtml = ln ? `<div id="nd35-line" style="font-size:11px;margin-top:6px;line-height:1.6;">${[part('Pattern', ln.pattern), part('Candle', ln.candle), part('Last 3 days', ln.last3)].join('<span style="color:#8090a0;"> | </span>')}</div>` : '';
+  const checks = (light === 'orange' || light === 'red') && Array.isArray(m.checks) && m.checks.length ? `<div id="nd35-check" style="font-size:11.5px;margin-top:4px;"><b style="color:${light === 'red' ? 'var(--red)' : '#ffb020'};">Check:</b> ${m.checks.map(t => `<span style="color:var(--red);">${_spEsc(t)}</span>`).join(' · ')}</div>` : '';
+  const loose = active.filter(a => !a.counted).map(a => a.label);
+  const info = m.info || {}, news = Array.isArray(info.news_top) ? info.news_top : [];
+  const safe = u => /^https?:\/\//i.test(u || '') ? _spEsc(u) : '';
+  const newsHtml = `<div id="nd35-info" style="font-size:10.5px;color:#8090a0;margin-top:6px;"><b>Information only — not tested yet:</b> ${info.news_count || 0} headline${info.news_count === 1 ? '' : 's'} in 24h about ${_spEsc(sym)}, NVDA, AI, semis, Fed or oil${info.sp_verdict ? ` · news verdict: ${_spEsc(info.sp_verdict)}${info.n_good != null ? ` (${info.n_good} good / ${info.n_bad} bad)` : ''}` : ''}
+      ${news.map(n => safe(n.url) ? `<div><a href="${safe(n.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--text2);">${_spEsc(n.headline)}</a></div>` : `<div>${_spEsc(n.headline)}</div>`).join('')}</div>`;
+  return `<div style="font-size:11px;color:#8090a0;margin:2px 0 6px;">${ND_ICON[light]} 3–5 day meter · checked ${md(m.d)} ${_spEsc(m.slot)} ET</div>
+    <div id="nd-meter" style="position:relative;height:12px;border-radius:6px;margin:8px 0 2px;background:linear-gradient(90deg,var(--red) 0%,var(--red) 42%,#ffb020 42%,#ffb020 62%,var(--green) 62%,var(--green) 100%);"><div id="nd-needle" data-pos="${pos}" style="position:absolute;left:${pos}%;top:-4px;width:3px;height:20px;background:#fff;border-radius:2px;transform:translateX(-50%);box-shadow:0 0 3px #000;"></div></div>
+    <div style="display:flex;justify-content:space-between;font-size:10px;color:#8090a0;"><span style="color:var(--red);">↓ 42%</span><span style="color:#ffb020;">undecided</span><span style="color:var(--green);">62% ↑</span></div>
+    ${light === 'orange' && m.conviction === 'HIGH' ? `<div id="nd35-note" style="font-size:11px;color:#8090a0;margin-top:4px;">Meter: not enough data for this exact mix · Conviction HIGH from ${m.conv_k} famil${m.conv_k === 1 ? 'y' : 'ies'}</div>` : ''}
+    ${odds}${conviction}${checks}${_nd35Facts(m.facts)}${lineHtml}${loose.length ? `<div id="nd35-loose" style="font-size:10.5px;color:#8090a0;margin-top:3px;">Also active, not counted (not enough data): ${loose.map(_spEsc).join(', ')}</div>` : ''}${newsHtml}`;
+}
+function _ndRender(sym) {
+  const el = document.getElementById('hp-nextday'); if (!el || el.dataset.sym !== sym) return;
+  const c = ND.cache[sym] || {}, o = c.o, etf = c.etf || {}, label = 'font-size:9px;letter-spacing:1px;color:#e0e0e0;';
+  const md = d => { const [, m, dd] = String(d).slice(0, 10).split('-').map(Number); return `${m}/${dd}`; };
+  const m = c.m, meter = _nd35Html(sym, m, etf);
+  let top = meter;
+  if (o) {
+    const pOpen = Math.round(Number(o.p_open) * 100), pClose = Math.round(Number(o.p_close) * 100);
+    const sq = (Array.isArray(o.last10) ? o.last10 : []).map(x => `<span class="nd-sq ${x.up ? 'up' : 'down'}" title="${_spEsc(md(x.d))} ${_ndSigned(Number(x.pct), 2)}%" style="display:inline-block;width:13px;height:13px;margin-right:2px;border-radius:2px;background:${x.up ? 'var(--green)' : 'var(--red)'};"></span>`).join('');
+    const sn = o.streak_n ? `${o.streak_n}${o.streak_dir === 'down' ? '↓' : '↑'}` : '—', as = o.after_streak || {};
+    const afterTxt = !o.streak_n ? '' : as.upPct != null && as.samples >= 10 ? `after a streak like this: next open up <b>${as.upPct}%</b> of the time (${as.years} years, ${as.samples} cases)` : `after a streak like this: not enough past cases (${as.samples || 0})`;
+    top += `<div style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span id="nd-squares">${sq}</span><span id="nd-streak" style="font-weight:700;color:${o.streak_dir === 'down' ? 'var(--red)' : o.streak_dir === 'up' ? 'var(--green)' : '#8090a0'};">${sn}</span></div>
+      ${afterTxt ? `<div id="nd-after" style="font-size:11px;color:var(--text2);margin-top:2px;">${afterTxt}</div>` : ''}
+      <div id="nd-overnight" style="font-size:10.5px;color:#8090a0;margin-top:6px;">Overnight (not part of the meter): ${pOpen}% up by tomorrow's open · ${pClose}% by the close — after the ${md(o.d)} close</div>
+      <div id="nd-reason" style="font-size:10.5px;margin-top:2px;color:#8090a0;">${_spEsc(o.reason || '')}</div>
+      ${o.event_note ? `<div id="nd-event" style="font-size:11.5px;margin-top:3px;font-weight:600;color:#ff9f43;">${_spEsc(o.event_note)}</div>` : ''}`;
+  }
+  const tos = sym === 'TSLA' ? `<div id="nd-tos" style="margin-top:8px;font-size:11px;"><label class="fbtn" style="cursor:pointer;display:inline-block;">Upload thinkorswim file<input id="nd-file" type="file" accept=".csv,text/csv" style="display:none;" onchange="_ndUpload(this)"></label> <span id="nd-status" style="color:#8090a0;">${_spEsc(ND.status)}</span>
+      <div id="nd-tos-line" style="margin-top:4px;">${_ndUploadLine(c.upload)}</div><div style="color:#8090a0;font-size:10px;">${_spEsc(c.model && c.model.tos_note ? c.model.tos_note : 'thinkorswim put/call: weight 0 (0/20 trading days of uploads)')}</div></div>` : '';
+  el.innerHTML = `<div style="${label}">NEXT 3–5 DAYS</div>${top}${_ndFlagsHtml(sym, c.r, o)}${tos}`;
+}
+async function _ndEditEtf(sym) {
+  const c = (ND.cache[sym] ||= {}), cur = c.etf ? `${c.etf.long_etf || ''} / ${c.etf.inverse_etf || ''}` : ' / ';
+  const text = prompt(`ETF names for ${sym} (long / inverse). Names only.`, cur);
+  if (text == null) return;
+  const [a, b] = text.split('/').map(x => x.trim().toUpperCase()), ok = x => !x || /^[A-Z0-9.]{1,6}$/.test(x);
+  if (!ok(a) || !ok(b)) { alert('Use ticker names like TSLL / TSLZ.'); return; }
+  try {
+    const supa = await getSupabaseAsync();
+    const { error } = await supa.from('nextday_etf').upsert([{ symbol: sym, long_etf: a || null, inverse_etf: b || null, updated_at: new Date().toISOString() }], { onConflict: 'user_id,symbol' });
+    if (error) throw error;
+    c.etf = { long_etf: a || null, inverse_etf: b || null }; _ndRender(sym);
+  } catch (e) { alert('Could not save the ETF names: ' + e.message); }
+}
+async function _ndUpload(input) {
+  const file = input.files && input.files[0]; if (!file) return;
+  const say = t => { ND.status = t; const e = document.getElementById('nd-status'); if (e) e.textContent = t; };
+  if (file.size > 3e6) { say('That file is too large for a thinkorswim export.'); input.value = ''; return; }
+  say('Uploading…');
+  try {
+    const csv = await file.text(), supa = await getSupabaseAsync();
+    const { data, error } = await supa.functions.invoke('next-day', { body: { mode: 'upload', symbol: 'TSLA', csv } });
+    if (error) { let msg = error.message; try { const j = await error.context.json(); msg = j.error || msg; } catch (_) { /* keep the generic text */ } throw new Error(msg); }
+    if (!data || data.status !== 'ok') throw new Error((data && data.error) || 'Upload failed');
+    (ND.cache.TSLA ||= {}).upload = data.upload; ND.status = `Saved (${data.upload.slot})`;
+  } catch (e) { ND.status = 'Upload failed: ' + e.message; }
+  input.value = ''; _ndRender('TSLA');
 }
 // STEP 156: one line with the float and shares out now, and the change since the oldest saved row. Hidden when nothing is saved.
 // Number formats and the "outdated" rule match supabase/functions/float-sync/rules.js.

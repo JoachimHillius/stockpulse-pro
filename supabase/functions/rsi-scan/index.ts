@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { addTier } from "../_shared/tier.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -561,6 +562,7 @@ async function sendTelegram(supa: any, label: string, crossings: Crossing[]): Pr
     text = renderTelegramMessage(label, selection);
   }
   if (!text) return 'none';
+  text = await addTier(supa, text);   // STEP 169: tier square (the copy in the outbox below is the same text)
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
