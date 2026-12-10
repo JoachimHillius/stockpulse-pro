@@ -29,6 +29,7 @@
 //  mode "diag": checks the bot (webhook / another program already reading its messages) without reading any message.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { addTier } from "../_shared/tier.ts";
+import { meterSquares } from "../_shared/meter.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { guard } from '../_shared/guard.ts';
 
@@ -331,7 +332,7 @@ Deno.serve(guard(async (req: Request) => {
     }
     if (alerts.length) await supa.from('fast_alerts').insert(alerts);
     if (msgs.length) {
-      // today's runners (a 🟩/🟨 RUNNER alert today) carry the runner label on their 🚀 / 📈 messages too — e.g. the 4 PM spike
+      // today's runners (a RUNNER alert today) carry the runner label on their 🚀 / 📈 messages too — e.g. the 4 PM spike
       const asyms = [...new Set(alerts.map(a => a.symbol))];
       const [{ data: ra }, { data: ms }] = await Promise.all([
         supa.from('runner_alerts').select('symbol,tier').eq('d', et.date).in('symbol', asyms),
@@ -339,10 +340,10 @@ Deno.serve(guard(async (req: Request) => {
       const runners = new Set((ra || []).map((r: any) => r.symbol)), big = new Set((ra || []).filter((r: any) => r.tier === '15').map((r: any) => r.symbol));
       const lvl: Record<string, number> = Object.fromEntries((ms || []).map((r: any) => [r.symbol, Number(r.level) || 1]));
       // STEP 101: the runner label shows the strength meter (1–5 squares, 🟪 above +50%) instead of a fixed 5
-      const bar = (s: string) => { const n = lvl[s] || 1; return n >= 6 ? '🟪🟪🟪🟪🟪' : (big.has(s) ? '🟩' : '🟨').repeat(n); };
+      const bar: Record<string, string> = Object.fromEntries(await Promise.all([...runners].map(async (s: any) => [s, await meterSquares(supa, lvl[s] || 1, big.has(s))])));
       const texts = msgs.map((m, k) => { const a = alerts[k], v = volLine(va[a.symbol]);
         const t = v ? m.replace(/\nSTOP /, v + '\nSTOP ') : m;
-        return runners.has(a.symbol) && (a.kind === '1m' || a.kind === '5m' || a.kind === 'hi') ? bar(a.symbol) + (big.has(a.symbol) ? '\n🔥🔥 RUNNER ' : '\n🔥 RUNNER ') + t : t; });
+        return runners.has(a.symbol) && (a.kind === '1m' || a.kind === '5m' || a.kind === 'hi') ? (bar[a.symbol] ? bar[a.symbol] + '\n' : '') + (big.has(a.symbol) ? '🔥🔥 RUNNER ' : '🔥 RUNNER ') + t : t; });
       await supa.from('telegram_outbox').insert(await Promise.all(texts.map(async text => ({ text: await addTier(supa, text) })))); await flush();
     }
     return Response.json({ cmds, on_list: syms.length, priced: got.length, sent: msgs.length, muted: muted.size, vol_refreshed: await refreshP });

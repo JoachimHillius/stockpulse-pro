@@ -21456,9 +21456,9 @@ function jrEodRowHtml(r, i, opt) {
     : `<input type="checkbox" ${on || onList ? 'checked' : ''} ${dis ? 'disabled' : ''} title="${onList ? 'Already on the list for ' + jrShowMD(next) : dis ? 'The list is full' : 'Add to the list for ' + jrShowMD(next)}" onchange="jrEodTog('${r.symbol}')">`;
   if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${_wlSymBtns(r.symbol)}</td><td colspan="6" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>
     <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart">📈 Chart</button></td></tr>`;
-  if (opt.mag) {   // MAG 7+ live: the Telegram meter — 1 square = the stock's step, color = volume pace (🟩/🟥 ≥ 1×, 🟨/🟧 below)
+  if (opt.mag) {   // MAG 7+ live: the Telegram meter — 1 square = the stock's step, color = volume pace (strong ≥ 1×)
     const lv = r.level || 0, n = Math.min(Math.abs(lv), 6), strong = (r.rv || 0) >= 1;
-    const sq = !n ? '<span style="color:var(--text3);">⬜ flat</span>' : n >= 6 ? '🟪🟪🟪🟪🟪' : (lv > 0 ? (strong ? '🟩' : '🟨') : (strong ? '🟥' : '🟧')).repeat(n);
+    const sq = wmSquares(lv, strong) + (n ? '' : ' <span style="color:#facc15;">flat</span>');
     return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
     <td>${pick}</td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${wmMarks(r.symbol, { noMeter: true })}${_wlSymBtns(r.symbol)}</td><td>${px(r.close)}</td>
     <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
@@ -22477,13 +22477,15 @@ async function jrPdf(scope) {
 // s = the symbol, t = 2–5 words for the line, m = what it means, h = how it is worked out (the real rules from the code / database), d = what to do.
 // col: true = a column / chip, listed in the drop-down only (not in the one-line key).
 const LG_METER_HOW = "1 square = one step. MAG 7+: a step is the stock's own (its top-5% up day of the past year ÷ 5; 2% with under 20 days of data). Penny runners: 1 square at the runner alert, then +5% / +10% / +20% / +30%; a 10% fall from the last level removes a square.";
+// The meter colours — the page's one source (Telegram's is sp_meter_sq in the database).
+const METER_SQ = { up_s: '🟩', up_w: '🟦', flat: '🟨', dn_w: '🟧', dn_s: '🟥', top: '🟪' };
 const LG_ITEMS = {
-  up_s: { s: '🟩', t: 'up · strong volume', m: 'Up, on strong volume.', h: LG_METER_HOW + " Strong volume: MAG 7+ = at least a normal day's pace at this time of day · penny = at least 10× its 20-day average.", d: 'A strength gauge, not a buy signal — the Telegram message adds the odds of one more square.' },
-  up_w: { s: '🟨', t: 'up · weak', m: 'Up, on weak volume.', h: LG_METER_HOW + ' Weak volume: below the strong limit above.', d: 'The move is not backed by volume — be careful.' },
-  dn_w: { s: '🟧', t: 'down · weak', m: 'Down, on weak volume (MAG 7+).', h: 'Squares count steps below the previous close. Weak volume: below a normal day\'s pace.', d: 'A gauge of weakness; nothing to buy.' },
-  dn_s: { s: '🟥', t: 'down · strong', m: 'Down, on strong volume (MAG 7+).', h: 'Squares count steps below the previous close. Strong volume: at least a normal day\'s pace.', d: 'Selling with volume behind it.' },
-  flat: { s: '⬜', t: 'flat', m: 'Back near the previous close (MAG 7+).', h: 'Less than one step away from the previous close.', d: 'No signal.' },
-  top: { s: '🟪', t: 'beyond its top-5% day', m: 'Beyond its top-5% day: five purple squares.', h: "MAG 7+: 6 or more steps (5 steps = one of its top-5% up days of the past year). Penny runners: above +50% from the runner alert — only 3% of runners get there.", d: 'Very stretched and rare — do not treat it as an entry.' },
+  up_s: { s: METER_SQ.up_s, t: 'up · strong volume', m: 'Up, on strong volume.', h: LG_METER_HOW + " Strong volume: MAG 7+ = at least a normal day's pace at this time of day · penny = at least 10× its 20-day average.", d: 'A strength gauge, not a buy signal — the Telegram message adds the odds of one more square.' },
+  up_w: { s: METER_SQ.up_w, t: 'up · weak', m: 'Up, on weak volume.', h: LG_METER_HOW + ' Weak volume: below the strong limit above.', d: 'The move is not backed by volume — be careful.' },
+  dn_w: { s: METER_SQ.dn_w, t: 'down · weak', m: 'Down, on weak volume (MAG 7+).', h: 'Squares count steps below the previous close. Weak volume: below a normal day\'s pace.', d: 'A gauge of weakness; nothing to buy.' },
+  dn_s: { s: METER_SQ.dn_s, t: 'down · strong', m: 'Down, on strong volume (MAG 7+).', h: 'Squares count steps below the previous close. Strong volume: at least a normal day\'s pace.', d: 'Selling with volume behind it.' },
+  flat: { s: METER_SQ.flat, t: 'flat', m: 'Back near the previous close (MAG 7+).', h: 'Less than one step away from the previous close.', d: 'No signal.' },
+  top: { s: METER_SQ.top, t: 'beyond its top-5% day', m: 'Beyond its top-5% day: five purple squares.', h: "MAG 7+: 6 or more steps (5 steps = one of its top-5% up days of the past year). Penny runners: above +50% from the runner alert — only 3% of runners get there.", d: 'Very stretched and rare — do not treat it as an entry.' },
   fire2: { s: '🔥🔥', t: 'big runner', m: 'Runner alert, big tier: up 10%+ today and still rising.', h: '1M+ shares traded in the last 15 minutes (or up 30%+ with $1M+ traded today).', d: 'Check its phase line and float on the alert before acting.' },
   fire1: { s: '🔥', t: 'runner', m: 'Runner alert: up 10%+ today and still rising.', h: '1M+ shares traded in the last 30 minutes.', d: 'Check its phase line and float on the alert before acting.' },
   fifty: { s: '🟠', t: '50-50 candle', m: 'A 50-50 candle after a run: a small, balanced candle in the days after a big run.', h: "Body ≤ 30% of the day's range, close between 35% and 65% of the range, both wicks ≥ 25%, and the run is intact (it closes at least halfway up the run). Day 0 = the run's ignition day (+20%, 5× volume, 2M+ shares, $1M+ traded); Day N = N trading days later. Checked at 8:10 PM ET.", d: 'Watch above its high next morning; stop below its low.' },
@@ -22565,16 +22567,20 @@ const WM = { map: new Map(), at: 0, ok: false, loading: false, timer: null, q: {
 const WM_CHIPS = [['all', 'All'], ['5050', '🟠 50-50'], ['abcd', '📐 A-B-C-D'], ['runner', '🔥 Runner'], ['meter', '🟩 Meter']];
 const wmPx = v => v == null ? '?' : '$' + (Number(v) < 1 ? Number(v).toFixed(4) : Number(v).toFixed(2));
 const wmHM = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+function tgMeterSq(sq, flat) {   // the squares of a stored message, in today's colours
+  if (!sq) return null;
+  return flat ? METER_SQ.flat : sq.replace(/🌟/gu, METER_SQ.top).replace(/🟨/gu, METER_SQ.up_w);
+}
 function wmSquares(level, strong) {   // exactly as sp_meter_sq on Telegram
-  const n = Math.abs(Number(level) || 0); if (!n) return '⬜'; if (n >= 6) return '🟪🟪🟪🟪🟪';
-  return (level > 0 ? (strong ? '🟩' : '🟨') : (strong ? '🟥' : '🟧')).repeat(n);
+  const n = Math.abs(Number(level) || 0); if (!n) return METER_SQ.flat; if (n >= 6) return METER_SQ.top.repeat(5);
+  return METER_SQ[(level > 0 ? 'up_' : 'dn_') + (strong ? 's' : 'w')].repeat(n);
 }
 function wmMarks(sym, opt = {}) {   // html to put right after a ticker ('' when it has no marks); opt.noMeter leaves the squares out (the page has its own Meter column)
   const m = WM.map.get(sym); if (!m) return '';
   const out = [];
   if (!opt.noMeter && (m.meter_level != null || m.runner_tier)) {
     const sq = m.meter_level != null ? wmSquares(m.meter_level, m.meter_strong === true) : '', fire = m.runner_tier ? (m.runner_tier === '15' ? '🔥🔥' : '🔥') : '';
-    const tip = [m.meter_level != null ? `Meter ${Math.abs(m.meter_level)} ${m.meter_level < 0 ? 'down' : 'up'}${m.meter_strong == null ? '' : m.meter_strong ? ' · strong volume' : ' · weak volume'}${m.meter_at ? ' · ' + wmHM(m.meter_at) + ' ET' : ''}` : '', fire ? `${fire} runner alert today` : ''].filter(Boolean).join(' · ');
+    const tip = [m.meter_level != null ? `Meter ${m.meter_level === 0 ? 'flat' : Math.abs(m.meter_level) + (m.meter_level < 0 ? ' down' : ' up')}${m.meter_strong == null ? '' : m.meter_strong ? ' · strong volume' : ' · weak volume'}${m.meter_at ? ' · ' + wmHM(m.meter_at) + ' ET' : ''}` : '', fire ? `${fire} runner alert today` : ''].filter(Boolean).join(' · ');
     out.push(`<span class="wm-meter" title="${tgEsc(tip)}" style="letter-spacing:-1px;white-space:nowrap;">${sq}${fire ? `<span style="letter-spacing:0;margin-left:${sq ? 3 : 0}px;">${fire}</span>` : ''}</span>`);
   }
   if (m.fifty_d) out.push(`<span class="wm-5050" title="${tgEsc(`50-50 candle · Day ${m.fifty_day_n} after the run · watch above ${wmPx(m.fifty_hi)} · stop below ${wmPx(m.fifty_lo)}`)}" style="font-size:11px;">🟠</span>`);
@@ -22649,16 +22655,16 @@ function tgParse(m) {
   { const price = s => { const q = s.match(/\$([\d.,]+)/); return q ? +q[1].replace(/,/g, '') : null; }, chgOf = s => { const q = s.match(/([+-]\d+(?:\.\d+)?)% (?:today|vs close)/); return q ? +q[1] : null; };
     const rl = lines.find(l => /RUNNER\b/.test(l)), rx = rl && rl.match(new RegExp(`(🔥+)\\s*RUNNER\\s+(?:[^\\w\\s]+\\s+)*(${TG_SYM})(?![\\w])`, 'u'));
     if (rx) {   // "🟩🟩 ⏎ 🔥🔥 RUNNER 🚀 ARAY +8% …" / "🟨 ⏎ 🔥🔥 RUNNER GIPR · $0.2750 · +42% today"
-      const sq = (first.match(/^((?:🟩|🟨|🟧|🟥)+)\s*$/u) || [])[1] || null, fire = [...rx[1]].length >= 2 ? 2 : 1;
+      const sq = tgMeterSq((first.match(/^((?:🟩|🟦|🟨|🟧|🟥)+)\s*$/u) || [])[1]), fire = [...rx[1]].length >= 2 ? 2 : 1;
       out.push({ sym: rx[2], price: price(rl), chg: chgOf(rl), vol: vol(text), volPct: volPct(text), volPrev: volPrev(text), tier: null, type: fire === 2 ? '🔥🔥 Runner' : '🔥 Runner', runner: fire,
         meter: sq ? { sq, runner: true } : null, line: rl.trim() });
       return out;
     }
-    const mm = first.match(new RegExp(`^((?:🟩|🟨|🟧|🟥)+|(?:🟪|🌟)+|⬜)\\s+(${TG_SYM})(?![\\w])`, 'u'));
+    const mm = first.match(new RegExp(`^((?:🟩|🟦|🟨|🟧|🟥)+|(?:🟪|🌟)+|⬜)\\s+(${TG_SYM})(?![\\w])`, 'u'));
     if (mm) {   // the Telegram strength meter: MAG 7+ ("🟨🟨 MU +5.8% · $730.34") and the penny ladder ("🟩🟩 TWG $1.88 · +10% from the 4:08 PM runner alert")
       const mag = /MAG 7\+/.test(text), pace = (text.match(/volume pace ([\d.]+)×/) || text.match(/Volume ([\d.]+)× its/) || [])[1] || null, pc = first.slice(mm[0].length).match(/^\s*([+-]\d+(?:\.\d+)?)%/);
       out.push({ sym: mm[2], price: price(first), chg: mag && pc ? +pc[1] : pc && !/from the/.test(first) ? +pc[1] : null, move: pc ? +pc[1] : null, vol: vol(text), tier: null, type: /^(🟪|🌟)/u.test(mm[1]) ? '🟪 Meter' : '🟩 Meter',
-        meter: { sq: mm[1].replace(/🌟/gu, '🟪'), mag, pace }, line: first.trim() });
+        meter: { sq: tgMeterSq(mm[1], /back near the previous close/.test(first)), mag, pace }, line: first.trim() });
       return out;
     }
     const ff = first.match(new RegExp(`^(?:🟠|🔺)\\s+(${TG_SYM})\\s+—\\s+(50-50 candle|already above the 50-50 high)`, 'u'));   // STEP 302: the don't-chase text starts with 🔺 now (older ones with 🟠 still count as 🔺)
@@ -22994,8 +23000,8 @@ function tgRender() {
   const meterCell = g => {   // today's latest meter exactly as on Telegram + 🔥🔥 / 🔥 for runners
     const m = g.meter, fire = g.fire ? (g.fire >= 2 ? '🔥🔥' : '🔥') : '';
     if (!m && !fire) return '';
-    const n = m ? [...m.sq.replace(/⬜/g, '·')].length : 0, star = m && /^(🟪|🌟)/u.test(m.sq), up = m ? !/🟧|🟥/.test(m.sq) : null, strong = m ? /🟩|🟥/.test(m.sq) : null;
-    const tip = [m ? (star ? 'Beyond its top-5% day' : m.sq.startsWith('⬜') ? 'Flat' : `Level ${n} ${up ? 'up' : 'down'}`) : '', m && m.chg != null ? (m.chg > 0 ? '+' : '') + m.chg + '%' : '', m && m.pace ? `volume pace ${m.pace}× (${strong ? 'strong, ≥ 1×' : 'weak, < 1×'})` : m && !star && !m.sq.startsWith('⬜') ? (strong ? 'strong volume' : 'weak volume') : '',
+    const flat = m && m.sq === METER_SQ.flat, n = m ? [...m.sq].length : 0, star = m && /^(🟪|🌟)/u.test(m.sq), up = m ? !/🟧|🟥/u.test(m.sq) : null, strong = m ? /🟩|🟥/u.test(m.sq) : null;
+    const tip = [m ? (star ? 'Beyond its top-5% day' : flat ? 'Flat' : `Level ${n} ${up ? 'up' : 'down'}`) : '', m && m.chg != null ? (m.chg > 0 ? '+' : '') + m.chg + '%' : '', m && m.pace ? `volume pace ${m.pace}× (${strong ? 'strong, ≥ 1×' : 'weak, < 1×'})` : m && !star && !flat ? (strong ? 'strong volume' : 'weak volume') : '',
       g.fire ? (g.fire >= 2 ? '🔥🔥 runner' : '🔥 runner') : '', m ? 'at ' + tgTime(m.at) : ''].filter(Boolean).join(' · ');
     return `<span class="tg-meter" title="${tgEsc(tip)}" style="letter-spacing:-1px;">${m ? tgEsc(m.sq) : ''}${fire ? `<span style="letter-spacing:0;margin-left:${m ? 3 : 0}px;">${fire}</span>` : ''}</span>`;
   };
