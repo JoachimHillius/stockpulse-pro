@@ -12,6 +12,7 @@ import { YAHOO_UA } from '../_shared/yahoo.ts';
 import { addTier } from '../_shared/tier.ts';
 import { asPremarket, buildEvents, checkList, etfLine, PREMARKET_SLOT, premarketFlags, convictionText, convictionFor, countedSignals, describeToday, factsAt, groupByFlag, messagesFor, passingSignals, flagsOf, meterFor, rsiSeries, SECTOR_ETF, SEMIS, SIGNALS, shouldSend, slotNow, splitTrainTest, statsOf, telegramText, whyOf } from './rules.js';
 import { loadMag7 } from '../_shared/mag7.js';
+import { guard } from '../_shared/guard.ts';
 
 type Bar = { date: string; o: number; h: number; l: number; c: number; v: number };
 const CONTEXT = ['USO', 'SMH', 'XLK', 'XLC', 'XLY', 'SPY', 'QQQ', 'VIX'];
@@ -235,7 +236,7 @@ async function backtestReport(supa: any, today: string) {
   return { status: 'ok', table };
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}));
     const url = Deno.env.get('SUPABASE_URL')!, key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -263,4 +264,4 @@ Deno.serve(async (req: Request) => {
     console.error('[outlook35]', String(e).slice(0, 300));
     return Response.json({ status: 'error', error: String(e).slice(0, 200) }, { status: 500 });
   }
-});
+}));

@@ -151,7 +151,7 @@ globalThis.fetch = async url => {
 await import('../../supabase/functions/next-day/index.ts');
 const Real = Date;
 const at = iso => { globalThis.Date = class extends Real { constructor(...a) { a.length ? super(...a) : super(Real.parse(iso)); } static now() { return Real.parse(iso); } }; };
-const call = async (body = {}, headers = {}) => handler(new Request('http://x', { method: 'POST', headers, body: JSON.stringify(body) }));
+const call = async (body = {}, headers = {}) => handler(new Request('http://x', { method: 'POST', headers: { 'x-cron-secret': 'x', ...headers }, body: JSON.stringify(body) }));
 const reset = (drop = true) => {
   DB.tables = { sp_compare: SYMS.map(symbol => ({ symbol, list: 'mag7' })), price_history: SYMS.flatMap(s => books[s].map(b => ({ symbol: s, trading_date: b.d, open: b.o, close: b.c }))), omen_daily_summary: [], telegram_outbox: [], nextday_outlook: [], nextday_runs: [], nextday_uploads: [], nextday_model: [],
     nextday_etf: [{ symbol: 'TSLA', long_etf: 'TSLL', inverse_etf: 'TSLZ' }, { symbol: 'MU', long_etf: 'MUU', inverse_etf: 'MUD' }] };

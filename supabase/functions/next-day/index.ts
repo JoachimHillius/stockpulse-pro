@@ -11,6 +11,7 @@ import { YAHOO_UA } from '../_shared/yahoo.ts';
 import { addTier } from '../_shared/tier.ts';
 import { loadMag7 } from '../_shared/mag7.js';
 import { afterStreak, backtest, buildRows, evaluateTos, eventNote, featureVector, fitBoth, lastTen, lightOf, parseThinkorswim, predictBoth, reasonOf, slotOf, streakOf, summarize, telegramText, TOS, unusualFlags, weekOfMonth, weekdayOf } from './rules.js';
+import { guard } from '../_shared/guard.ts';
 
 let SYMBOLS: string[] = [];   // the MAG 7+ list, read from the database on every request (_shared/mag7.js)
 const UPLOAD_SYMBOLS = ['TSLA'];   // thinkorswim uploads: TSLA only for now
@@ -145,7 +146,7 @@ async function backtestReport(supa: any, today: string) {
   return { status: 'ok', testFrom: dayMinus(today, 365), report: backtest(rows, dayMinus(today, 365)).report };
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}));
     const url = Deno.env.get('SUPABASE_URL')!, key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -185,4 +186,4 @@ Deno.serve(async (req: Request) => {
     console.error('[next-day]', String(e).slice(0, 300));
     return Response.json({ status: 'error', error: String(e).slice(0, 200) }, { status: 500 });
   }
-});
+}, { admin: true }));

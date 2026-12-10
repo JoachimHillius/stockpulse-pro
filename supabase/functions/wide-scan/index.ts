@@ -8,6 +8,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { needsRefresh, pruneMarketSymbols } from "./rules.js";
+import { guard } from '../_shared/guard.ts';
 
 const YAHOO_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 interface YahooSession { cookie: string; crumb: string; }
@@ -120,7 +121,7 @@ async function refreshSymbolList(supa: any): Promise<number> {
   return list.length;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const startedAt = Date.now();
   try {
@@ -237,4 +238,4 @@ Deno.serve(async (req: Request) => {
     console.error('[wide-scan]', String(e).slice(0, 200));
     return json({ error: String(e) }, 500);
   }
-});
+}));

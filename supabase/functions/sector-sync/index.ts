@@ -2,6 +2,7 @@
 // Nasdaq sector names are mapped to the app's sector names. Runs weekly (cron) or on demand.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { guard } from '../_shared/guard.ts';
 
 const MAP: Record<string, string> = {
   'Technology': 'Technology', 'Telecommunications': 'Telecom', 'Health Care': 'Healthcare', 'Finance': 'Financials',
@@ -10,7 +11,7 @@ const MAP: Record<string, string> = {
 };
 const SEMI_RE = /semiconductor/i;
 
-Deno.serve(async () => {
+Deno.serve(guard(async () => {
   const started = Date.now();
   try {
     const r = await fetch('https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000&download=true', {
@@ -34,4 +35,4 @@ Deno.serve(async () => {
   } catch (e) {
     return Response.json({ error: String(e) }, { status: 500 });
   }
-});
+}));

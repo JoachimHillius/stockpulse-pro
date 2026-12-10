@@ -11,6 +11,7 @@
 // so their 424B filings are ignored.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { guard } from '../_shared/guard.ts';
 
 const UA = 'StockPulse Pro research admin@evolutionx4u.com';
 const MAX_PER_RUN = 120;
@@ -37,7 +38,7 @@ async function getJson(url: string): Promise<any | null> {
   return undefined; // failed (not "missing")
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   const started = Date.now();
   try {
     const body = await req.json().catch(() => ({}));
@@ -112,4 +113,4 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     return Response.json({ error: String(e) }, { status: 500 });
   }
-});
+}));

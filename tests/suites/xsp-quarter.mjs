@@ -74,7 +74,7 @@ globalThis.fetch = async (url, init) => {
 await import('../../supabase/functions/xsp-spx/index.ts');
 const Real = Date;
 const at = iso => { globalThis.Date = class extends Real { constructor(...a) { a.length ? super(...a) : super(Real.parse(iso)); } static now() { return Real.parse(iso); } }; };
-const call = async () => (await handler(new Request('http://x', { method: 'POST', body: JSON.stringify({ mode: 'quarter' }) }))).json();
+const call = async () => (await handler(new Request('http://x', { method: 'POST', headers: { 'x-cron-secret': 'x' }, body: JSON.stringify({ mode: 'quarter' }) }))).json();
 const reset = () => { DB.tables = { xsp_spx_days: [{ user_id: 'owner-test', d: DAY, xsp_long: 745, xsp_short: 746, spx_long: 7470, spx_short: 7475 }], telegram_outbox: [], xsp_spx_15min: [] }; sentToFunction.length = 0; optionsAvailable = true; };
 
 reset(); at(`${DAY}T19:30:00Z`);   // 14:30 New York (EST)
@@ -102,7 +102,7 @@ ok(!DB.tables.telegram_outbox[0].text.includes('⚠'), 'normal day: no warning (
 // one-off: stored past event days turn red, keeping their score; other days stay as they are
 reset(); DB.tables.xsp_spx_days = [{ user_id: 'owner-test', d: '2026-09-16', risk_score: 82, risk_light: 'red', risk_reason: 'old' }, { user_id: 'owner-test', d: '2026-09-17', risk_score: 90, risk_light: 'green', risk_reason: 'calm and steady' }, { user_id: 'owner-test', d: '2026-10-14', risk_score: null },
   { user_id: 'owner-test', d: '2026-09-11', risk_score: 81, risk_light: 'red', risk_reason: 'old' }, { user_id: 'owner-test', d: '2026-11-10', risk_score: 10, risk_light: 'red', risk_reason: 'old' }];
-const fixed = await (await handler(new Request('http://x', { method: 'POST', body: JSON.stringify({ mode: 'event_lights' }) }))).json(), [fed, other, noScore, cpi, redCpiRow] = DB.tables.xsp_spx_days;
+const fixed = await (await handler(new Request('http://x', { method: 'POST', headers: { 'x-cron-secret': 'x' }, body: JSON.stringify({ mode: 'event_lights' }) }))).json(), [fed, other, noScore, cpi, redCpiRow] = DB.tables.xsp_spx_days;
 ok(JSON.stringify(fixed.changed) === JSON.stringify({ '2026-09-16': 'red', '2026-09-11': 'orange', '2026-11-10': 'red' }) && cpi.risk_light === 'orange' && cpi.risk_reason === 'CPI today 8:30 AM — 🟠 (score 81)' && cpi.risk_score === 81 && redCpiRow.risk_light === 'red' && redCpiRow.risk_reason === 'CPI today 8:30 AM — 🔴 (score 10)' && fed.risk_light === 'red' && fed.risk_score === 82 && fed.risk_reason === 'Fed decision today 2:00 PM — 🔴 (score 82)' && other.risk_light === 'green' && other.risk_reason === 'calm and steady' && noScore.risk_light === undefined, 'past event days: Fed red, CPI orange (or red when the score says red), scores kept; a normal day and a day without a score untouched');
 reset(); at(`${DAY}T19:20:00Z`);
 ok((await call()).status === 'outside_window' && !DB.tables.xsp_spx_15min.length && !DB.tables.telegram_outbox.length, '14:20 → nothing');

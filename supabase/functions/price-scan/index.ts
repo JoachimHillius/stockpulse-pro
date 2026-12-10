@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { yahooSession, YAHOO_UA, type YahooSession } from "../_shared/yahoo.ts";
 import { loadMag7 } from "../_shared/mag7.js";
+import { guard } from '../_shared/guard.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -110,7 +111,7 @@ function quoteToRow(q: any, symbol: string, nowIso: string): any | null {
   };
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   const startedAt = Date.now();
@@ -182,4 +183,4 @@ Deno.serve(async (req: Request) => {
     console.error('[price-scan]', String(e).slice(0, 200));
     return json({ error: String(e) }, 500);
   }
-});
+}));

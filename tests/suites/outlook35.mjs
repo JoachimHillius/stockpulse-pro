@@ -176,7 +176,7 @@ globalThis.fetch = async url => {
 await import('../../supabase/functions/outlook35/index.ts');
 const Real = Date;
 const at = iso => { globalThis.Date = class extends Real { constructor(...a) { a.length ? super(...a) : super(Real.parse(iso)); } static now() { return Real.parse(iso); } }; };
-const call = async (body = {}) => handler(new Request('http://x', { method: 'POST', body: JSON.stringify(body) }));
+const call = async (body = {}) => handler(new Request('http://x', { method: 'POST', headers: { 'x-cron-secret': 'x' }, body: JSON.stringify(body) }));
 const lastClose = sym => rowsOf(sym).at(-1).close;   // (VIX is 15 in this made-up data)
 const reset = (tslaToday = lastClose('TSLA') * 0.82, drift = 0) => {
   DB.tables = { sp_compare: [...TICKS, 'SPCX', 'ANT'].map(symbol => ({ symbol, list: 'mag7' })), price_history: [...TICKS, ...CTX, 'SPCX'].flatMap(s => s === 'SPCX' ? rowsOf(s).slice(-100) : rowsOf(s, drift)), symbol_sectors: [{ symbol: 'TSLA', sector: 'Consumer' }, { symbol: 'AAPL', sector: 'Technology' }, { symbol: 'META', sector: 'Communication' }, { symbol: 'NVDA', sector: 'Semiconductors' }],

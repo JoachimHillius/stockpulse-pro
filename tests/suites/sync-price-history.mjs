@@ -27,7 +27,7 @@ globalThis.fetch = async url => {
 await import('../../supabase/functions/sync-price-history/index.ts');
 const Real = Date;
 const at = iso => { globalThis.Date = class extends Real { constructor(...a) { a.length ? super(...a) : super(Real.parse(iso)); } static now() { return Real.parse(iso); } }; };
-const run = async body => (await handler(new Request('http://x', { method: 'POST', body: JSON.stringify(body) }))).json();
+const run = async body => (await handler(new Request('http://x', { method: 'POST', headers: { 'x-cron-secret': 'x' }, body: JSON.stringify(body) }))).json();
 const reset = () => {
   DB.tables = { price_history: [], price_sync_status: ['SPY', 'QQQ', 'AAPL'].map(symbol => ({ symbol, last_status: 'success', last_synced_at: '2026-12-01T00:00:00Z', full_history_loaded: true, earliest_date: '2016-12-01' })) };
   oneMinuteUp = true;

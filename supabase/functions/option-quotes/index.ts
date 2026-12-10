@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { yahooSession, YAHOO_UA, type YahooSession } from "../_shared/yahoo.ts";
+import { guard } from '../_shared/guard.ts';
 
 // STEP 287 — price of the exact option contract for every open Journal option trade (jr_trades: kind 'option', exit is null).
 // Called by pg_cron every 15 min in market hours and by the Journal page on load. It takes NO input: the contracts always come
@@ -17,7 +18,7 @@ const FETCH_TIMEOUT_MS = 10_000;
 
 const num = (v: unknown): number | null => { const n = Number(v); return v != null && v !== '' && Number.isFinite(n) ? n : null; };
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   try {
@@ -84,4 +85,4 @@ Deno.serve(async (req: Request) => {
     console.error('[option-quotes]', String(e).slice(0, 200));
     return json({ error: String(e) }, 500);
   }
-});
+}, { admin: true }));

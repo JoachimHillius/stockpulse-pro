@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { addTier } from "../_shared/tier.ts";
 import { loadMag7 } from "../_shared/mag7.js";
+import { guard } from '../_shared/guard.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -710,7 +711,7 @@ function sanitizeCrossings(raw: unknown): Crossing[] {
   return out;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -799,4 +800,4 @@ Deno.serve(async (req: Request) => {
     console.error('[rsi-scan]', String(e).slice(0, 200));
     return json({ error: String(e) }, 500);
   }
-});
+}));

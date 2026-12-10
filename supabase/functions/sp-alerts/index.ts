@@ -24,6 +24,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { addTier } from "../_shared/tier.ts";
+import { guard } from '../_shared/guard.ts';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 const LEVELS: Record<string, number[]> = { large: [3, 6, 10], penny: [10, 20, 40] };
@@ -357,7 +358,7 @@ async function flush(supa: any) {
   try { const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(30_000) }); await r.text(); } catch (_) { /**/ }
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}));
     const mode = String(body.mode || 'ext');
@@ -647,4 +648,4 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     return Response.json({ error: String(e) }, { status: 500 });
   }
-});
+}));

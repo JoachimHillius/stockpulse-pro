@@ -8118,6 +8118,13 @@ const PRICE_SYNC_URL='https://siwrhqcojoyxxwaxnopc.supabase.co/functions/v1/sync
 const PRICE_SYNC_ANON_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNpd3JocWNvam95eHh3YXhub3BjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2MjEwMDUsImV4cCI6MjA5NDE5NzAwNX0._Dp0woo3iIcCCN5yQGgIGbBHZW8evf5MLUqIaudVlaU';
 let _priceSyncRunning=false;
 
+// The price sync does not accept the public key alone, so send the signed-in user's own token.
+async function priceSyncHeaders(){
+  const supa=await getSupabaseAsync();
+  const session=supa?(await supa.auth.getSession()).data?.session:null;
+  return {'Content-Type':'application/json','Authorization':'Bearer '+(session?.access_token||PRICE_SYNC_ANON_KEY),'apikey':PRICE_SYNC_ANON_KEY};
+}
+
 async function startPriceSync(forceRefresh){
   if(_priceSyncRunning){console.warn('[PriceSync] Already running');return;}
   _priceSyncRunning=true;
@@ -8143,7 +8150,7 @@ async function startPriceSync(forceRefresh){
     while(true){
       const r=await fetch(PRICE_SYNC_URL,{
         method:'POST',
-        headers:{'Content-Type':'application/json','Authorization':'Bearer '+PRICE_SYNC_ANON_KEY,'apikey':PRICE_SYNC_ANON_KEY},
+        headers:await priceSyncHeaders(),
         body:JSON.stringify({
           max_batch:30,
           force_refresh:!!forceRefresh,
@@ -18212,7 +18219,7 @@ async function _rsSyncPhase() {
       const tId = setTimeout(() => ctrl.abort(), 90000);
       const resp = await fetch(PRICE_SYNC_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + PRICE_SYNC_ANON_KEY, 'apikey': PRICE_SYNC_ANON_KEY },
+        headers: await priceSyncHeaders(),
         body: JSON.stringify({ tickers: chunk, max_batch: 30, stale_days: 1 }),
         signal: ctrl.signal,
       });
