@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isUsTradingDay } from "../_shared/market-days.ts";
-import { guard } from '../_shared/guard.ts';
+import { guard, serverHeaders } from '../_shared/guard.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -159,7 +159,7 @@ Deno.serve(guard(async (req: Request) => {
         const controller = new AbortController();
         const handoff = fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/mover-scan`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: serverHeaders(),
           body: JSON.stringify({ slot, offset: next }),
           signal: controller.signal,
         }).catch(() => {});

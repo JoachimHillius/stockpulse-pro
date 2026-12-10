@@ -26,7 +26,7 @@ globalThis.fetch = async (url) => {
 DB.tables = { user_watchlist: [], rsi_universe: [], sp_compare: [...MAG.map((symbol) => ({ symbol, list: 'mag7' })), { symbol: 'ZZZZ', list: 'penny' }],
   nextday_etf: [{ long_etf: 'TSLL', inverse_etf: 'TSLS' }, { long_etf: 'SNXX', inverse_etf: null }], price_live: [] };
 await import('../../supabase/functions/price-scan/index.ts');
-await handler(new Request('http://x', { method: 'POST', body: JSON.stringify({ force: true }) }));
+await handler(new Request('http://x', { method: 'POST', headers: { 'x-cron-secret': 'x' }, body: JSON.stringify({ force: true }) }));
 const missing = [...MAG, ...INDEX, 'TSLL', 'TSLS', 'SNXX'].filter((s) => !asked.has(s));
 ok(!missing.length && !asked.has('ZZZZ'), `price-scan with an empty watchlist asks for all 14, the index / sector ETFs and the bull / bear ETFs (missing: ${missing.join(', ') || 'none'})`);
 
@@ -34,7 +34,7 @@ ok((await loadMag7(createClient())).length === 14, 'the shared list is the sp_co
 DB.tables.sp_compare = [];
 ok(await loadMag7(createClient()).then(() => false, (e) => /empty/.test(e.message)), 'an empty MAG 7+ list is an error, not a silent scan of nothing');
 asked.clear();
-await handler(new Request('http://x', { method: 'POST', body: JSON.stringify({ force: true }) }));
+await handler(new Request('http://x', { method: 'POST', headers: { 'x-cron-secret': 'x' }, body: JSON.stringify({ force: true }) }));
 ok(asked.has('AAPL') && asked.has('QQQ'), 'if the list cannot be read, price-scan still scans the rest');
 
 const rsi = fs.readFileSync(new URL('../../supabase/functions/rsi-scan/index.ts', import.meta.url), 'utf8');

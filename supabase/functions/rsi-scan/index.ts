@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { addTier } from "../_shared/tier.ts";
 import { loadMag7 } from "../_shared/mag7.js";
-import { guard } from '../_shared/guard.ts';
+import { guard, serverHeaders } from '../_shared/guard.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -687,7 +687,7 @@ async function attachOptionsData(supa: any, rows: any[], previous: Map<string, a
 async function handOff(payload: unknown): Promise<void> {
   const controller = new AbortController();
   const request = fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/rsi-scan`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: serverHeaders(),
     body: JSON.stringify(payload), signal: controller.signal,
   }).catch((e) => { if (e?.name !== 'AbortError') console.error('[rsi-scan] handoff failed', String(e).slice(0, 80)); });
   await Promise.race([request, sleep(HANDOFF_WAIT_MS)]);

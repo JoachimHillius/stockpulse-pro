@@ -8,6 +8,12 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
 const sql = fs.readFileSync(new URL('../../supabase/migrations/20261218_lockdown.sql', import.meta.url), 'utf8');
 ok(!/Bearer [A-Za-z0-9]{8}|eyJ|https:\/\/[a-z0-9]{10,}\.supabase/.test(sql), 'no key or project address written in the migration');
 
+const app = fs.readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+const pageCalls = [...new Set([...app.matchAll(/\.rpc\(\s*['"]([a-z0-9_]+)|rest\/v1\/rpc\/([a-z0-9_]+)/g)].map((m) => m[1] || m[2]))];
+const closed = [...sql.match(/p\.proname like 'trigger[^\n]*[\s\S]*?\)\)\n\s*loop/)[0].matchAll(/'([a-z0-9_]{6,})'/g)].map((m) => m[1]);
+const broken = pageCalls.filter((name) => name.startsWith('trigger_') || closed.includes(name) || name.endsWith('_run'));
+ok(pageCalls.length > 40 && closed.length > 10 && !broken.length, `none of the ${pageCalls.length} database calls on the page is closed to signed-in users ${broken.join(', ')}`);
+
 const cache = path.join(os.homedir(), '.npm/_npx');
 const found = [new URL('../node_modules/@electric-sql/pglite/dist/index.js', import.meta.url).pathname,
   ...(fs.existsSync(cache) ? fs.readdirSync(cache).map((d) => path.join(cache, d, 'node_modules/@electric-sql/pglite/dist/index.js')) : [])].find((f) => fs.existsSync(f));
@@ -37,8 +43,12 @@ await db.exec(`
   create table sp_secrets (key text primary key, value text);
   revoke all on sp_secrets from anon, authenticated;
   create table net.calls (url text, headers jsonb);
-  create function net.http_post(url text, headers jsonb, body jsonb) returns bigint language sql as 'insert into net.calls values (url, headers); select 1::bigint';
+  create function net.http_post(url text, headers jsonb, body jsonb, timeout_milliseconds int default 0) returns bigint language sql as 'insert into net.calls values (url, headers); select 1::bigint';
   create table cron.job (jobid serial, jobname text, command text);
+  create function cron.schedule(text, text, text) returns bigint language sql as 'insert into cron.job (jobname, command) values ($1, $3) returning jobid::bigint';
+  create table price_live (symbol text, change_pct numeric, ext_change_pct numeric, market_state text, quote_date date, updated_at timestamptz);
+  create table sp_compare (symbol text, list text); create table nextday_etf (symbol text, long_etf text, inverse_etf text, updated_at timestamptz);
+  create function sp_is_trading_day(p_d date) returns boolean language sql as 'select true';
   create function cron.alter_job(job_id int, command text) returns void language sql as 'update cron.job j set command = $2 where j.jobid = $1';
   ${TABLES.map((t) => `create table ${t} (v int); insert into ${t} values (1); alter table ${t} enable row level security; create policy open_all on ${t} for all using (true) with check (true);`).join('\n')}
   create view jr_stage_v as select * from jr_stage;
@@ -60,6 +70,8 @@ const as = async (who, statement) => {
 };
 const count = async (who, table) => { const r = await as(who, `select count(*)::int n from ${table}`); return r.error ? 'denied' : r.rows[0].n; };
 
+// the migration that adds a server call runs BEFORE this one, so its call has to pick up the header
+await db.exec(fs.readFileSync(new URL('../../supabase/migrations/20261217_mag7_breadth.sql', import.meta.url), 'utf8'));
 try { await db.exec(sql); ok(false, 'without the stored secret the migration refuses to run'); }
 catch (e) { ok(/cron_secret is missing/.test(e.message), 'without the stored secret the migration refuses to run'); await db.exec('rollback'); }
 await db.exec(`insert into sp_secrets values ('cron_secret', '${'test-only-'.repeat(4)}')`);
@@ -106,5 +118,7 @@ const calls = (await db.query('select headers from net.calls')).rows;
 ok(calls.length === 4 && calls.every((c) => c.headers['x-cron-secret'] && c.headers['Content-Type']), 'database and scheduled calls all send the secret header');
 const jobs = (await db.query('select command from cron.job order by jobid')).rows;
 ok((jobs[0].command.match(/cron_headers/g) || []).length === 1 && jobs[1].command === 'select wl_autofill()', 'header added once; other jobs untouched');
+const breadth = (await db.query("select prosrc from pg_proc where proname = 'mag7_breadth_alert'")).rows[0].prosrc;
+ok(/public\.cron_headers\(\) \|\| jsonb_build_object\('Content-Type'/.test(breadth) && (await as('user', 'select mag7_breadth_alert()')).error, 'the breadth alert from the earlier migration sends the secret and stays server-only');
 
 process.exit(fails ? 1 : 0);

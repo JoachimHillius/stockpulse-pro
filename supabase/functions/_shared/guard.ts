@@ -10,6 +10,15 @@ const CORS = {
   'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
 };
 
+// for one function calling another (or itself): the gateway wants a key, the guard accepts either header
+export function serverHeaders(): Record<string, string> {
+  return {
+    'Content-Type': 'application/json',
+    Authorization: 'Bearer ' + Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+    'x-cron-secret': Deno.env.get('CRON_SECRET') || '',
+  };
+}
+
 // compares every character so response timing says nothing about the secret
 function same(given: string, expected: string): boolean {
   if (!expected || given.length !== expected.length) return false;

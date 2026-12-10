@@ -8,6 +8,7 @@ const root = new URL('../../supabase/functions/', import.meta.url);
 const realGuard = new URL('_shared/guard.ts', root).href;
 const stub = new URL('../lib/stub-supabase.mjs', import.meta.url).href;
 const marker = 'data:text/javascript,' + encodeURIComponent(`import { guard as real } from ${JSON.stringify(realGuard + '?real')};
+export { serverHeaders } from ${JSON.stringify(realGuard + '?real')};
 export const guard = (_handler, options) => real(() => new Response('ran'), options);`);
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, n) {
   if (s.endsWith('_shared/guard.ts')) return { url: ${JSON.stringify(marker)}, shortCircuit: true };
@@ -26,7 +27,8 @@ globalThis.fetch = async (url, options) => {
   return Response.json(token === 'admin-token');
 };
 
-const PAGE = ['chart-data', 'fast-scan', 'next-day', 'option-quotes', 'sync-price-history', 'sync-swing-baselines', 'ticker-info', 'yahoo-history'];
+const PAGE = ['chart-data', 'fast-scan', 'next-day', 'option-quotes', 'outlook35', 'sync-price-history', 'sync-swing-baselines', 'ticker-info', 'yahoo-history'];
+// (PAGE = a signed-in admin may call it too; outlook35 is not on the page, but its dry run is started with the owner's login)
 const PUBLIC = ['auth-login'];   // it is the login itself
 const all = fs.readdirSync(root).filter((d) => !d.startsWith('_') && fs.existsSync(new URL(d + '/index.ts', root))).sort();
 
@@ -46,6 +48,13 @@ for (const name of all.filter((d) => !PUBLIC.includes(d))) {
   if (await status({}, 'OPTIONS') !== 200) wrong.push('browser pre-check refused');
   ok(!wrong.length, `${name}: ${page ? 'server or signed-in admin' : 'server only'} ${wrong.join('; ')}`);
 }
+
+const { serverHeaders } = await import(realGuard + '?real');
+handler = null;
+await import(new URL('rsi-scan/index.ts?headers', root).href);
+const own = serverHeaders();
+ok(own['x-cron-secret'] === ENV.CRON_SECRET && await status(own) === 200 && await status({ 'x-cron-secret': own['x-cron-secret'] }) === 200, 'a function calling itself sends the server secret and is let in');
+ok(['mover-scan', 'rsi-scan'].every((name) => { const code = fs.readFileSync(new URL(name + '/index.ts', root), 'utf8'); const calls = [...code.matchAll(new RegExp('fetch\\(`[^`]*/functions/v1/' + name + '`,[\\s\\S]{0,120}', 'g'))]; return calls.length === 1 && calls[0][0].includes('headers: serverHeaders()'); }), 'mover-scan and rsi-scan self-calls use those headers');
 
 delete ENV.CRON_SECRET;
 ok(await status({ 'x-cron-secret': '' }) === 401 && await status({}) === 401, 'with no secret configured, an empty header still gets nothing');

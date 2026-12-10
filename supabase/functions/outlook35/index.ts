@@ -264,4 +264,4 @@ Deno.serve(guard(async (req: Request) => {
     console.error('[outlook35]', String(e).slice(0, 300));
     return Response.json({ status: 'error', error: String(e).slice(0, 200) }, { status: 500 });
   }
-}));
+}, { admin: true }));   // admin too: the dry run is started by hand with the owner's login
