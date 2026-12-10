@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { sessionsOf, windowStats, topWindows, fetchChart, runTiming, newYorkTime } from '../../supabase/functions/_shared/mag7-timing.js';
+import { register } from 'node:module';
+import { sessionsOf, windowStats, topWindows, fetchChart, runStock, runAll, newYorkTime } from '../../supabase/functions/_shared/mag7-timing.js';
 import { isUsTradingDay, isUsHalfDay } from '../../supabase/functions/_shared/market-days.ts';
 import { DB, createClient } from '../lib/stub-supabase.mjs';
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
@@ -36,6 +37,25 @@ for (const [season, date, offset] of [['summer', '2026-07-15', '-04:00'], ['wint
 }
 ok(newYorkTime(Date.parse('2026-11-02T14:30:00Z')).minute === 570 && newYorkTime(Date.parse('2026-10-30T13:30:00Z')).minute === 570, 'the clock change in between does not shift the 9:30 window');
 
+{
+  // the quick conversion gives the same answer as asking Intl for every bar, also around both clock changes, and barely asks
+  const slow = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  let wrong = 0, seen = 0;
+  for (const around of ['2026-03-08T07:00:00Z', '2026-11-01T06:00:00Z']) for (let m = -2880; m <= 2880; m += 5) {
+    const ms = Date.parse(around) + m * 60000, [date, time] = slow.format(ms).split(' '), got = newYorkTime(ms); seen++;
+    if (got.date !== date || got.minute !== Number(time.slice(0, 2)) * 60 + Number(time.slice(3))) wrong++;
+  }
+  ok(!wrong && seen > 2000, `New York time matches around both clock changes (${seen} bars, ${wrong} wrong)`);
+  const real = Intl.DateTimeFormat.prototype.formatToParts; let asked = 0;
+  Intl.DateTimeFormat.prototype.formatToParts = function (...a) { asked++; return real.apply(this, a); };
+  const bars = [];
+  for (let day = 0; day < 100; day++) for (let m = 0; m < 192; m++) bars.push([Date.parse('2026-06-01T08:00:00Z') / 1000 + day * 86400 + m * 300, 100, 101, 100, 100, 1]);
+  const started = process.cpuUsage(); const sessions = sessionsOf(chartOf(bars), Date.parse('2026-12-09T17:00:00Z')); topWindows(sessions);
+  const cpu = (process.cpuUsage(started).user + process.cpuUsage(started).system) / 1000;
+  Intl.DateTimeFormat.prototype.formatToParts = real;
+  ok(sessions.length === 60 && asked > 0 && asked <= 100 * 16, `one stock (${bars.length} bars) asks for the time zone ${asked} times, once an hour, not once a bar (${Math.round(cpu)} ms CPU here)`);
+}
+
 // ---- market calendar ----
 ok(isUsHalfDay('2026-11-27') && isUsHalfDay('2026-12-24') && isUsHalfDay('2025-07-03') && !isUsHalfDay('2026-07-02') && !isUsHalfDay('2027-12-24') && !isUsHalfDay('2026-11-25'), 'half days: after Thanksgiving, Christmas Eve, July 3');
 {
@@ -54,13 +74,13 @@ const days = tradingDays('2026-08-03', 61).slice(1);
     if (i < 40) bars.push(bar(d, '16:00', 0.7, '-04:00', { volume: 0 }));
   });
   const chart = chartOf(bars), now = Date.parse('2026-12-09T17:00:00Z');
-  const all = windowStats(sessionsOf(chart, now)), top = topWindows(chart, now), names = top.map((w) => w.window_start);
+  const all = windowStats(sessionsOf(chart, now)), top = topWindows(sessionsOf(chart, now)), names = top.map((w) => w.window_start);
   ok(all.find((w) => w.window_start === '04:00').days === 39 && !names.includes('04:00'), 'a window with data on 39 days is not ranked, even with the biggest move');
   ok(top.find((w) => w.window_start === '16:00')?.days === 40, 'a window with data on 40 days is ranked');
-  ok(names.join() === '11:00,09:30,16:00,10:00,12:00' && top.map((w) => w.rank).join() === '1,2,3,4,5', `ranked by average move, top 5 (${names.join()})`);
-  const first = top[0], open = top[1];
-  ok(first.avg_move_pct > 3.9 && first.median_move_pct < 0.11, `average and median are both kept (${first.avg_move_pct} / ${first.median_move_pct})`);
-  ok(open.up_pct === 75 && open.days === 60 && open.vol_share > 0 && top[2].vol_share === null, `% up, days, volume share; no reported volume shows as unknown (${open.up_pct}% ${open.days}d ${open.vol_share}%)`);
+  ok(names.join() === '09:30,16:00,10:00,12:00,13:00' && top.map((w) => w.rank).join() === '1,2,3,4,5', `ranked by the typical (median) move, top 5 (${names.join()})`);
+  const spiky = all.find((w) => w.window_start === '11:00'), open = top[0];
+  ok(spiky.avg_move_pct > 3.9 && spiky.median_move_pct < 0.11 && !names.includes('11:00'), `12 huge days lift the average to ${spiky.avg_move_pct}% but the window is not ranked (typical ${spiky.median_move_pct}%)`);
+  ok(open.avg_move_pct > 0 && open.up_pct === 75 && open.days === 60 && open.vol_share > 0 && top[1].vol_share === null, `% up, days, volume share; no reported volume shows as unknown (${open.up_pct}% ${open.days}d ${open.vol_share}%)`);
 }
 {
   const chart = chartOf([bar('2026-12-07', '15:55', 0, '-05:00'), [stamp('2026-12-08', '09:30', '-05:00'), 199, 201, 200, 200, 1]], 50);
@@ -74,15 +94,53 @@ const answer = (chart) => Response.json({ chart: { result: [chart] } });
   let calls = 0; const waits = [];
   const got = await fetchChart('AAA', { fetchImpl: async () => (++calls < 3 ? new Response('', { status: 429 }) : answer(full)), sleep: async (ms) => waits.push(ms) });
   ok(calls === 3 && waits.join() === '4000,8000' && got.timestamp.length, 'rate limit: waits longer each time, then succeeds');
-  DB.tables.sp_compare = ['AAA', 'NEWCO', 'LIMITED'].map((symbol) => ({ symbol, list: 'mag7' }));
+}
+
+// ---- one stock at a time ----
+const now = Date.parse('2026-12-09T17:00:00Z'), quick = async () => {};
+{
   DB.tables.mag7_timing = [{ symbol: 'AAA', rank: 5, window_start: '19:00' }, { symbol: 'LIMITED', rank: 1, window_start: '10:00' }];
-  const fetchImpl = async (url) => (url.includes('LIMITED') ? new Response('', { status: 429 }) : answer(url.includes('NEWCO') ? chartOf([bar('2026-12-07', '09:30', 1, '-05:00')]) : full));
-  const options = { fetchImpl, sleep: async () => {}, now: Date.parse('2026-12-09T17:00:00Z') };
-  const dry = await runTiming(createClient(), { ...options, dry: true });
-  ok(dry.results.AAA.length === 3 && DB.tables.mag7_timing.length === 2, 'dry run works the windows out and saves nothing');
-  const run = await runTiming(createClient(), options), saved = (s) => DB.tables.mag7_timing.filter((r) => r.symbol === s);
+  const saved = (s) => DB.tables.mag7_timing.filter((r) => r.symbol === s);
+  const dry = await runStock(createClient(), 'AAA', { fetchImpl: async () => answer(full), sleep: quick, now, dry: true });
+  ok(dry.windows.length === 3 && DB.tables.mag7_timing.length === 2, 'dry run works the windows out and saves nothing');
+  await runStock(createClient(), 'AAA', { fetchImpl: async () => answer(full), sleep: quick, now });
   ok(saved('AAA').map((r) => r.rank).sort().join() === '1,2,3' && saved('AAA').every((r) => r.computed_at), 'saved ranks replace the old ones, leftovers removed');
-  ok(saved('LIMITED').length === 1 && !saved('NEWCO').length && /rate limit/.test(run.skipped.LIMITED) && /only 1 full day|only \d+ full days/.test(run.skipped.NEWCO), 'a stock that fails keeps its old rows; one with too little history is skipped');
+  const limited = await runStock(createClient(), 'LIMITED', { fetchImpl: async () => new Response('', { status: 429 }), sleep: quick, now });
+  const young = await runStock(createClient(), 'NEWCO', { fetchImpl: async () => answer(chartOf([bar('2026-12-07', '09:30', 1, '-05:00')])), sleep: quick, now });
+  ok(/rate limit/.test(limited.skipped) && saved('LIMITED').length === 1 && /full days/.test(young.skipped) && !saved('NEWCO').length, 'a stock that fails keeps its old rows; one with too little history is skipped');
+  let running = 0, most = 0; const calls = [];
+  const out = await runAll(['A', 'B', 'C'], async (s) => {
+    calls.push(s); most = Math.max(most, ++running); await new Promise((r) => setTimeout(r, 5)); running--;
+    if (s === 'B') throw new Error('546');
+    return { windows: [{ rank: 1 }] };
+  }, { sleep: quick });
+  ok(calls.join() === 'A,B,B,C' && most === 1 && Object.keys(out.results).join() === 'A,C' && out.skipped.B === '546', 'one call per stock, one at a time; a call that dies is tried once more and the rest still run');
+  ok((await runAll(['A'], async () => ({ windows: [] }), { sleep: quick, deadline: -1 })).skipped.A === 'out of time', 'a run that is out of time says which stocks were left');
+}
+
+// ---- the real server function calling itself (made-up keys, no network) ----
+{
+  register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, n) {
+    if (/^(npm:|jsr:|https:\\/\\/esm\\.sh\\/)/.test(s)) return { url: s.includes('edge-runtime') ? 'data:text/javascript,' : ${JSON.stringify(new URL('../lib/stub-supabase.mjs', import.meta.url).href)}, shortCircuit: true };
+    return n(s, c);
+  }`));
+  const ENV = { SUPABASE_URL: 'http://stub.invalid', SUPABASE_SERVICE_ROLE_KEY: 'service-key-for-tests', CRON_SECRET: 'server-secret-for-tests' };
+  let handler; const stocks = [], realFetch = globalThis.fetch;
+  globalThis.Deno = { serve: (h) => { handler = h; }, env: { get: (k) => ENV[k] } };
+  const send = (body, headers) => handler(new Request('http://stub.invalid/functions/v1/mag7-timing', { method: 'POST', headers, body: JSON.stringify(body) }));
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes('/functions/v1/mag7-timing')) { stocks.push(JSON.parse(options.body).symbol); return send(JSON.parse(options.body), options.headers); }
+    if (String(url).includes('finance.yahoo.com')) return answer(full);
+    throw new Error('no network in tests: ' + url);
+  };
+  await import('../../supabase/functions/mag7-timing/index.ts');
+  DB.tables.sp_compare = ['AAA', 'BBB'].map((symbol) => ({ symbol, list: 'mag7' }));
+  DB.tables.mag7_timing = [];
+  const secret = { 'x-cron-secret': ENV.CRON_SECRET };
+  const result = await (await send({}, secret)).json();
+  ok(stocks.join() === 'AAA,BBB' && Object.keys(result.results).join() === 'AAA,BBB' && new Set(DB.tables.mag7_timing.map((r) => r.symbol)).size === 2, `the nightly call runs each stock as its own call, with the server headers (${stocks.join()})`);
+  ok((await send({ symbol: 'ZZZ' }, secret)).status === 400 && (await send({}, { Authorization: 'Bearer public-key' })).status === 401, 'a stock outside MAG 7+ and a caller without the secret are refused');
+  globalThis.fetch = realFetch;
 }
 
 // ---- who may read, and the nightly job ----
@@ -162,12 +220,12 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
     await page.evaluate((m) => jrEodScan('mag', m), mode);
     await page.waitForSelector('#jr-eod .mt-best');
     const v = await view();
-    ok(v.at > 0 && v.cells.NVDA?.[0] === '9:30–10:00 · 0.62%' && v.cells.AAPL?.[0] === '4:00–4:30 PM · 0.40%' && v.cells.MSFT?.[0] === '—', `${tag} MAG 7+ ${mode}: Best time column (${v.cells.NVDA?.[0]} | ${v.cells.AAPL?.[0]})`);
+    ok(v.at > 0 && v.cells.NVDA?.[0] === '9:30–10:00 · 0.5% typical' && v.cells.AAPL?.[0] === '4:00–4:30 PM · 0.3% typical' && v.cells.MSFT?.[0] === '—', `${tag} MAG 7+ ${mode}: Best time column (${v.cells.NVDA?.[0]} | ${v.cells.AAPL?.[0]})`);
     ok(v.cells.TSLA?.[1] === true && v.cells.NVDA?.[1] === false && v.widths === String(v.heads), `${tag} MAG 7+ ${mode}: only the window running now is highlighted; columns line up (${v.widths}/${v.heads})`);
   }
   await page.click('#jr-eod .mt-best >> text=9:30–10:00');
   const pop = await page.evaluate(() => { const m = document.getElementById('mt-pop'); return m && { rows: [...m.querySelectorAll('tr')].slice(1).map((r) => [...r.cells].map((c) => c.textContent).join('|')), text: m.textContent }; });
-  ok(pop?.rows[0] === '1|9:30–10:00|0.62%|0.52%|55%|8.4%|60' && pop.rows[1] === '2|4:00–4:30 AM|0.50%|0.40%|55%|—|44' && /NVDA/.test(pop.text) && /Updated 12\/8\/2026/.test(pop.text), `${tag} click: top times table with update date (${pop?.rows.join(' / ')})`);
+  ok(pop?.rows[0] === '1|9:30–10:00|0.52%|0.62%|55%|8.4%|60' && pop.rows[1] === '2|4:00–4:30 AM|0.40%|0.50%|55%|—|44' && /Typical.*Average/.test(pop.text) && /NVDA/.test(pop.text) && /Updated 12\/8\/2026/.test(pop.text), `${tag} click: top times table with update date (${pop?.rows.join(' / ')})`);
   await page.keyboard.press('Escape');
   ok(await page.evaluate(() => !document.getElementById('mt-pop') && !!document.getElementById('jr-eod')), `${tag} Esc closes the small table, the Scan window stays`);
   await page.evaluate(() => jrEodScan('small', 'close'));
