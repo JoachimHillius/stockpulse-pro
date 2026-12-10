@@ -2,7 +2,6 @@
 // Pure math plus the fetch/save steps, kept out of index.ts so the tests can run them without a network.
 import { isUsTradingDay, isUsHalfDay } from './market-days.ts';
 import { YAHOO_UA } from './yahoo.ts';
-import { loadMag7 } from './mag7.js';
 
 export const DAYS = 60;
 export const MIN_DAYS = 40;   // a window seen on fewer days (thin premarket) is not ranked
@@ -10,9 +9,19 @@ const FIRST_MINUTE = 4 * 60, LAST_MINUTE = 20 * 60, WINDOW = 30;
 const OPEN = 9 * 60 + 30, CLOSE = 16 * 60, HALF_DAY_CLOSE = 13 * 60;
 
 const NEW_YORK = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+// Asking Intl for every one of ~11,000 bars used up the server's CPU limit. The distance to UTC only changes on a whole
+// hour (the clock change), so it is looked up once per hour and reused.
+const HOUR = 3600000, offsets = new Map();
 export function newYorkTime(milliseconds) {
-  const part = Object.fromEntries(NEW_YORK.formatToParts(new Date(milliseconds)).map((p) => [p.type, p.value]));
-  return { date: `${part.year}-${part.month}-${part.day}`, minute: Number(part.hour) * 60 + Number(part.minute) };
+  const hour = Math.floor(milliseconds / HOUR);
+  let offset = offsets.get(hour);
+  if (offset === undefined) {
+    const part = Object.fromEntries(NEW_YORK.formatToParts(new Date(hour * HOUR)).map((p) => [p.type, Number(p.value)]));
+    offset = Date.UTC(part.year, part.month - 1, part.day, part.hour, part.minute) - hour * HOUR;
+    offsets.set(hour, offset);
+  }
+  const local = new Date(milliseconds + offset);
+  return { date: local.toISOString().slice(0, 10), minute: local.getUTCHours() * 60 + local.getUTCMinutes() };
 }
 const clock = (minute) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 const round = (value, places) => Math.round(value * 10 ** places) / 10 ** places;
@@ -74,10 +83,11 @@ export function windowStats(sessions) {
   return windows;
 }
 
-export function topWindows(chart, now = Date.now()) {
-  return windowStats(sessionsOf(chart, now))
+// Ranked by the typical (median) day: a few earnings evenings lift an average a lot and the median hardly at all.
+export function topWindows(sessions) {
+  return windowStats(sessions)
     .filter((w) => w.days >= MIN_DAYS)
-    .sort((a, b) => b.avg_move_pct - a.avg_move_pct || a.window_start.localeCompare(b.window_start))
+    .sort((a, b) => b.median_move_pct - a.median_move_pct || b.avg_move_pct - a.avg_move_pct || a.window_start.localeCompare(b.window_start))
     .slice(0, 5)
     .map((w, i) => ({ rank: i + 1, ...w }));
 }
@@ -102,29 +112,42 @@ export async function fetchChart(symbol, { fetchImpl = fetch, sleep = pause, tri
   throw new Error('Yahoo rate limit');
 }
 
-// All MAG 7+ stocks. A stock that fails, or has too little history, keeps the rows it already has. dry = work out, save nothing.
-export async function runTiming(supa, { dry = false, now = Date.now(), fetchImpl, sleep = pause, deadline = 120000 } = {}) {
-  const symbols = await loadMag7(supa), startedAt = Date.now(), results = {}, skipped = {};
-  const computedAt = new Date(now).toISOString();
-  for (const [i, symbol] of symbols.entries()) {
-    try {
-      if (Date.now() - startedAt > deadline) throw new Error('out of time');
-      if (i) await sleep(1500);
-      const chart = await fetchChart(symbol, { fetchImpl, sleep });
-      const days = sessionsOf(chart, now).length;
-      if (days < MIN_DAYS) { skipped[symbol] = `only ${days} full days of data`; continue; }
-      const top = topWindows(chart, now);
-      results[symbol] = top;
-      if (dry) continue;
+// ONE stock: fetch, work out, save. A stock that fails, or has too little history, keeps the rows it already has.
+// dry = work out, save nothing.
+export async function runStock(supa, symbol, { dry = false, now = Date.now(), fetchImpl, sleep = pause } = {}) {
+  try {
+    const sessions = sessionsOf(await fetchChart(symbol, { fetchImpl, sleep, tries: 3 }), now);
+    if (sessions.length < MIN_DAYS) return { symbol, skipped: `only ${sessions.length} full days of data` };
+    const top = topWindows(sessions);
+    if (!dry) {
       if (top.length) {
+        const computedAt = new Date(now).toISOString();
         const { error } = await supa.from('mag7_timing').upsert(top.map((w) => ({ symbol, ...w, computed_at: computedAt })), { onConflict: 'symbol,rank' });
         if (error) throw new Error('save failed: ' + error.message);
       }
       const { error } = await supa.from('mag7_timing').delete().eq('symbol', symbol).gte('rank', top.length + 1);
       if (error) throw new Error('cleanup failed: ' + error.message);
-    } catch (e) {
-      skipped[symbol] = String(e?.message || e);
     }
+    return { symbol, windows: top };
+  } catch (e) {
+    return { symbol, skipped: String(e?.message || e) };
   }
-  return { dry, computed_at: computedAt, results, skipped };
+}
+
+// The whole list, one stock per call to the server (each call has its own CPU limit), one after the other.
+// A call that dies is tried once more; whatever happens, the next stock still runs.
+export async function runAll(symbols, callStock, { sleep = pause, deadline = 110000 } = {}) {
+  const startedAt = Date.now(), results = {}, skipped = {};
+  for (const [i, symbol] of symbols.entries()) {
+    if (Date.now() - startedAt > deadline) { skipped[symbol] = 'out of time'; continue; }
+    if (i) await sleep(1500);
+    let outcome;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try { outcome = await callStock(symbol); break; }
+      catch (e) { outcome = { skipped: String(e?.message || e) }; if (!attempt) await sleep(3000); }
+    }
+    if (outcome?.windows) results[symbol] = outcome.windows;
+    else skipped[symbol] = outcome?.skipped || 'no answer';
+  }
+  return { results, skipped };
 }

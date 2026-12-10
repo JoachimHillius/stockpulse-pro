@@ -21457,7 +21457,7 @@ function jrEodWhy(r, live) {   // short "why" chips; hover = what it means
   if (r.split) chip('split?', 'var(--amber)', 'The daily data looks like a reverse split — the % change is left blank unless the live quote has it; relative volume left out');
   return c.join('');
 }
-// "Best time" (MAG 7+): the 30-minute window with the biggest usual move, from the nightly mag7_timing table.
+// "Best time" (MAG 7+): the 30-minute window with the biggest typical (median) move, from the nightly mag7_timing table.
 const MT = { map: new Map(), at: 0, busy: false, timer: 0 };
 async function mtLoad() {
   if (MT.busy || (MT.at && Date.now() - MT.at < 30 * 60000)) return;
@@ -21492,7 +21492,7 @@ function mtCell(sym) {
   const w = (MT.map.get(sym) || [])[0];
   if (!w) return '<td style="color:var(--text3);" title="Not worked out yet">—</td>';
   const s = mtMin(w.window_start), e = mtMin(w.window_end), on = mtIsNow(s, e);
-  return `<td><button type="button" class="jr-btn sm mt-best${on ? ' mt-now' : ''}" data-s="${s}" data-e="${e}" style="white-space:nowrap;${mtStyle(on)}" onclick="mtOpen('${sym}')" title="${on ? 'Now inside this window. ' : ''}Click for the top 5 times (New York time)">${mtLabel(w)} · ${Number(w.avg_move_pct).toFixed(2)}%</button></td>`;
+  return `<td><button type="button" class="jr-btn sm mt-best${on ? ' mt-now' : ''}" data-s="${s}" data-e="${e}" style="white-space:nowrap;${mtStyle(on)}" onclick="mtOpen('${sym}')" title="${on ? 'Now inside this window. ' : ''}Click for the top 5 times (New York time)">${mtLabel(w)} · ${Number(w.median_move_pct).toFixed(1)}% typical</button></td>`;
 }
 function mtOpen(sym) {
   mtClose();
@@ -21503,9 +21503,9 @@ function mtOpen(sym) {
   const updated = new Date(list[0].computed_at).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'numeric', day: 'numeric', year: 'numeric' });
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;padding:14px 16px;max-width:100%;max-height:100%;overflow:auto;">
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;"><b style="color:var(--green);">${jrEsc(sym)} · best times (New York)</b><button type="button" class="jr-btn sm" style="margin-left:auto;" onclick="mtClose()" aria-label="Close">✕</button></div>
-    <table class="jr-tbl"><tr><th>#</th><th>Window</th><th title="Average high-to-low move in the window, as % of the previous close">Avg move</th><th>Median</th><th title="Days the window ended higher than it started">Up</th><th title="Share of the day's volume">Volume</th><th>Days</th></tr>
-    ${list.map(w => `<tr><td>${w.rank}</td><td style="white-space:nowrap;">${mtLabel(w)}</td><td><b>${Number(w.avg_move_pct).toFixed(2)}%</b></td><td>${Number(w.median_move_pct).toFixed(2)}%</td><td>${Math.round(w.up_pct)}%</td><td>${w.vol_share == null ? '—' : Number(w.vol_share).toFixed(1) + '%'}</td><td>${w.days}</td></tr>`).join('')}</table>
-    <div style="font-size:11px;color:var(--text3);margin-top:8px;">Last 60 trading days · how big the move is, not which way · Updated ${updated}</div></div>`;
+    <table class="jr-tbl"><tr><th>#</th><th>Window</th><th title="The middle day: half of the days moved more, half less. High to low in the window, as % of the previous close. The list is ranked by this.">Typical</th><th title="Average move — a few big days, like earnings, pull it up">Average</th><th title="Days the window ended higher than it started">Up</th><th title="Share of the day's volume">Volume</th><th>Days</th></tr>
+    ${list.map(w => `<tr><td>${w.rank}</td><td style="white-space:nowrap;">${mtLabel(w)}</td><td><b>${Number(w.median_move_pct).toFixed(2)}%</b></td><td>${Number(w.avg_move_pct).toFixed(2)}%</td><td>${Math.round(w.up_pct)}%</td><td>${w.vol_share == null ? '—' : Number(w.vol_share).toFixed(1) + '%'}</td><td>${w.days}</td></tr>`).join('')}</table>
+    <div style="font-size:11px;color:var(--text3);margin-top:8px;">Last 60 trading days · ranked by the typical (median) day · how big the move is, not which way · Updated ${updated}</div></div>`;
   document.body.appendChild(m);
   window.addEventListener('keydown', mtEsc, true);
 }
