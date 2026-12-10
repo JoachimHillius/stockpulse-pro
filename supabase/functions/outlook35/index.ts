@@ -10,10 +10,12 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
 import { YAHOO_UA } from '../_shared/yahoo.ts';
 import { addTier } from '../_shared/tier.ts';
-import { asPremarket, buildEvents, checkList, etfLine, PREMARKET_SLOT, premarketFlags, convictionText, convictionFor, countedSignals, describeToday, factsAt, groupByFlag, messagesFor, passingSignals, flagsOf, meterFor, rsiSeries, SECTOR_ETF, SEMIS, SIGNALS, shouldSend, slotNow, splitTrainTest, statsOf, SYMBOLS, telegramText, whyOf } from './rules.js';
+import { asPremarket, buildEvents, checkList, etfLine, PREMARKET_SLOT, premarketFlags, convictionText, convictionFor, countedSignals, describeToday, factsAt, groupByFlag, messagesFor, passingSignals, flagsOf, meterFor, rsiSeries, SECTOR_ETF, SEMIS, SIGNALS, shouldSend, slotNow, splitTrainTest, statsOf, telegramText, whyOf } from './rules.js';
+import { loadMag7 } from '../_shared/mag7.js';
 
 type Bar = { date: string; o: number; h: number; l: number; c: number; v: number };
 const CONTEXT = ['USO', 'SMH', 'XLK', 'XLC', 'XLY', 'SPY', 'QQQ', 'VIX'];
+let SYMBOLS: string[] = [];   // the MAG 7+ list, read from the database on every request (_shared/mag7.js)
 const MIN_HISTORY = 260;   // about a year of days — less than that and the 200-day average is not there for the backtest
 const etTimeFormat = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const etMinutes = (ms: number) => { const [h, m] = etTimeFormat.format(new Date(ms)).split(':').map(Number); return h * 60 + m; };
@@ -241,6 +243,7 @@ Deno.serve(async (req: Request) => {
     const { data: owner, error: ownerError } = await supa.rpc('sp_owner');
     if (ownerError || !owner) throw new Error('no owner');
     const today = etToday();
+    SYMBOLS = await loadMag7(supa);
     if (body.mode === 'backtest') return Response.json(await backtestReport(supa, today));
     const minutes = etMinutes(Date.now());
     if (body.dry === true) {

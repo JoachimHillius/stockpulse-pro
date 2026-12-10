@@ -1,7 +1,6 @@
 // STEP 169: "next 3-5 days" meter for the MAG 7+ stocks.
 // Pure functions (no network, no DB) so the edge function, the backtest and the tests share one copy.
 
-export const SYMBOLS = ['AAPL', 'AMD', 'AMZN', 'ANT', 'AVGO', 'GOOGL', 'META', 'MSFT', 'MU', 'NVDA', 'SNDK', 'SPCX', 'TSLA', 'TSM'];
 export const SEMIS = ['NVDA', 'MU', 'AMD', 'AVGO', 'TSM', 'SNDK'];
 
 // symbol_sectors raw value -> sector ETF (the sector_override "MAG 7+" label is NOT used here)
@@ -617,7 +616,7 @@ export function etfLine(longEtf, inverseEtf, quotes = {}) {
 }
 
 // STEP 178. A 🟢 / 🔴 meter message needs at least one signal about the STOCK itself: oil, sector and market move every stock at once.
-export const STOCK_FAMILIES = ['setup', 'candle', 'sequence', 'Single Pattern', 'moving averages'];
+export const STOCK_FAMILIES = ['setup', 'candle', 'sequence', 'Single Pattern'];
 export const stockSpecific = (used) => (used || []).some((name) => STOCK_FAMILIES.includes(familyOf(name)));
 
 // The messages of one stock plus the colour to remember. At 4:05 AM only HIGH conviction sends. A held-back 🟢 / 🔴 is NOT

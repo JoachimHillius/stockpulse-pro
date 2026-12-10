@@ -9,10 +9,10 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
 import { YAHOO_UA } from '../_shared/yahoo.ts';
 import { addTier } from '../_shared/tier.ts';
+import { loadMag7 } from '../_shared/mag7.js';
 import { afterStreak, backtest, buildRows, evaluateTos, eventNote, featureVector, fitBoth, lastTen, lightOf, parseThinkorswim, predictBoth, reasonOf, slotOf, streakOf, summarize, telegramText, TOS, unusualFlags, weekOfMonth, weekdayOf } from './rules.js';
 
-// the same 14 stocks as JR_MAG in index.html (a test keeps the two lists equal)
-const SYMBOLS = ['TSLA', 'META', 'MSFT', 'AMZN', 'AAPL', 'GOOGL', 'NVDA', 'MU', 'AMD', 'AVGO', 'SNDK', 'TSM', 'SPCX', 'ANT'];
+let SYMBOLS: string[] = [];   // the MAG 7+ list, read from the database on every request (_shared/mag7.js)
 const UPLOAD_SYMBOLS = ['TSLA'];   // thinkorswim uploads: TSLA only for now
 const TRAIN_YEARS = 5;
 const etTimeFormat = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -152,6 +152,7 @@ Deno.serve(async (req: Request) => {
     const supa = createClient(url, key);
     const { data: owner, error: ownerError } = await supa.rpc('sp_owner');
     if (ownerError || !owner) throw new Error('no owner');
+    SYMBOLS = await loadMag7(supa);
     const today = etToday(), hm = etHm(Date.now());
 
     if (body.mode === 'upload' || body.mode === 'refresh') {   // the signed-in user's own token (the page calls these)

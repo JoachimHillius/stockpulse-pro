@@ -10,10 +10,11 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
 const ME = { role: 'admin', first_name: 'Test', last_name: 'T', username: 'tester', status: 'active', users_open: true, welcomed_at: '2026-01-01T00:00:00Z', features: { all: true } };
 const SESSION = { access_token: 'test-token-not-real', refresh_token: 'test-refresh-not-real', token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: '00000000-0000-0000-0000-000000000001', aud: 'authenticated', role: 'authenticated', email: 'tester@example.test', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' } };
 
-// the two lists of the 14 stocks (the Scan window's and the function's) must be the same
+// STEP 179: no server function keeps a typed copy of the 14 stocks — they all read sp_compare "mag7"
 const jrMag = html.toString().match(/const JR_MAG = \[([^\]]*)\]/)[1].match(/'([A-Z]+)'/g).map(x => x.replace(/'/g, ''));
-const fnMag = fs.readFileSync(new URL('../../supabase/functions/next-day/index.ts', import.meta.url), 'utf8').match(/const SYMBOLS = \[([^\]]*)\]/)[1].match(/'([A-Z]+)'/g).map(x => x.replace(/'/g, ''));
-ok(jrMag.length === 14 && JSON.stringify(jrMag) === JSON.stringify(fnMag), 'the function covers the same 14 stocks as the Scan window (JR_MAG)');
+const fnDir = new URL('../../supabase/functions/', import.meta.url);
+const copies = fs.readdirSync(fnDir, { recursive: true }).filter(f => /\.(ts|js)$/.test(f)).filter(f => /'SNDK',\s*'(TSM|SPCX)'|'SPCX',\s*'(TSLA|ANT)'/.test(fs.readFileSync(new URL(f, fnDir), 'utf8')));
+ok(jrMag.length === 14 && !copies.length, `no typed copy of the MAG 7+ list in the server functions (${copies.join(', ') || 'none'})`);
 ok(/supa\.functions\.invoke\('next-day',\{body:\{mode:'refresh'\}\}\)/.test(html.toString()), 'an OMEN upload asks for a refreshed outlook');
 
 const days = ['11/25', '11/26', '11/28', '12/1', '12/2', '12/3', '12/4', '12/7', '12/8', '12/9'], ups = [1, 1, 0, 1, 1, 0, 0, 0, 0, 0];

@@ -15,6 +15,12 @@ const COLOURS = ['green', 'blue', 'yellow', 'orange', 'red'];
 const scan = (d, slot) => MAG.slice(0, 12).map((symbol, i) => ({ symbol, d, slot, light: COLOURS[i % 5] }));   // SPCX and ANT never have a meter
 const QUOTES = MAG.map((symbol, i) => ({ symbol, change_pct: i % 2 ? -1.5 : 2.25, ext_change_pct: 0.7, market_state: 'PRE' }));
 let rows = scan('2026-12-09', '9:45 AM');
+// STEP 179: quotes for the breadth count — `down` of the 14 are down, the rest up, QQQ at `qqq` %
+const breadthQuotes = (down, qqq, { pre = false, age = 0, day = '2026-12-09' } = {}) => [...MAG, 'QQQ'].map((symbol, i) => {
+  const pct = symbol === 'QQQ' ? qqq : i < down ? -1.2 : 1.2;
+  return { symbol, change_pct: pre ? 9 : pct, ext_change_pct: pre ? pct : 9, market_state: pre ? 'PRE' : 'REGULAR', quote_date: pre ? '2026-12-08' : day, updated_at: new Date(Date.now() - age * 60000).toISOString() };
+});
+let quotes = QUOTES;
 
 for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const [w, h, label] of [[1400, 900, 'desktop'], [390, 844, 'iPhone']]) {
   const tag = `${bn} ${label}`;
@@ -27,7 +33,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
     if (p.includes('/functions/v1/')) return route.fulfill({ json: {} });
     if (p.endsWith('/rpc/sp_me')) return route.fulfill({ json: ME });
     if (name === 'outlook35') return route.fulfill({ json: rows });
-    if (name === 'price_live' && (u.searchParams.get('symbol') || '').startsWith('in.')) return route.fulfill({ json: QUOTES });
+    if (name === 'price_live' && (u.searchParams.get('symbol') || '').startsWith('in.')) return route.fulfill({ json: quotes });
     return route.fulfill({ json: [] });
   });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errs.push(e.message));
@@ -64,6 +70,20 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   ok(v.missed === '0', `${tag}: holiday (Christmas) → not amber`);
   v = await reload(scan('2026-12-11', '3:45 PM'), { day: '2026-12-12', min: 12 * 60 });
   ok(v.missed === '0', `${tag}: Saturday → not amber`);
+
+  const breadth = async (next, clock = { day: '2026-12-09', min: 12 * 60 }) => {
+    quotes = next;
+    await page.evaluate(async (c) => { window._scEtNow = () => c; await scMag7Load(); }, clock);
+    return page.evaluate(() => { const el = document.getElementById('sc-mag7-breadth'); return el ? `${el.dataset.direction}|${el.textContent}|${el.style.color}` : 'hidden'; });
+  };
+  let b = await breadth(breadthQuotes(9, -1.1));
+  ok(b === 'drop|9 of 14 down · QQQ −1.1%|var(--red)', `${tag}: broad drop shows red (${b})`);
+  b = await breadth(breadthQuotes(4, 0.9, { pre: true }), { day: '2026-12-09', min: 300 });
+  ok(b === 'rally|10 of 14 up · QQQ +0.9%|var(--green)', `${tag}: premarket broad rally shows green (${b})`);
+  b = await breadth(breadthQuotes(8, -1.1));
+  ok(b.startsWith('none|8 of 14 down · QQQ −1.1%'), `${tag}: 8 down is only a count, not red (${b})`);
+  ok(await breadth(breadthQuotes(9, -1.1, { age: 20 })) === 'hidden' && await breadth(breadthQuotes(9, -1.1), { day: '2026-12-09', min: 17 * 60 }) === 'hidden' && await breadth(breadthQuotes(9, -1.1, { day: '2026-12-08' })) === 'hidden', `${tag}: old quotes, after 4 PM or yesterday's session → no count`);
+  quotes = QUOTES;
 
   const days = []; for (let t = Date.UTC(2025, 0, 1); t <= Date.UTC(2030, 11, 31); t += 864e5) days.push(new Date(t).toISOString().slice(0, 10));
   const inPage = await page.evaluate((list) => list.map((d) => _scTradingDay(d)), days);

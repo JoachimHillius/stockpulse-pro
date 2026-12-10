@@ -13243,6 +13243,24 @@ function _scEtNow() {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
   return { day: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
 }
+// STEP 179: how many of the MAG 7+ are down / up right now — the same rule as mag7_breadth() in the database (which sends the alert):
+// premarket % before 9:30, day % after, quotes of the last 15 minutes, 4:00 AM–4:00 PM on trading days. null = nothing to show.
+function _scBreadth(quotes, now) {
+  if (!_scTradingDay(now.day) || now.min < 240 || now.min > 962) return null;
+  const pre = now.min < 570;
+  const pctOf = q => {
+    if (!q || !(Date.now() - Date.parse(q.updated_at) < 15 * 60000)) return null;
+    const live = pre ? q.market_state === 'PRE' : q.quote_date === now.day && !['PRE', 'PREPRE'].includes(q.market_state);
+    const raw = pre ? q.ext_change_pct : q.change_pct;
+    return live && raw != null ? Number(raw) : null;
+  };
+  const pcts = JR_MAG.map(sym => pctOf(quotes[sym])).filter(x => x != null), qqq = pctOf(quotes.QQQ);
+  if (!pcts.length) return null;
+  const down = pcts.filter(x => x < 0).length, up = pcts.filter(x => x > 0).length;
+  const direction = down >= 9 && qqq != null && qqq <= -0.75 ? 'drop' : up >= 9 && qqq != null && qqq >= 0.75 ? 'rally' : '';
+  const side = direction === 'drop' || (!direction && down >= up) ? `${down} of ${JR_MAG.length} down` : `${up} of ${JR_MAG.length} up`;
+  return { direction, text: side + (qqq == null ? '' : ` · QQQ ${qqq < 0 ? '−' : '+'}${Math.abs(qqq).toFixed(1)}%`) };
+}
 function _scMag7Html(rows, quotes) {
   const now = _scEtNow(), rank = name => SC_MAG7_SLOTS.findIndex(x => x.name === name);
   const newest = [...rows].sort((a, b) => String(b.d).localeCompare(String(a.d)) || rank(b.slot) - rank(a.slot))[0] || null;
@@ -13259,7 +13277,9 @@ function _scMag7Html(rows, quotes) {
     const dot = ND_ICON[light[sym]] || '<span class="sc-nodot" title="no meter" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#6a7a8a;"></span>';
     return `<button type="button" class="sc-mag7-sym" data-sym="${sym}" data-light="${ND_ICON[light[sym]] ? light[sym] : 'none'}" onclick="openSymPattern('${sym}')" style="background:none;border:1px solid var(--border2);border-radius:5px;padding:3px 7px;cursor:pointer;font-family:var(--font);font-size:11px;color:var(--text);">${dot} <b>${sym}</b> <span style="color:${pct == null ? '#8090a0' : pct >= 0 ? 'var(--green)' : 'var(--red)'};">${pct == null ? '—' : `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%`}</span></button>`;
   }).join('');
-  return `<div id="sc-mag7-line" data-missed="${missed ? 1 : 0}" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px;"><span id="sc-mag7-head" style="font-size:11px;font-weight:700;color:${missed ? 'var(--amber)' : 'var(--cyan)'};">${_spEsc(head)}</span>${chips}</div>`;
+  const breadth = _scBreadth(quotes, now);
+  const breadthHtml = breadth ? `<span id="sc-mag7-breadth" data-direction="${breadth.direction || 'none'}" style="font-size:11px;font-weight:700;color:${breadth.direction === 'drop' ? 'var(--red)' : breadth.direction === 'rally' ? 'var(--green)' : '#8090a0'};">${_spEsc(breadth.text)}</span>` : '';
+  return `<div id="sc-mag7-line" data-missed="${missed ? 1 : 0}" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px;"><span id="sc-mag7-head" style="font-size:11px;font-weight:700;color:${missed ? 'var(--amber)' : 'var(--cyan)'};">${_spEsc(head)}</span>${breadthHtml}${chips}</div>`;
 }
 async function scMag7Load() {
   const box = document.getElementById('sc-mag7'); if (!box) return;
@@ -13267,7 +13287,7 @@ async function scMag7Load() {
     const supa = await getSupabaseAsync(); if (!supa) return;
     const [scan, live] = await Promise.all([
       supa.from('outlook35').select('symbol,d,slot,light').order('d', { ascending: false }).limit(40),
-      supa.from('price_live').select('symbol,change_pct,ext_change_pct,market_state').in('symbol', JR_MAG),
+      supa.from('price_live').select('symbol,change_pct,ext_change_pct,market_state,quote_date,updated_at').in('symbol', [...JR_MAG, 'QQQ']),
     ]);
     if (scan.error) throw scan.error;   // never show "missed" just because the read failed
     box.innerHTML = _scMag7Html(scan.data || [], Object.fromEntries((live.error ? [] : live.data || []).map(q => [q.symbol, q])));

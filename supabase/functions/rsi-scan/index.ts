@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { addTier } from "../_shared/tier.ts";
+import { loadMag7 } from "../_shared/mag7.js";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -275,7 +276,10 @@ async function buildUniverse(supa: any): Promise<{ symbols: string[], extras: Ma
   for (const r of await pagedRead(supa, 'scanner_watchlist', 'symbol, sector', 'id')) touch(r.symbol, 'scanner', r.sector);
   for (const r of await pagedRead(supa, 'scanner_alerts', 'symbol', 'id')) touch(r.symbol, 'alerts', null);
   for (const r of await pagedRead(supa, 'swing_watchlist', 'symbol, sector', 'id')) touch(r.symbol, 'momentum', r.sector);
-  return { symbols: [...new Set([...base, ...extras.keys()])].sort(), extras };
+  // STEP 179: MAG 7+ is always scanned, whatever the watchlist says. Added after "extras" so rsi_universe is unchanged.
+  let mag: string[] = [];
+  try { mag = await loadMag7(supa); } catch (e) { console.error('[rsi-scan]', String(e).slice(0, 120)); }
+  return { symbols: [...new Set([...base, ...extras.keys(), ...mag])].sort(), extras };
 }
 
 async function finnhubSector(symbol: string, token: string): Promise<{ sector: string | null, rateLimited: boolean, ok: boolean }> {
