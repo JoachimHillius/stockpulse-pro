@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isUsTradingDay, etDateOfTimestamp } from "../_shared/market-days.ts";
+import { expectedSession } from "../_shared/sync-today.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -375,19 +376,27 @@ Deno.serve(async (req: Request) => {
       }
 
       const rows = dedupeByDate(rawRows);
-      { // today's bar from the daily chart: repair open = close (Yahoo quirk during the session); if it can't be repaired,
-        // leave today's bar out so a broken candle is never stored (the next run / the evening sync writes it)
+      let dailyOnlyRow: any = null;
+      { // today's bar from the daily chart: repair open = close (Yahoo quirk during the session) from the 1-minute bars.
+        // STEP 173: if the 1-minute lookup fails, KEEP today's daily bar (labelled source 'yahoo_daily') instead of dropping the day —
+        // dropping it left SPY/QQQ stuck on an old date while the run still said "success". The next run repairs it.
         const etToday = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
         const last = rows[rows.length - 1];
         if (last && last.trading_date === etToday && last.open != null && last.open === last.close && last.high > last.low) {
           const fix = await todayOHL(symbol);
           if (fix && fix.open !== last.close) { last.open = fix.open; last.high = Math.max(last.high, fix.high); last.low = Math.min(last.low, fix.low); }
-          else if (!fix && rows.length > 1) rows.pop();
+          else if (!fix) dailyOnlyRow = rows.pop();
         }
       }
 
-      const { error: insErr } = await supa.from('price_history')
-        .upsert(rows, { onConflict: 'symbol,trading_date', ignoreDuplicates: false });
+      let { error: insErr } = rows.length
+        ? await supa.from('price_history').upsert(rows, { onConflict: 'symbol,trading_date', ignoreDuplicates: false })
+        : { error: null };
+      if (!insErr && dailyOnlyRow) {
+        ({ error: insErr } = await supa.from('price_history')
+          .upsert({ ...dailyOnlyRow, source: 'yahoo_daily' }, { onConflict: 'symbol,trading_date', ignoreDuplicates: false }));
+        rows.push(dailyOnlyRow);
+      }
       if (insErr) {
         const { error: dbStatusErr } = await supa.from('price_sync_status').upsert(
           { symbol, last_synced_at: new Date().toISOString(), last_status: 'error',
@@ -404,13 +413,18 @@ Deno.serve(async (req: Request) => {
       const earliest = statusRow?.earliest_date && statusRow.earliest_date < rows[0].trading_date
         ? statusRow.earliest_date : rows[0].trading_date;
 
+      // STEP 173: a symbol with no bar for the newest session is NOT a success — "partial" (and it is retried next run, because
+      // only 'success' rows are skipped). Before this, a run could say "success" while latest_date was days old.
+      const needed = expectedSession();
+      const missingToday = latest < needed;
+
       // Always set last_status='success' — never leave a completed sync as 'pending'.
       // onConflict:'symbol' is explicit so the upsert always updates the existing row.
       const { error: syncStatusErr } = await supa.from('price_sync_status').upsert(
         {
-          symbol, last_synced_at: new Date().toISOString(), last_status: 'success',
+          symbol, last_synced_at: new Date().toISOString(), last_status: missingToday ? 'partial' : 'success',
           rows_loaded: rows.length, earliest_date: earliest, latest_date: latest,
-          error_message: source === 'csv' ? 'via_csv_fallback' : null, fail_streak: 0,
+          error_message: missingToday ? `missing_${needed}` : source === 'csv' ? 'via_csv_fallback' : null, fail_streak: 0,
           ...(source === 'chart_1mo' ? {} : { full_history_loaded: true }),
         },
         { onConflict: 'symbol' }
@@ -424,18 +438,19 @@ Deno.serve(async (req: Request) => {
         continue;
       }
 
-      results.push({ symbol, status:'success', count: rows.length, earliest, latest, source });
+      results.push({ symbol, status: missingToday ? 'partial' : 'success', count: rows.length, earliest, latest, source, ...(missingToday ? { missing: needed } : {}) });
       await new Promise(r => setTimeout(r, 150));
     }
 
     const succeeded = results.filter(r=>r.status==='success').length;
     const viaCsv = results.filter(r=>r.source==='csv').length;
-    const failed = results.length - succeeded;
+    const partial = results.filter(r=>r.status==='partial');
+    const failed = results.length - succeeded - partial.length;
     const totalRows = results.reduce((s,r)=>s+(r.count||0),0);
 
     return new Response(JSON.stringify({
       version:'v13', min_bars:MIN_BARS, universe_size:universeSize, processed:results.length,
-      succeeded, failed, via_csv: viaCsv, total_rows_inserted: totalRows,
+      run_status: partial.length || failed ? 'partial' : 'success', succeeded, failed, partial: partial.length, missing_today: partial.map(r=>r.symbol), via_csv: viaCsv, total_rows_inserted: totalRows,
       remaining, results,
     }), { headers: { ...corsHeaders, 'Content-Type':'application/json' } });
   } catch (e) {
