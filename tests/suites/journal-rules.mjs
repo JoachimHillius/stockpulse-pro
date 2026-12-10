@@ -37,7 +37,7 @@ async function boot(bt, opts) {
   const page = await ctx.newPage(); page.on('pageerror', e => errs.push('PAGEERROR ' + e.message)); page.on('console', c => { if (c.type() === 'error' && !IGNORE.test(c.text())) errs.push(c.text()); }); page.on('dialog', d => d.accept());
   await page.goto(BASE + '/'); await page.waitForFunction(() => typeof jrOpenCardModal === 'function' && !document.getElementById('spa-gate'), null, { timeout: 20000 });
   await page.waitForTimeout(600);
-  await page.evaluate(async () => { JR.tab = 'today'; goPage('journal', null); }); await page.waitForFunction(() => JR.loaded && JR.trades.length === 4, null, { timeout: 15000 });
+  await page.evaluate(async () => { JR.tab = 'today'; goPage('journal', null); }); await page.waitForFunction(() => JR.loaded && JR.trades.length === 4, null, { timeout: 15000 }); await page.evaluate(() => jrEodClose());   /* the Scan window opens by itself on Journal; these checks are about the page under it */
   await page.evaluate(d => { JR.d = d; jrRender(); }, TODAY); await page.waitForTimeout(300);
   return { browser, page, errs, writes, trades, plans };
 }

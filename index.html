@@ -6115,6 +6115,7 @@ async function _fetchPriceNow(sym) {
 // NAVIGATION
 // ============================================================
 function goPage(name,btn){
+  const wasJournal=document.getElementById('page-journal')?.classList.contains('active');
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.getElementById('page-'+name).classList.add('active');
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
@@ -6142,7 +6143,8 @@ function goPage(name,btn){
   }
   if(name==='journal'){
     setTimeout(jrInit,50);
-  }
+    if(!wasJournal) setTimeout(jrEodAutoOpen,50);   // only on arriving: a ✕ stays closed until you leave Journal and come back
+  } else if(wasJournal) jrEodAutoLeave();
   if(name==='earnings'){
     setTimeout(loadEarningsProfiles,50);
     setTimeout(loadEarningsFlow,80);
@@ -21253,8 +21255,8 @@ async function popStart() {   // called once the user is signed in; builds the s
 }
 const JR_EOD_MINW = 420, JR_EOD_MINH = 280;
 const jrEodMinOn = () => !POP.is && !!jrEodS().min;   // the pop-out is never the shrunk bar
-const jrEodS = () => JR.eodWin || (JR.eodWin = (() => { try { return JSON.parse(localStorage.getItem('jr_eod_win') || '{}') || {}; } catch (_) { return {}; } })());
-function jrEodSave() { const S = jrEodS(); try { localStorage.setItem('jr_eod_win', JSON.stringify({ x: S.x, y: S.y, w: S.w, h: S.h, min: !!S.min, tab: S.tab })); } catch (_) {} }
+const jrEodS = () => JR.eodWin || (JR.eodWin = (() => { try { return { ...JSON.parse(localStorage.getItem('jr_eod_win') || '{}'), min: sessionStorage.getItem('jr_eod_min') === '1' }; } catch (_) { return {}; } })());
+function jrEodSave() { const S = jrEodS(); try { localStorage.setItem('jr_eod_win', JSON.stringify({ x: S.x, y: S.y, w: S.w, h: S.h, tab: S.tab })); sessionStorage.setItem('jr_eod_min', S.min ? '1' : '0'); } catch (_) {} }
 const jrEodPhone = () => window.matchMedia('(max-width: 599px)').matches;
 function jrEodTop() { const h = document.querySelector('.header'); return Math.max(0, h ? Math.round(h.getBoundingClientRect().bottom) : 0); }   // never over the top menu
 function jrEodPlace() {
@@ -21299,14 +21301,24 @@ setInterval(() => {
   if (!E || !document.getElementById('jr-eod') || E.date || E.mode[E.tab] !== 'live' || (!POP.is && jrEodS().min)) return;   // closed, a picked date, Last close, or shrunk (un-shrinking rescans a stale one)
   jrEodScan(null, null, true);
 }, JR_LIVE_MAX_AGE);
+function jrEodState() {   // 4 AM – 4 PM on a weekday starts on 🌅 Live, otherwise on the last close; the tab is the one used last
+  if (JR.eod) return JR.eod;
+  const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })), mn = et.getHours() * 60 + et.getMinutes();
+  const m0 = et.getDay() >= 1 && et.getDay() <= 5 && mn >= 240 && mn < 960 ? 'live' : 'close';
+  return JR.eod = { tab: ['small', 'large', 'mag'].includes(jrEodS().tab) ? jrEodS().tab : 'small', mode: { small: m0, large: m0, mag: m0 }, sel: new Set(), data: {}, one: null };
+}
+// Arriving on Journal opens the Scan window in Live mode. A window that is still there (open or shrunk) or popped out is left alone.
+function jrEodAutoOpen() {
+  if (POP.is || popScanOpen() || document.getElementById('jr-eod')) return;
+  jrEodState().mode = { small: 'live', large: 'live', mag: 'live' };
+  jrEodScan();
+  const m = document.getElementById('jr-eod'); if (m) m.dataset.auto = '1';
+}
+// On a phone the window fills the screen, so one that opened by itself must not cover the next page (the shrunk bar stays).
+function jrEodAutoLeave() { const m = document.getElementById('jr-eod'); if (m && m.dataset.auto && jrEodPhone() && !jrEodS().min) m.remove(); }
 async function jrEodScan(tab, mode, run) {
   if (!POP.is && popScanOpen()) { if (popOpen('scan')) return; }   // the pop-out is open: focus it instead of opening a second copy
-  if (!JR.eod) {   // 4 AM – 4 PM on a weekday opens on 🌅 Live, otherwise on the last close
-    const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })), mn = et.getHours() * 60 + et.getMinutes();
-    const m0 = et.getDay() >= 1 && et.getDay() <= 5 && mn >= 240 && mn < 960 ? 'live' : 'close';
-    JR.eod = { tab: ['small', 'large', 'mag'].includes(jrEodS().tab) ? jrEodS().tab : 'small', mode: { small: m0, large: m0, mag: m0 }, sel: new Set(), data: {}, one: null };
-  }
-  const E = JR.eod;
+  const E = jrEodState();
   if (tab === 'live' || tab === 'penny') { mode = tab === 'live' ? 'live' : 'close'; tab = 'small'; }   // old callers
   if (tab && tab !== E.tab) { E.tab = tab; E.sel = new Set(); E.scrollTop = 0; jrEodS().tab = tab; jrEodSave(); }
   if (mode && mode !== E.mode[E.tab]) { E.mode[E.tab] = mode; E.sel = new Set(); }

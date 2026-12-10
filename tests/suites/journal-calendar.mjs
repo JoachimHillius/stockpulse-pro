@@ -37,7 +37,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   const page = await ctx.newPage(); page.on('pageerror', e => errs.push(e.message)); page.on('dialog', d => d.accept());
   const wait = ms => page.waitForTimeout(ms);
   await page.goto(BASE + '/'); await page.waitForFunction(() => typeof jrCalHtml === 'function' && !document.getElementById('spa-gate'), null, { timeout: 20000 });
-  await page.evaluate(() => { JR.tab = 'calendar'; goPage('journal', null); }); await page.waitForFunction(() => JR.loaded, null, { timeout: 20000 });
+  await page.evaluate(() => { JR.tab = 'calendar'; goPage('journal', null); }); await page.waitForFunction(() => JR.loaded, null, { timeout: 20000 }); await page.evaluate(() => jrEodClose());   /* the Scan window opens by itself on Journal; these checks are about the page under it */
   const show = async (month, filter = 'both') => { await page.evaluate(([m, f]) => { JR.tab = 'calendar'; JR.month = m; JR.filter = f; JR.sel = null; jrRender(); }, [month, filter]); await wait(300);
     return page.evaluate(() => {
       const cells = [...document.querySelectorAll('#jr-root .jr-cal .jr-d')], rows = [];

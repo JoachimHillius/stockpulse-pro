@@ -42,7 +42,7 @@ async function open(bt, opts, html = NEW) {
   await page.clock.runFor(200); await page.waitForTimeout(300);
   return { browser, ctx, page, errs: () => errs.filter(x => !IGNORE.test(x)), writes, trades };
 }
-const visit = async (page, pg) => { await page.evaluate(n => { goPage(n, null); if (n === 'journal') { JR.tab = 'today'; jrRender(); } }, pg); await page.clock.runFor(300); await page.waitForTimeout(250); };
+const visit = async (page, pg) => { await page.evaluate(n => { goPage(n, null); if (n === 'journal') { JR.tab = 'today'; jrRender(); } }, pg); await page.clock.runFor(300); await page.waitForTimeout(250); if (pg === 'journal') await page.evaluate(() => jrEodClose()); };
 const pageW = page => page.evaluate(() => document.documentElement.scrollWidth);
 const widths = async page => { const o = {}; for (const pg of PAGES) { await visit(page, pg); o[pg] = await pageW(page); } return o; };
 
