@@ -17453,6 +17453,10 @@ function _nd35Html(sym, m, etf) {
       <div style="font-size:11.5px;margin-top:3px;"><span id="nd35-exp">expected 5-day move: <b>${money(m.exp_usd)}</b> (${_ndSigned(Number(m.avg5), 1)}%)</span> · <span id="nd35-reach">bounce reach: <b>${money(m.reach_usd)}</b> (${Math.round(Number(m.reach5))}% of cases reach +5%)</span></div>
       <div style="font-size:10px;color:#8090a0;margin-top:2px;">Based on: ${used.map(labelOf).map(_spEsc).join(' + ')} · tested 2024–today</div>`
     : grey(m.why === 'not enough data' ? 'Not enough data: the signals active now have fewer than 40 test cases.' : 'No tested signal is active right now.');
+  const arrow = m.conv_dir === 'up' ? '↑' : m.conv_dir === 'down' ? '↓' : '', cc = m.conviction === 'HIGH' ? (m.conv_dir === 'down' ? 'red' : 'green') : '';
+  const conviction = m.conviction ? `<div id="nd35-conviction" data-level="${_spEsc(m.conviction)}" style="font-size:11.5px;margin-top:3px;">Conviction: <b${cc ? ` data-c="${cc}" style="color:var(--${cc});"` : ''}>${_spEsc(m.conviction)}${arrow ? ' ' + arrow : ''}</b> <span style="color:#8090a0;">(${m.conv_k ? `${m.conv_k} signal${m.conv_k === 1 ? '' : 's'} agree` : 'no tested signals agree'})</span></div>` : '';
+  const ln = m.line || null, part = (label, x) => x ? `<span class="nd-lp"${x.tone === 'green' || x.tone === 'red' ? ` data-c="${x.tone}" style="color:var(--${x.tone});font-weight:600;"` : x.tone === 'grey' ? ' data-c="grey" style="color:#8090a0;"' : ''}>${label}: ${_spEsc(x.text)}</span>` : '';
+  const lineHtml = ln ? `<div id="nd35-line" style="font-size:11px;margin-top:6px;line-height:1.6;">${[part('Pattern', ln.pattern), part('Candle', ln.candle), part('Last 3 days', ln.last3)].join('<span style="color:#8090a0;"> | </span>')}</div>` : '';
   const checks = (light === 'orange' || light === 'red') && Array.isArray(m.checks) && m.checks.length ? `<div id="nd35-check" style="font-size:11.5px;margin-top:4px;"><b style="color:${light === 'red' ? 'var(--red)' : '#ffb020'};">Check:</b> ${m.checks.map(t => `<span style="color:var(--red);">${_spEsc(t)}</span>`).join(' · ')}</div>` : '';
   const loose = active.filter(a => !a.counted).map(a => a.label);
   const info = m.info || {}, news = Array.isArray(info.news_top) ? info.news_top : [];
@@ -17462,7 +17466,7 @@ function _nd35Html(sym, m, etf) {
   return `<div style="font-size:11px;color:#8090a0;margin:2px 0 6px;">${ND_ICON[light]} 3–5 day meter · checked ${md(m.d)} ${_spEsc(m.slot)} ET</div>
     <div id="nd-meter" style="position:relative;height:12px;border-radius:6px;margin:8px 0 2px;background:linear-gradient(90deg,var(--red) 0%,var(--red) 42%,#ffb020 42%,#ffb020 62%,var(--green) 62%,var(--green) 100%);"><div id="nd-needle" data-pos="${pos}" style="position:absolute;left:${pos}%;top:-4px;width:3px;height:20px;background:#fff;border-radius:2px;transform:translateX(-50%);box-shadow:0 0 3px #000;"></div></div>
     <div style="display:flex;justify-content:space-between;font-size:10px;color:#8090a0;"><span style="color:var(--red);">↓ 42%</span><span style="color:#ffb020;">undecided</span><span style="color:var(--green);">62% ↑</span></div>
-    ${odds}${checks}${_nd35Facts(m.facts)}${loose.length ? `<div id="nd35-loose" style="font-size:10.5px;color:#8090a0;margin-top:3px;">Also active, not counted (not enough data): ${loose.map(_spEsc).join(', ')}</div>` : ''}${newsHtml}`;
+    ${odds}${conviction}${checks}${_nd35Facts(m.facts)}${lineHtml}${loose.length ? `<div id="nd35-loose" style="font-size:10.5px;color:#8090a0;margin-top:3px;">Also active, not counted (not enough data): ${loose.map(_spEsc).join(', ')}</div>` : ''}${newsHtml}`;
 }
 function _ndRender(sym) {
   const el = document.getElementById('hp-nextday'); if (!el || el.dataset.sym !== sym) return;

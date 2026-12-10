@@ -136,6 +136,8 @@ create table if not exists public.outlook35 (
   reach3 numeric, reach5 numeric,                    -- % of cases whose highest high in 3 days reached +3% / +5%
   reach_usd numeric, exp_usd numeric,                -- median bounce reach and expected 5-day move, in $ at today's price
   used jsonb, why text, checks jsonb,                -- signals behind the odds, "not enough data" text, the "Check:" list
+  conviction text, conv_dir text, conv_k int, conv_n int, conv_up5 numeric,   -- HIGH / MEDIUM / LOW and how many tested signals agree (STEP 170)
+  line jsonb,                                        -- the pop-up's Pattern | Candle | Last 3 days line, each with its colour
   facts jsonb, active jsonb, info jsonb,             -- header facts, active signals (counted or not), news info (not tested yet)
   etf_long text, etf_inverse text,
   updated_at timestamptz not null default now(),

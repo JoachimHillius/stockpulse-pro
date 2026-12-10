@@ -1,6 +1,7 @@
 // STEP 169: the "next 3-5 days" meter — signal rules, meter cut-offs, "Check:" list, Telegram once-only + New York time check. Made-up prices, fake Yahoo, no Telegram.
 import { register } from 'node:module';
-import { LIGHT_ICON, MIN_CASES, SYMBOLS, candleOf, checkList, countedSignals, flagsOf, lightOfStats, meterFor, meterPos, rsiSeries, shouldSend, slotNow, splitTrainTest, statsOf, telegramText, whyOf } from '../../supabase/functions/outlook35/rules.js';
+import { PATTERN_LABEL, CTX_LABEL, LIGHT_ICON, MIN_CASES, SIGNALS, agreeing, candleMetrics, contextTags, convictionFor, convictionLabel, convictionStats, describeToday, namedTypes, passingSignals, sequencesAt, singlePatternAt, sizeBucket, SYMBOLS, candleOf, checkList, countedSignals, flagsOf, lightOfStats, meterFor, meterPos, rsiSeries, shouldSend, slotNow, splitTrainTest, statsOf, telegramText, whyOf } from '../../supabase/functions/outlook35/rules.js';
+const PATTERN_NAMES = Object.keys(PATTERN_LABEL);
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 
 // ---- meter cut-offs: green = up5 >= 62 and avg5 >= +1.5 and n >= 40; red = up5 <= 42 or avg5 <= -1.0; else orange
@@ -48,6 +49,64 @@ const list = checkList(bear, { sectorName: 'SMH', badHeadlines: 3 });
 ok(list.includes('Oil +6% this week') && list.includes('SMH −3.1% in 5 days') && list.includes('below the 200-day') && list.includes('3 negative headlines') && list.includes('VIX 27') && list.includes('bearish engulfing candle'), `Check list: ${list.join(' · ')}`);
 ok(checkList(base, { badHeadlines: 1 }).length === 0, 'nothing bearish → empty list');
 ok(whyOf({ ...base, move6: -16, rsi: 31, oil5: -5.4 }) === 'down 16% in 6d, RSI 31, oil −5%', `why line: ${whyOf({ ...base, move6: -16, rsi: 31, oil5: -5.4 })}`);
+
+
+// ---- STEP 170: candle size and shape, named candles, context, sequences, Single Pattern, conviction
+const flat20 = Array.from({ length: 20 }, () => bar(100, 101.5, 98.5, 101));   // 20 days with a body of 1 and a range of 3
+const withLast = (last, ...before) => [...flat20, ...before, last];
+const mt = (last, ...before) => { const bars = withLast(last, ...before); return candleMetrics(bars, bars.length - 1); };
+ok(sizeBucket(0.49) === 'small' && sizeBucket(0.5) === 'normal' && sizeBucket(1.5) === 'normal' && sizeBucket(1.51) === 'large' && sizeBucket(2.5) === 'large' && sizeBucket(2.51) === 'vlarge', 'body size buckets: small < 0.5, normal, large > 1.5, very large > 2.5 (times the 20-day average body)');
+ok(Math.abs(mt(bar(100, 103, 99, 102.5)).bodyX - 2.5) < 1e-9 && mt(bar(100, 103, 99, 102.5)).green === true && mt(bar(102.5, 103, 99, 100)).green === false, 'body size = body ÷ the 20-day average body; green and red are kept apart');
+const wk = mt(bar(100, 110, 90, 104));   // range 20: body 4, upper wick 6, lower wick 10
+ok(Math.abs(wk.upper - 0.3) < 1e-9 && Math.abs(wk.lower - 0.5) < 1e-9 && Math.abs(wk.bodyPct - 0.2) < 1e-9 && Math.abs(wk.closePos - 0.7) < 1e-9, 'wick % of the range, body % and the close position (0 = low, 1 = high)');
+ok(mt(bar(100, 103, 97, 100)).rangeAtr > 0 && Math.abs(mt(bar(100, 106, 94, 100)).rangeAtr - 12 / ((13 * 3 + 12) / 14)) < 1e-9, 'range = high − low ÷ ATR(14)');
+const types = (o, h, l, c) => namedTypes(mt(bar(o, h, l, c)));
+ok(types(100, 110.4, 99.8, 110).join() === 'fullGreen' && types(110, 110.2, 99.6, 100).join() === 'fullRed' && !types(100, 110, 99, 108).includes('fullGreen'), 'full green / full red: body 85%+ of the range');
+ok(types(100, 108, 99, 100.5).join() === 'upperWick,doji' || types(100, 108, 99, 100.5).includes('upperWick'), 'long upper wick: 50%+ of the range');
+ok(types(100, 100.5, 92, 99).includes('lowerWick') && !types(100, 102, 98, 99.5).includes('lowerWick'), 'long lower wick / hammer: 50%+ of the range');
+ok(types(100, 106, 96, 103.5).includes('spinning') && !types(100, 109, 99.8, 102.5).includes('spinning') && !types(100, 105, 95, 100.5).includes('spinning') && !types(100, 110, 99.5, 103.5).includes('spinning'), '50/50 candle: body 30–60% of the range with about equal wicks');
+ok(types(100, 105, 95, 100.8).includes('doji') && !types(100, 105, 95, 101.2).includes('doji'), 'doji: body 10% or less of the range');
+// context mapping for the indecision candles
+const ctxBase = { ...base, nearLow60: 2, nearHigh60: 40, rsi: 28, d50: -4, d100: -6, d200: 5, sector5: -2, oil5: -6, spy5: -1, qqq5: -2, prevBig: 'red' };
+const tags = contextTags(ctxBase);
+ok(['loc_low60', 'rsi_lt30', 'ma50_below', 'ma100_below', 'ma200_above', 'sector_down', 'oil_down', 'mkt_down', 'after_bigRed'].every(t => tags.includes(t)) && !tags.includes('loc_high60') && !tags.includes('hot'), `context tags for a doji near the low: ${tags.join(', ')}`);
+ok(contextTags({ ...base, nearLow60: 30, nearHigh60: 2, rsi: 75, d50: 12, d100: 15, d200: 20 }).filter(t => ['loc_high60', 'rsi_gt70', 'far50', 'hot'].includes(t)).length === 4 && contextTags({ ...base, nearLow60: 30, nearHigh60: 30, rsi: 50, d50: 0.5 }).includes('loc_mid') && contextTags({ ...base, d50: 0.5 }).includes('touch50'), 'near the high, RSI over 70, far above the 50-day, "hot", mid-range and touching the 50-day');
+ok(flagsOf({ ...base, ...ctxBase, named: ['doji'] }).includes('X_doji__loc_low60') && flagsOf({ ...base, ...ctxBase, named: ['doji'] }).includes('X_doji__oil_down') && !flagsOf({ ...base, ...ctxBase, named: ['lowerWick'] }).some(n => n.startsWith('X_')), 'a doji is tested per context (X_doji__…); a plain lower wick has no context flags');
+ok(Object.keys(SIGNALS).filter(n => n.startsWith('X_')).length === 5 * Object.keys(CTX_LABEL).length && SIGNALS.X_doji__loc_low60 === 'Doji at the 60-day low', 'every context flag has a readable label');
+// sequences
+const R_ = (o, c) => bar(o, Math.max(o, c) + 0.3, Math.min(o, c) - 0.3, c), seqOf = (...bars) => { const all = [...flat20, ...bars], i = all.length - 1; return sequencesAt(all, i, candleMetrics(all, i), candleMetrics(all, i - 1), -8); };
+ok(seqOf(R_(100, 99), R_(99, 98), R_(98, 97)).includes('red3') && seqOf(R_(100, 101), R_(101, 102), R_(102, 103)).includes('green3'), 'sequences: 3 red / 3 green candles in a row');
+ok(seqOf(R_(103, 100), R_(100, 98), R_(98, 97.2)).includes('shrinkRed') && !seqOf(R_(103, 101), R_(101, 98), R_(98, 94)).includes('shrinkRed'), 'sequences: shrinking red bodies after a drop');
+ok(seqOf(R_(104, 100), bar(101, 103, 101, 102)).includes('bigRedInside') && seqOf(R_(104, 100), bar(100, 101, 99, 100.05)).includes('bigRedDoji') && seqOf(R_(104, 100), bar(99.5, 99.6, 95, 99.4)).includes('bigRedHammer'), 'sequences: a large red candle, then an inside day / a doji / a hammer');
+ok(seqOf(R_(100, 100.5), bar(98.5, 100, 98.4, 99.6)).includes('gapDownUp') && !seqOf(R_(100, 100.5), bar(100.2, 101, 99, 99.6)).includes('gapDownUp'), 'sequences: gap down, then closed above the open');
+// Single Pattern copy of refresh_single_pattern: 5 down closes then a doji on more volume than the 20-day average
+const hist = Array.from({ length: 60 }, (_, k) => ({ date: '2026-01-01', o: 100, h: 101, l: 99, c: 100, v: 1e6 }));
+for (let k = 0; k < 6; k++) hist[54 + k] = { ...hist[54 + k], c: 110 - k, o: 110 - k, h: 111, l: 90 };   // closes 110 109 108 107 106 105 (i-6 … i-1)
+const sig = (last) => singlePatternAt([...hist, last], 60);
+ok(sig({ date: 'x', o: 104.5, h: 108, l: 101, c: 104.6, v: 2e6 }) === 'large' && sig({ date: 'x', o: 104.5, h: 108, l: 101, c: 104.6, v: 5e5 }) === null, 'Single Pattern (large): doji after 5 straight down closes needs volume over the 20-day average');
+ok(sig({ date: 'x', o: 105.5, h: 108, l: 101, c: 104.2, v: 2e6 }) === 'near' && sig({ date: 'x', o: 105, h: 111, l: 101, c: 108, v: 2e6 }) === null, 'Single Pattern (near): a red body up to 30%; a big green candle is nothing');
+const hist2 = hist.map((b, k) => (k === 58 ? { ...b, c: 99 } : b));
+ok(singlePatternAt([...hist2, { date: 'x', o: 104.5, h: 108, l: 101, c: 104.6, v: 2e6 }], 60) === null, 'Single Pattern: one up close in the run → no pattern');
+ok(PATTERN_NAMES.join() === 'large,near,penny' && SIGNALS.P_large === 'Single Pattern (large)', 'the pattern names the pop-up can show: large, near, penny');
+// conviction: passing signals chosen on the train years, counted by direction, bucketed 1/2/3/4+
+const mk = (date, flags, ret5) => ({ sym: 'TSLA', date, flags, ret3: ret5 / 2, ret5, reach: 4 });
+const cv = [];
+for (let i = 0; i < 50; i++) cv.push(mk('2022-01-01', ['S1', 'S2'], 4), mk('2022-01-01', ['S3'], -3), mk('2022-01-01', [], 1));
+for (let i = 0; i < 45; i++) cv.push(mk('2024-01-01', ['S1', 'S2'], 3), mk('2024-01-01', ['S1'], 2), mk('2024-01-01', ['S3'], -2));
+for (let i = 0; i < 20; i++) cv.push(mk('2024-02-01', ['S1', 'S2'], -1));
+const pass = passingSignals(cv);
+ok(pass.S1 === 'up' && pass.S2 === 'up' && pass.S3 === 'down', `passing signals: direction from the train years (${JSON.stringify(pass)})`);
+ok(agreeing(['S1', 'S2'], pass).k === 2 && agreeing(['S1', 'S3'], pass).dir === null && agreeing(['S3'], pass).dir === 'down', 'conviction count: signals that agree; a tie means no direction');
+const cst = convictionStats(cv, pass);
+ok(cst.up2.n === 65 && cst.up1.n === 45 && cst.down1.n === 45, 'conviction buckets (test years): 1, 2, 3, 4+ agreeing');
+ok(convictionLabel('up', { n: 40, up5: 68, avg5: 3 }) === 'HIGH' && convictionLabel('up', { n: 39, up5: 90, avg5: 9 }) === 'LOW' && convictionLabel('down', { n: 50, up5: 32, avg5: -3 }) === 'HIGH' && convictionLabel('down', { n: 50, up5: 35, avg5: -3 }) === 'MEDIUM' && convictionLabel('up', { n: 50, up5: 64, avg5: 2 }) === 'MEDIUM' && convictionLabel('up', { n: 50, up5: 61, avg5: 2 }) === 'LOW' && convictionLabel(null, null) === 'LOW', 'conviction label: HIGH 68%+ (32% or less) with 40+ cases, MEDIUM = meter cut-offs, otherwise LOW; never HIGH under 40 cases');
+const cf = convictionFor(['S1', 'S2'], cv, pass);
+ok(cf.dir === 'up' && cf.k === 2 && cf.stats.n === 65 && cf.label === 'HIGH', `conviction for today (2 agree): ${cf.label}, n=${cf.stats.n}`);
+const dsc = describeToday({ pattern: 'large', named: ['doji'], seq: ['shrinkRed'] }, ['X_doji__loc_low60', 'Q_shrinkRed'], { P_large: 'up', X_doji__loc_low60: 'up', Q_shrinkRed: 'down' });
+ok(dsc.pattern.text === 'Single Pattern (large)' && dsc.pattern.tone === 'green' && dsc.candle.text === 'doji at the 60-day low' && dsc.candle.tone === 'green' && dsc.last3.text.startsWith('shrinking red bodies') && dsc.last3.tone === 'red', 'pop-up line: indecision candle gets the colour its context test gave it; untested items are grey');
+ok(describeToday({ named: ['doji'], seq: [] }, [], {}).candle.tone === 'grey' && describeToday({ named: [], seq: [] }, [], {}).last3.tone === '', 'an indecision candle without a conclusive test is grey; no sequence = nothing to say');
+ok(whyOf({ ...base, move6: -12, rsi: 31 }, ['X_doji__loc_low60', 'B_drop10', 'Q_gapDownUp']) === 'down 12% in 6d, RSI 31, doji at the 60-day low, gap down, closed above the open', 'Telegram why: candle / sequence signals that count are added (others are not)');
+ok(telegramText({ sym: 'TSLA', light: 'green', stats: S(73, 64.4, 2), reachUsd: 22, why: 'x', etf: 'TSLL', conviction: 'HIGH' }).split('\n')[0] === '🟢 TSLA ↑ next 3–5 days — 64% (n=73) · HIGH', 'Telegram line 1 carries the conviction label (the tier square comes after it)');
 
 // ---- Telegram text and the once-only rule
 ok(telegramText({ sym: 'TSLA', light: 'green', stats: S(73, 64.4, 2), reachUsd: 22, why: 'down 16% in 6d, RSI 31, oil −5%', etf: 'TSLL' }) === '🟢 TSLA ↑ next 3–5 days — 64% (n=73)\nbounce reach +$22 | why: down 16% in 6d, RSI 31, oil −5%\nETF: TSLL', 'Telegram text: three lines');
@@ -97,7 +156,7 @@ ok(result.status === 'ok' && DB.tables.outlook35.length === 12 && !DB.tables.out
 ok(tsla().light === 'green' && tsla().n >= MIN_CASES && tsla().up5 >= 62 && tsla().avg5 >= 1.5 && tsla().slot === '9:45 AM' && tsla().used.length >= 1, `TSLA after a 16%+ drop that bounced in the data → green, ${Math.round(tsla().up5)}% (n=${tsla().n}) from ${tsla().used.join(' + ')}`);
 ok(tsla().active.some(a => a.name === 'B_drop15' && a.counted) && tsla().reach_usd > 0 && tsla().exp_usd > 0 && tsla().info && 'news_count' in tsla().info, 'row holds active signals, bounce reach $, expected move $ and the info-only news part');
 const msgs = DB.tables.telegram_outbox, tslaMsgs = (icon = '') => msgs.filter(m => new RegExp('^' + icon + '.{0,3}TSLA ', 'u').test(m.text)), firstCount = msgs.length;   // (the flat made-up stocks may light up too; TSLA is the one checked in detail)
-ok(tslaMsgs().length === 1 && /^🟢 TSLA ↑ next 3–5 days — \d+% \(n=\d+\)  🟦\nbounce reach \+\$\d+ \| why: .*down 18% in 6d.*\nETF: TSLL$/.test(tslaMsgs()[0]?.text), `Telegram message for TSLA: tier square 🟦 after line 1 (${tslaMsgs()[0]?.text.split('\n').join(' / ')})`);
+ok(tslaMsgs().length === 1 && /^🟢 TSLA ↑ next 3–5 days — \d+% \(n=\d+\) · (HIGH|MEDIUM|LOW)  🟦\nbounce reach \+\$\d+ \| why: .*down 18% in 6d.*\nETF: TSLL$/.test(tslaMsgs()[0]?.text), `Telegram message for TSLA: tier square 🟦 after line 1 (${tslaMsgs()[0]?.text.split('\n').join(' / ')})`);
 ok(flushed.length === 1 && DB.tables.outlook35_state.find(s => s.symbol === 'TSLA').last_light === 'green', 'the outbox is flushed once and the last state is remembered');
 at('2026-12-09T14:49:00Z'); result = await (await call()).json();
 ok(msgs.length === firstCount && DB.tables.outlook35.length === 12, '9:49 AM retry: still green → nothing sent again, still one row per stock');

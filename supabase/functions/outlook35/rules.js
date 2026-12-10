@@ -82,6 +82,128 @@ export function candleOf(bars, i) {
   return '';
 }
 
+
+// ══ STEP 170: candle size and shape, named candles, context, sequences, Single Pattern, conviction ══
+const mean = (xs) => xs.reduce((sum, x) => sum + x, 0) / xs.length;
+const body = (bar) => Math.abs(bar.c - bar.o);
+
+// Size and shape of bar i, measured against this stock's own previous 20 days (body) and ATR(14) (range). null when the bar has no range.
+export function candleMetrics(bars, i) {
+  const bar = bars[i];
+  if (!bar) return null;
+  const range = bar.h - bar.l;
+  if (!(range > 0)) return null;
+  const avgBody = i >= 20 ? mean(bars.slice(i - 20, i).map(body)) : null;
+  let atr = null;
+  if (i >= 14) {
+    let sum = 0;
+    for (let k = i - 13; k <= i; k++) sum += Math.max(bars[k].h - bars[k].l, Math.abs(bars[k].h - bars[k - 1].c), Math.abs(bars[k].l - bars[k - 1].c));
+    atr = sum / 14;
+  }
+  const size = body(bar);
+  return {
+    green: bar.c >= bar.o,
+    bodyX: avgBody > 0 ? size / avgBody : null,
+    rangeAtr: atr > 0 ? range / atr : null,
+    bodyPct: size / range,
+    upper: (bar.h - Math.max(bar.o, bar.c)) / range,
+    lower: (Math.min(bar.o, bar.c) - bar.l) / range,
+    closePos: (bar.c - bar.l) / range,
+  };
+}
+
+export const SIZE_BUCKETS = ['small', 'normal', 'large', 'vlarge'];
+export const sizeBucket = (bodyX) => (bodyX < 0.5 ? 'small' : bodyX > 2.5 ? 'vlarge' : bodyX > 1.5 ? 'large' : 'normal');
+
+// Named candle types (several can be true at once, e.g. a doji with a long upper wick)
+export function namedTypes(m) {
+  if (!m) return [];
+  const out = [];
+  if (m.bodyPct >= 0.85) out.push(m.green ? 'fullGreen' : 'fullRed');
+  if (m.upper >= 0.5) out.push('upperWick');
+  if (m.lower >= 0.5) out.push('lowerWick');
+  if (m.bodyPct >= 0.3 && m.bodyPct <= 0.6 && Math.abs(m.upper - m.lower) <= 0.2) out.push('spinning');
+  if (m.bodyPct <= 0.1) out.push('doji');
+  return out;
+}
+export const NAMED_LABEL = { fullGreen: 'full green', fullRed: 'full red', upperWick: 'long upper wick', lowerWick: 'long lower wick', spinning: '50/50 candle', doji: 'doji' };
+// these have no direction of their own: the data decides, per context (and so do full green / full red)
+export const CONTEXT_TYPES = ['upperWick', 'spinning', 'doji', 'fullGreen', 'fullRed'];
+
+export const CTX_LABEL = {
+  loc_low60: 'at the 60-day low', loc_high60: 'at the 60-day high', loc_mid: 'mid-range',
+  rsi_lt30: 'RSI under 30', rsi_30_40: 'RSI 30-40', rsi_40_60: 'RSI 40-60', rsi_60_70: 'RSI 60-70', rsi_gt70: 'RSI over 70',
+  ma50_above: 'above the 50-day', ma50_below: 'below the 50-day', ma100_above: 'above the 100-day', ma100_below: 'below the 100-day', ma200_above: 'above the 200-day', ma200_below: 'below the 200-day',
+  touch50: 'touching the 50-day', far50: 'far above the 50-day', hot: 'RSI over 70 and far above the 50-day',
+  sector_up: 'sector up in 5 days', sector_down: 'sector down in 5 days', oil_up: 'oil up over 5%', oil_down: 'oil down over 5%', mkt_up: 'SPY and QQQ up in 5 days', mkt_down: 'SPY and QQQ down in 5 days',
+  after_bigRed: 'after a large red candle', after_bigGreen: 'after a large green candle',
+};
+
+// The context tags that are true for this day
+export function contextTags(f) {
+  const tags = [];
+  if (f.nearLow60 !== null && f.nearLow60 <= 3) tags.push('loc_low60');
+  else if (f.nearHigh60 !== null && f.nearHigh60 !== undefined && f.nearHigh60 <= 3) tags.push('loc_high60');
+  else if (f.nearLow60 !== null) tags.push('loc_mid');
+  if (f.rsi !== null) tags.push(f.rsi < 30 ? 'rsi_lt30' : f.rsi < 40 ? 'rsi_30_40' : f.rsi < 60 ? 'rsi_40_60' : f.rsi < 70 ? 'rsi_60_70' : 'rsi_gt70');
+  for (const [key, d] of [['50', f.d50], ['100', f.d100], ['200', f.d200]]) if (d !== null && d !== undefined) tags.push(`ma${key}_${d >= 0 ? 'above' : 'below'}`);
+  if (f.d50 !== null && f.d50 !== undefined) {
+    if (Math.abs(f.d50) <= 1) tags.push('touch50');
+    if (f.d50 >= 10) tags.push('far50');
+    if (f.d50 >= 10 && f.rsi !== null && f.rsi > 70) tags.push('hot');
+  }
+  if (f.sector5 !== null && f.sector5 !== undefined) tags.push(f.sector5 > 0 ? 'sector_up' : 'sector_down');
+  if (f.oil5 !== null && f.oil5 !== undefined) { if (f.oil5 > 5) tags.push('oil_up'); else if (f.oil5 < -5) tags.push('oil_down'); }
+  if (f.spy5 !== null && f.qqq5 !== null && f.spy5 !== undefined) { if (f.spy5 > 0 && f.qqq5 > 0) tags.push('mkt_up'); else if (f.spy5 < 0 && f.qqq5 < 0) tags.push('mkt_down'); }
+  if (f.prevBig === 'red') tags.push('after_bigRed');
+  if (f.prevBig === 'green') tags.push('after_bigGreen');
+  return tags;
+}
+
+export const SEQ_LABEL = {
+  red3: '3+ red candles in a row', green3: '3+ green candles in a row', shrinkRed: 'shrinking red bodies after a drop (selling fading)',
+  bigRedInside: 'large red candle, then an inside day', bigRedDoji: 'large red candle, then a doji', bigRedHammer: 'large red candle, then a hammer', gapDownUp: 'gap down, closed above the open',
+};
+// Sequences over the last 3-5 days
+export function sequencesAt(bars, i, m, prevM, move6) {
+  const out = [];
+  if (i < 5 || !m) return out;
+  const red = (k) => bars[i - k].c < bars[i - k].o, green = (k) => bars[i - k].c > bars[i - k].o;
+  if (red(0) && red(1) && red(2)) out.push('red3');
+  if (green(0) && green(1) && green(2)) out.push('green3');
+  if (red(0) && red(1) && red(2) && body(bars[i]) < body(bars[i - 1]) && body(bars[i - 1]) < body(bars[i - 2]) && move6 !== null && move6 <= -5) out.push('shrinkRed');
+  const prev = bars[i - 1], bigRed = prevM && !prevM.green && prevM.bodyX !== null && prevM.bodyX > 1.5;
+  if (bigRed && bars[i].h <= prev.h && bars[i].l >= prev.l) out.push('bigRedInside');
+  if (bigRed && m.bodyPct <= 0.1) out.push('bigRedDoji');
+  if (bigRed && m.lower >= 0.5) out.push('bigRedHammer');
+  if (bars[i].o <= prev.c * 0.99 && bars[i].c > bars[i].o) out.push('gapDownUp');
+  return out;
+}
+
+// The Single Pattern rules, a copy of the SQL function refresh_single_pattern (the only place the pop-up's pattern is detected).
+// 'penny' = close $0.40-$10, $1M traded, 3 straight down closes before, close in the top 25% of the range, lower wick 2x body, volume over the 50-day average.
+// 'large' = close $10+, $5M traded, 5 straight down closes before, doji (body up to 10% of the range), volume over the 20-day average.
+// 'near' = the same without the doji: body up to 30% (red) / 20% (green) and not up 3%+ on the day. (The SQL also needs listed options; every MAG 7+ stock has them.)
+// tests/suites/outlook35.mjs checks this copy on a table of cases; if the SQL rules change, change them here too.
+export function singlePatternAt(bars, i) {
+  if (i < 50) return null;
+  const bar = bars[i], range = bar.h - bar.l, c1 = bars[i - 1].c;
+  if (!(range > 0) || !(c1 > 0)) return null;
+  const closeAt = (k) => bars[i - k].c, volAvg = (n) => mean(bars.slice(i - n, i).map((b) => b.v));
+  const size = Math.abs(bar.c - bar.o);
+  if (bar.c >= 10) {
+    const down5 = closeAt(6) > closeAt(5) && closeAt(5) > closeAt(4) && closeAt(4) > closeAt(3) && closeAt(3) > closeAt(2) && closeAt(2) > closeAt(1);
+    if (!(bar.c * bar.v >= 5e6) || !down5 || !(bar.v > volAvg(20))) return null;
+    if (size <= 0.1 * range) return 'large';
+    const bodyOk = bar.c < bar.o ? size <= 0.3 * range : size <= 0.2 * range;
+    return bodyOk && bar.c < c1 * 1.03 ? 'near' : null;
+  }
+  if (bar.c >= 0.4 && bar.c * bar.v >= 1e6 && closeAt(4) > closeAt(3) && closeAt(3) > closeAt(2) && closeAt(2) > closeAt(1)
+    && (bar.c - bar.l) / range >= 0.75 && Math.min(bar.o, bar.c) - bar.l >= 2 * Math.max(size, range * 0.05) && bar.v > volAvg(50)) return 'penny';
+  return null;
+}
+export const PATTERN_LABEL = { large: 'Single Pattern (large)', near: 'Single Pattern (near)', penny: 'Single Pattern (penny)' };
+
 // ctx maps: {uso, sector, spy, qqq, vix} each = Map(date -> close). The stock's own dates drive "5 days ago".
 export function factsAt(sym, bars, i, closes, rsi, ctx) {
   const c = closes[i];
@@ -116,6 +238,23 @@ export function factsAt(sym, bars, i, closes, rsi, ctx) {
     vix5: move5(ctx.vix),
     candle: candleOf(bars, i),
     semis: SEMIS.includes(sym),
+    ...stepFacts(bars, i),
+  };
+}
+
+function stepFacts(bars, i) {
+  const m = candleMetrics(bars, i), prevM = i >= 1 ? candleMetrics(bars, i - 1) : null, c = bars[i].c;
+  let high60 = 0;
+  for (let k = Math.max(0, i - 59); k <= i; k++) high60 = Math.max(high60, bars[k].h);
+  const move6 = i >= 6 ? pct(c, bars[i - 6].c) : null;
+  return {
+    bodyX: m ? m.bodyX : null, rangeAtr: m ? m.rangeAtr : null, green: m ? m.green : null, bodyPct: m ? m.bodyPct : null,
+    upperPct: m ? m.upper : null, lowerPct: m ? m.lower : null, closePos: m ? m.closePos : null,
+    nearHigh60: i >= 59 && high60 ? (high60 / c - 1) * 100 : null,
+    named: namedTypes(m),
+    prevBig: prevM && prevM.bodyX !== null && prevM.bodyX > 1.5 ? (prevM.green ? 'green' : 'red') : null,
+    seq: sequencesAt(bars, i, m, prevM, move6),
+    pattern: singlePatternAt(bars, i),
   };
 }
 
@@ -145,6 +284,16 @@ export function flagsOf(f) {
   if (f.candle === 'bullEngulf') on.push('G_bullEngulf');
   if (f.candle === 'bearEngulf') on.push('G_bearEngulf');
   if (f.candle === 'doji') on.push('G_doji');
+  // STEP 170 inputs (undefined on older callers = nothing added)
+  if (f.pattern) on.push(`P_${f.pattern}`);
+  if (f.bodyX !== null && f.bodyX !== undefined && f.green !== null) on.push(`SZ_${sizeBucket(f.bodyX)}_${f.green ? 'green' : 'red'}`);
+  if (f.rangeAtr !== null && f.rangeAtr !== undefined) { if (f.rangeAtr > 1.5) on.push('RNG_wide'); else if (f.rangeAtr < 0.7) on.push('RNG_narrow'); }
+  if (f.closePos !== null && f.closePos !== undefined) { if (f.closePos >= 0.8) on.push('CP_top'); else if (f.closePos <= 0.2) on.push('CP_bottom'); }
+  const named = f.named || [];
+  for (const type of named) if (type !== 'doji') on.push(`N_${type}`);
+  const tags = named.some((type) => CONTEXT_TYPES.includes(type)) ? contextTags(f) : [];
+  for (const type of named) if (CONTEXT_TYPES.includes(type)) for (const tag of tags) on.push(`X_${type}__${tag}`);
+  for (const seq of f.seq || []) on.push(`Q_${seq}`);
   return on;
 }
 
@@ -202,15 +351,64 @@ export const splitTrainTest = (rows) => ({
   test: rows.filter((r) => r.date > TRAIN_END),
 });
 
-// A signal "counts" only when it has enough out-of-sample cases
-export function countedSignals(rows) {
-  const { test } = splitTrainTest(rows);
-  const counted = {};
-  for (const name of Object.keys(SIGNALS)) {
-    const mine = test.filter((r) => r.flags.includes(name));
-    if (mine.length >= MIN_CASES) counted[name] = true;
+// rows per signal, split train / test (one pass)
+export function groupByFlag(rows) {
+  const groups = {};
+  for (const row of rows) {
+    const side = row.date <= TRAIN_END ? 'train' : 'test';
+    for (const name of row.flags) (groups[name] ||= { train: [], test: [] })[side].push(row);
   }
+  return groups;
+}
+
+// A signal "counts" only when it has enough out-of-sample cases
+export function countedSignals(rows, groups = groupByFlag(rows)) {
+  const counted = {};
+  for (const name of Object.keys(groups)) if (groups[name].test.length >= MIN_CASES) counted[name] = true;
   return counted;
+}
+
+// A TESTED, PASSING signal points up or down. The direction is chosen from the TRAIN years only (so the test years stay out-of-sample),
+// and both periods need MIN_CASES cases. up: train 60%+ up in 5 days and a positive average · down: train 45% or less up.
+export const PASS = { upTrain: 60, downTrain: 45 };
+export function passingSignals(rows, groups = groupByFlag(rows)) {
+  const out = {};
+  for (const [name, g] of Object.entries(groups)) {
+    if (g.train.length < MIN_CASES || g.test.length < MIN_CASES) continue;
+    const tr = statsOf(g.train);
+    if (tr.up5 >= PASS.upTrain && tr.avg5 > 0) out[name] = 'up';
+    else if (tr.up5 <= PASS.downTrain) out[name] = 'down';
+  }
+  return out;
+}
+
+// Conviction of a day: how many passing signals agree. kBucket 4 means "4 or more".
+export const convictionKey = (dir, k) => `${dir}${Math.min(k, 4)}`;
+export function agreeing(flags, pass) {
+  const up = flags.filter((name) => pass[name] === 'up').length, down = flags.filter((name) => pass[name] === 'down').length;
+  if (up === down) return { dir: null, k: 0 };
+  return up > down ? { dir: 'up', k: up } : { dir: 'down', k: down };
+}
+export function convictionStats(rows, pass) {
+  const buckets = {};
+  for (const row of rows) {
+    if (row.date <= TRAIN_END) continue;
+    const { dir, k } = agreeing(row.flags, pass);
+    if (dir) (buckets[convictionKey(dir, k)] ||= []).push(row);
+  }
+  return Object.fromEntries(Object.entries(buckets).map(([key, list]) => [key, statsOf(list)]));
+}
+// HIGH: 68%+ up (32% or less for down) with 40+ test cases · MEDIUM: the green / red meter cut-offs · LOW: everything else
+export function convictionLabel(dir, stats) {
+  if (!dir || !stats || stats.n < MIN_CASES) return 'LOW';
+  if (dir === 'up' ? stats.up5 >= 68 : stats.up5 <= 32) return 'HIGH';
+  return lightOfStats(stats) === (dir === 'up' ? 'green' : 'red') ? 'MEDIUM' : 'LOW';
+}
+export function convictionFor(activeFlags, rows, pass = passingSignals(rows)) {
+  const { dir, k } = agreeing(activeFlags, pass);
+  if (!dir) return { dir: null, k: 0, label: 'LOW', stats: null };
+  const stats = convictionStats(rows, pass)[convictionKey(dir, k)] || null;
+  return { dir, k, label: convictionLabel(dir, stats), stats };
 }
 
 // Light for a stats object (test period). n < MIN_CASES -> no light.
@@ -222,23 +420,23 @@ export function lightOfStats(stats) {
 }
 
 // Meter for today's active signals: the biggest set of counted signals that still has MIN_CASES test cases.
-export function meterFor(activeFlags, rows) {
-  const { test } = splitTrainTest(rows);
-  const counted = countedSignals(rows);
-  const usable = activeFlags.filter((name) => counted[name]).slice(0, 8);
+export function meterFor(activeFlags, rows, pass = passingSignals(rows)) {
+  const groups = groupByFlag(rows), counted = countedSignals(rows, groups);
+  const test = rows.filter((r) => r.date > TRAIN_END);
+  // many signals can be active now: passing ones first, then the ones with the most test cases
+  const usable = activeFlags.filter((name) => counted[name])
+    .sort((a, b) => (pass[b] ? 1 : 0) - (pass[a] ? 1 : 0) || groups[b].test.length - groups[a].test.length).slice(0, 8);
   if (!usable.length) return { light: 'orange', used: [], stats: null, why: 'no tested signal is active' };
   let best = null;
   for (let mask = 1; mask < 1 << usable.length; mask++) {
     const names = usable.filter((_, k) => mask & (1 << k));
     const hit = test.filter((r) => names.every((name) => r.flags.includes(name)));
     if (hit.length < MIN_CASES) continue;
-    if (!best || names.length > best.names.length || (names.length === best.names.length && hit.length > best.hit.length)) {
-      best = { names, hit };
-    }
+    if (!best || names.length > best.names.length || (names.length === best.names.length && hit.length > best.hit.length)) best = { names, hit };
   }
   if (!best) return { light: 'orange', used: [], stats: null, why: 'not enough data' };
   const stats = statsOf(best.hit);
-  const trainStats = statsOf(splitTrainTest(rows).train.filter((r) => best.names.every((name) => r.flags.includes(name))));
+  const trainStats = statsOf(rows.filter((r) => r.date <= TRAIN_END && best.names.every((name) => r.flags.includes(name))));
   return { light: lightOfStats(stats), used: best.names, stats, trainStats, why: '' };
 }
 
@@ -263,7 +461,7 @@ export function checkList(f, extras = {}) {
 }
 
 // Short "why" for the Telegram text: biggest facts behind the signals
-export function whyOf(f) {
+export function whyOf(f, usedNames = []) {
   const bits = [];
   if (f.move6 !== null && f.move6 <= -10) bits.push(`down ${Math.abs(f.move6).toFixed(0)}% in 6d`);
   if (f.rsi !== null && f.rsi < 40) bits.push(`RSI ${f.rsi.toFixed(0)}`);
@@ -271,16 +469,18 @@ export function whyOf(f) {
   if (f.sector5 !== null && Math.abs(f.sector5) >= 3) bits.push(`sector ${signed(f.sector5, 0)}%`);
   if (f.d200 !== null && f.d200 < 0) bits.push('below 200-day');
   if (f.vix !== null && f.vix >= 25) bits.push(`VIX ${f.vix.toFixed(0)}`);
-  return bits.slice(0, 4).join(', ');
+  // candle / sequence / Single Pattern signals that count toward the meter
+  for (const name of usedNames) if (/^(N_|X_|Q_|P_|SZ_)/.test(name) && SIGNALS[name]) bits.push(SIGNALS[name][0].toLowerCase() + SIGNALS[name].slice(1));
+  return bits.slice(0, 5).join(', ');
 }
 
 export const LIGHT_ICON = { green: '🟢', red: '🔴', orange: '🟠' };
 
 // Telegram text. `etf` = ETF names, `reachUsd` = median bounce in $
-export function telegramText({ sym, light, stats, reachUsd, why, etf }) {
+export function telegramText({ sym, light, stats, reachUsd, why, etf, conviction = '' }) {
   const arrow = light === 'green' ? '↑' : '↓';
   const lines = [
-    `${LIGHT_ICON[light]} ${sym} ${arrow} next 3–5 days — ${Math.round(stats.up5)}% (n=${stats.n})`,
+    `${LIGHT_ICON[light]} ${sym} ${arrow} next 3–5 days — ${Math.round(stats.up5)}% (n=${stats.n})${conviction ? ` · ${conviction}` : ''}`,
   ];
   const second = [];
   if (reachUsd !== null && reachUsd !== undefined) second.push(`bounce reach +$${Math.round(reachUsd)}`);
@@ -302,4 +502,30 @@ export function shouldSend({ light, lastSent, sentToday }) {
   if (lastSent && lastSent === light) return false;
   if (sentToday && sentToday.includes(light)) return false;
   return true;
+}
+
+// labels of the STEP 170 signals
+for (const bucket of ['small', 'normal', 'large', 'vlarge']) for (const color of ['green', 'red']) SIGNALS[`SZ_${bucket}_${color}`] = `${{ small: 'Small', normal: 'Normal', large: 'Large', vlarge: 'Very large' }[bucket]} ${color} body`;
+SIGNALS.RNG_wide = 'Range over 1.5x ATR'; SIGNALS.RNG_narrow = 'Range under 0.7x ATR'; SIGNALS.CP_top = 'Closed in the top 20% of the range'; SIGNALS.CP_bottom = 'Closed in the bottom 20% of the range';
+Object.assign(SIGNALS, { P_large: 'Single Pattern (large)', P_near: 'Single Pattern (near)', P_penny: 'Single Pattern (penny)' });
+for (const [key, label] of [['fullGreen', 'Full green candle'], ['fullRed', 'Full red candle'], ['upperWick', 'Long upper wick'], ['lowerWick', 'Long lower wick'], ['spinning', '50/50 candle']]) SIGNALS[`N_${key}`] = label;
+for (const [key, label] of [['upperWick', 'Long upper wick'], ['spinning', '50/50 candle'], ['doji', 'Doji'], ['fullGreen', 'Full green'], ['fullRed', 'Full red']]) for (const [tag, text] of Object.entries(CTX_LABEL)) SIGNALS[`X_${key}__${tag}`] = `${label} ${text}`;
+for (const [key, label] of Object.entries(SEQ_LABEL)) SIGNALS[`Q_${key}`] = label[0].toUpperCase() + label.slice(1);
+
+
+// The pop-up's "Pattern | Candle | Last 3 days" line. tone: green = bullish, red = bearish, grey = not conclusive, '' = nothing to say.
+export function describeToday(f, activeFlags, pass) {
+  const toneOf = (name) => (pass[name] === 'up' ? 'green' : pass[name] === 'down' ? 'red' : 'grey');
+  const pattern = f.pattern ? { text: PATTERN_LABEL[f.pattern], tone: toneOf(`P_${f.pattern}`) } : { text: 'none', tone: '' };
+  const named = f.named || [];
+  let candle = { text: 'plain candle', tone: '' };
+  if (named.length) {
+    const type = named.find((t) => CONTEXT_TYPES.includes(t)) || named[0];
+    const context = CONTEXT_TYPES.includes(type) ? activeFlags.find((name) => name.startsWith(`X_${type}__`) && pass[name]) : null;
+    if (context) candle = { text: `${NAMED_LABEL[type]} ${CTX_LABEL[context.split('__')[1]]}`, tone: toneOf(context) };
+    else candle = { text: NAMED_LABEL[type], tone: CONTEXT_TYPES.includes(type) && type !== 'fullGreen' && type !== 'fullRed' ? 'grey' : toneOf(`N_${type}`) === 'grey' ? '' : toneOf(`N_${type}`) };
+  }
+  const seqs = (f.seq || []).map((key) => ({ key, tone: toneOf(`Q_${key}`) }));
+  const last3 = seqs.length ? { text: seqs.map((x) => SEQ_LABEL[x.key]).join(', '), tone: seqs.find((x) => x.tone === 'green' || x.tone === 'red')?.tone || 'grey' } : { text: 'nothing special', tone: '' };
+  return { pattern, candle, last3 };
 }

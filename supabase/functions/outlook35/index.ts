@@ -7,9 +7,9 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
 import { YAHOO_UA } from '../_shared/yahoo.ts';
 import { addTier } from '../_shared/tier.ts';
-import { buildEvents, checkList, countedSignals, factsAt, flagsOf, meterFor, rsiSeries, SECTOR_ETF, SEMIS, SIGNALS, shouldSend, slotNow, splitTrainTest, statsOf, SYMBOLS, telegramText, whyOf } from './rules.js';
+import { buildEvents, checkList, convictionFor, countedSignals, describeToday, factsAt, groupByFlag, passingSignals, flagsOf, meterFor, rsiSeries, SECTOR_ETF, SEMIS, SIGNALS, shouldSend, slotNow, splitTrainTest, statsOf, SYMBOLS, telegramText, whyOf } from './rules.js';
 
-type Bar = { date: string; o: number; h: number; l: number; c: number };
+type Bar = { date: string; o: number; h: number; l: number; c: number; v: number };
 const CONTEXT = ['USO', 'SMH', 'XLK', 'XLC', 'XLY', 'SPY', 'QQQ', 'VIX'];
 const MIN_HISTORY = 260;   // about a year of days — less than that and the 200-day average is not there for the backtest
 const etTimeFormat = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -20,9 +20,9 @@ const NEWS_WORDS = /\b(semiconductors?|semis|chips?|oil)\b|\b(AI|Fed)\b/;
 async function loadBars(supa: any, symbol: string, before: string): Promise<Bar[]> {
   const bars: Bar[] = [];
   for (let start = 0; start < 3000; start += 1000) {
-    const { data, error } = await supa.from('price_history').select('trading_date, open, high, low, close').eq('symbol', symbol).lt('trading_date', before).order('trading_date', { ascending: true }).range(start, start + 999);
+    const { data, error } = await supa.from('price_history').select('trading_date, open, high, low, close, volume').eq('symbol', symbol).lt('trading_date', before).order('trading_date', { ascending: true }).range(start, start + 999);
     if (error) throw new Error('price_history: ' + error.message);
-    for (const r of data || []) if (r.close != null && r.open != null && r.high != null && r.low != null) bars.push({ date: String(r.trading_date), o: Number(r.open), h: Number(r.high), l: Number(r.low), c: Number(r.close) });
+    for (const r of data || []) if (r.close != null && r.open != null && r.high != null && r.low != null) bars.push({ date: String(r.trading_date), o: Number(r.open), h: Number(r.high), l: Number(r.low), c: Number(r.close), v: Number(r.volume) || 0 });
     if (!data || data.length < 1000) break;
   }
   return bars;
@@ -39,7 +39,7 @@ async function yahooDay(symbol: string, today: string): Promise<Bar | null> {
     for (let i = stamps.length - 1; i >= 0; i--) {
       if (new Date(stamps[i] * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) !== today) continue;
       if (q?.close?.[i] == null || q?.open?.[i] == null) return null;
-      return { date: today, o: q.open[i], h: q.high[i] ?? q.close[i], l: q.low[i] ?? q.close[i], c: q.close[i] };
+      return { date: today, o: q.open[i], h: q.high[i] ?? q.close[i], l: q.low[i] ?? q.close[i], c: q.close[i], v: q.volume?.[i] ?? 0 };
     }
     return null;
   } catch (e) { console.error('[outlook35] Yahoo', symbol, String(e).slice(0, 120)); return null; }
@@ -90,7 +90,7 @@ async function newsInfo(supa: any, symbol: string) {
 async function run(supa: any, owner: string, today: string, slot: string, url: string, key: string) {
   const { bars, ctxMaps, sectorOf } = await loadEverything(supa, today);
   const events = eventsFor(bars, ctxMaps, sectorOf);
-  const counted = countedSignals(events);
+  const groups = groupByFlag(events), counted = countedSignals(events, groups), pass = passingSignals(events, groups);
   const [stockQuotes, ctxQuotes] = await Promise.all([Promise.all(SYMBOLS.map((s) => yahooDay(s, today))), Promise.all(CONTEXT.map((s) => yahooDay(s, today)))]);
   // today's value goes into a copy of each context map (price_history may be a day or two behind)
   const live: Record<string, Map<string, number>> = {};
@@ -110,7 +110,7 @@ async function run(supa: any, owner: string, today: string, slot: string, url: s
     const sector = sectorOf(symbol), full = [...history, quote], closes = full.map((b) => b.c), last = full.length - 1;
     const ctx = { uso: live.USO, sector: sector ? live[sector] : null, spy: live.SPY, qqq: live.QQQ, vix: live.VIX };
     const facts = factsAt(symbol, full, last, closes, rsiSeries(closes), ctx), active = flagsOf(facts);
-    const meter = meterFor(active, events), info = await newsInfo(supa, symbol);
+    const meter = meterFor(active, events, pass), conviction = convictionFor(active, events, pass), info = await newsInfo(supa, symbol);
     const reachUsd = meter.stats?.reachMed != null ? (meter.stats.reachMed / 100) * quote.c : null;
     const checks = meter.light === 'green' ? [] : checkList(facts, { sectorName: sector || 'Sector', badHeadlines: info.n_bad ?? 0 });
     out.push({
@@ -118,14 +118,15 @@ async function run(supa: any, owner: string, today: string, slot: string, url: s
       up5: meter.stats?.up5 ?? null, avg5: meter.stats?.avg5 ?? null, up3: meter.stats?.up3 ?? null, avg3: meter.stats?.avg3 ?? null,
       reach3: meter.stats?.reach3 ?? null, reach5: meter.stats?.reach5 ?? null, reach_usd: reachUsd, exp_usd: meter.stats ? (meter.stats.avg5 / 100) * quote.c : null,
       used: meter.used, why: meter.why, checks,
+      conviction: conviction.label, conv_dir: conviction.dir, conv_k: conviction.k, conv_n: conviction.stats?.n ?? 0, conv_up5: conviction.stats?.up5 ?? null, line: describeToday(facts, active, pass),
       facts: { ...facts, sector, sma50: undefined, sma100: undefined, sma200: undefined },
-      active: active.map((name) => ({ name, label: (SIGNALS as Record<string, string>)[name], counted: !!counted[name] })),
+      active: active.map((name) => ({ name, label: (SIGNALS as Record<string, string>)[name], counted: !!counted[name], dir: pass[name] || null })),
       info, etf_long: etf[symbol]?.long_etf ?? null, etf_inverse: etf[symbol]?.inverse_etf ?? null, updated_at: new Date().toISOString(),
     });
     stateOut.push({ user_id: owner, symbol, last_light: meter.light, updated_at: new Date().toISOString() });
     if (shouldSend({ light: meter.light, lastSent: lastLight[symbol], sentToday: [] })) {
       const names = etf[symbol], etfName = meter.light === 'green' ? names?.long_etf : names?.inverse_etf;
-      toSend.push({ symbol, light: meter.light, text: telegramText({ sym: symbol, light: meter.light, stats: meter.stats, reachUsd, why: whyOf(facts), etf: etfName || '' }) });
+      toSend.push({ symbol, light: meter.light, text: telegramText({ sym: symbol, light: meter.light, stats: meter.stats, reachUsd, why: whyOf(facts, meter.used), etf: etfName || '', conviction: conviction.label }) });
     }
   }
   if (out.length < 8) return { status: 'too_few_quotes', stocks: out.length };   // Yahoo hiccup: store nothing, the next check does it
