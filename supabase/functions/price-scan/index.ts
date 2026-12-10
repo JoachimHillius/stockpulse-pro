@@ -63,6 +63,16 @@ async function loadUniverse(supa: any): Promise<string[]> {
       if (SYMBOL_RE.test(sym)) all.add(sym);
     }
   }
+  // STEP 177: the MAG 7+ bull / bear ETFs (nextday_etf, editable on the card) and the meter's sector ETFs need a live price too.
+  for (const sym of ['SMH', 'XLK', 'XLC', 'XLY']) all.add(sym);
+  const { data: etfs, error: etfError } = await supa.from('nextday_etf').select('long_etf, inverse_etf');
+  if (etfError) console.error('[price-scan] nextday_etf read failed:', etfError.message);   // the rest of the scan still runs
+  for (const row of etfs || []) {
+    for (const raw of [row.long_etf, row.inverse_etf]) {
+      const sym = String(raw ?? '').trim().toUpperCase();
+      if (SYMBOL_RE.test(sym)) all.add(sym);
+    }
+  }
   return [...all].sort();
 }
 

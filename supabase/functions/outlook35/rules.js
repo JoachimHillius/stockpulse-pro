@@ -11,6 +11,7 @@ export const TRAIN_END = '2023-12-31';
 export const MIN_CASES = 40;
 export const GREEN = { up5: 62, avg5: 1.5 };
 export const RED = { up5: 42, avg5: -1.0 };
+export const BLUE = { up5: 57 }, ORANGE = { up5: 48 };
 
 export const SIGNALS = {
   A_semi_above200: 'Pullback (semis, above 200-day)',
@@ -433,12 +434,15 @@ export function convictionFor(activeFlags, rows, pass = passingSignals(rows)) {
   return { dir, k, families, label: convictionLabel(dir, stats), stats };
 }
 
-// Light for a stats object (test period). n < MIN_CASES -> no light.
+// Light for a stats object (test period), most bullish to most bearish: green, blue, yellow, orange, red.
+// n < MIN_CASES = "not enough data" = yellow. Only green and red are strong enough to send a Telegram message.
 export function lightOfStats(stats) {
-  if (!stats || stats.n < MIN_CASES) return 'orange';
+  if (!stats || stats.n < MIN_CASES) return 'yellow';
   if (stats.up5 >= GREEN.up5 && stats.avg5 >= GREEN.avg5) return 'green';
   if (stats.up5 <= RED.up5 || stats.avg5 <= RED.avg5) return 'red';
-  return 'orange';
+  if (stats.up5 >= BLUE.up5 && stats.avg5 > 0) return 'blue';
+  if (stats.up5 <= ORANGE.up5 || stats.avg5 < 0) return 'orange';
+  return 'yellow';
 }
 
 // Meter for today's active signals: the biggest set of counted signals that still has MIN_CASES test cases.
@@ -450,7 +454,7 @@ export function meterFor(activeFlags, rows, pass = passingSignals(rows)) {
   // many signals can be active now: passing ones first, then the ones with the most train cases
   const usable = activeFlags.filter((name) => groups[name] && groups[name].train.length >= MIN_CASES)
     .sort((a, b) => (pass[b] ? 1 : 0) - (pass[a] ? 1 : 0) || groups[b].train.length - groups[a].train.length).slice(0, 8);
-  if (!usable.length) return { light: 'orange', used: [], stats: null, why: 'no tested signal is active' };
+  if (!usable.length) return { light: 'yellow', used: [], stats: null, why: 'no tested signal is active' };
   let best = null;
   for (let mask = 1; mask < 1 << usable.length; mask++) {
     const names = usable.filter((_, k) => mask & (1 << k));
@@ -458,10 +462,10 @@ export function meterFor(activeFlags, rows, pass = passingSignals(rows)) {
     if (hit.length < MIN_CASES) continue;
     if (!best || names.length > best.names.length || (names.length === best.names.length && hit.length > best.n)) best = { names, n: hit.length };
   }
-  if (!best) return { light: 'orange', used: [], stats: null, why: 'not enough data' };
+  if (!best) return { light: 'yellow', used: [], stats: null, why: 'not enough data' };
   const inCombo = (r) => best.names.every((name) => r.flags.includes(name));
   const stats = statsOf(testRows.filter(inCombo)), trainStats = statsOf(trainRows.filter(inCombo));
-  if (stats.n < MIN_CASES) return { light: 'orange', used: best.names, stats: null, trainStats, why: 'not enough data' };
+  if (stats.n < MIN_CASES) return { light: 'yellow', used: best.names, stats: null, trainStats, why: 'not enough data' };
   return { light: lightOfStats(stats), used: best.names, stats, trainStats, why: '' };
 }
 
@@ -469,7 +473,7 @@ export const meterPos = (stats) => (stats ? Math.round(Math.max(0, Math.min(1, s
 
 const signed = (x, digits = 1) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(digits)}`;
 
-// Bearish things worth a look when the light is orange or red. `extras` = {badHeadlines}
+// Bearish things worth a look when the light is yellow, orange or red. `extras` = {badHeadlines}
 export function checkList(f, extras = {}) {
   const items = [];
   if (f.oil5 !== null && f.oil5 > 5) items.push(`Oil ${signed(f.oil5, 0)}% this week`);
@@ -499,7 +503,7 @@ export function whyOf(f, usedNames = []) {
   return bits.slice(0, 5).join(', ');
 }
 
-export const LIGHT_ICON = { green: '🟢', red: '🔴', orange: '🟠' };
+export const LIGHT_ICON = { green: '🟢', blue: '🔵', yellow: '🟡', orange: '🟠', red: '🔴' };
 
 // Telegram text. `etf` = ETF names, `reachUsd` = median bounce in $
 export function telegramText({ sym, light, stats, reachUsd, why, etf, conviction = '' }) {
@@ -539,8 +543,9 @@ export function convictionText({ sym, dir, k, families, stats, reachUsd, why, et
   return lines.join('\n');
 }
 
-// Which ET check windows exist (minutes after midnight, 9:45 and 15:45, +/- 14 minutes)
-export const CHECK_SLOTS = [{ name: '9:45 AM', at: 9 * 60 + 45 }, { name: '3:45 PM', at: 15 * 60 + 45 }];
+// Which ET check windows exist (minutes after midnight: 4:05 premarket, 9:45 and 15:45; each lasts 15 minutes)
+export const PREMARKET_SLOT = { name: '4:05 AM', at: 4 * 60 + 5, premarket: true };
+export const CHECK_SLOTS = [PREMARKET_SLOT, { name: '9:45 AM', at: 9 * 60 + 45 }, { name: '3:45 PM', at: 15 * 60 + 45 }];
 export function slotNow(minutesET) {
   return CHECK_SLOTS.find((s) => minutesET >= s.at && minutesET < s.at + 15) || null;
 }
@@ -577,4 +582,36 @@ export function describeToday(f, activeFlags, pass) {
   const seqs = (f.seq || []).map((key) => ({ key, tone: toneOf(`Q_${key}`) }));
   const last3 = seqs.length ? { text: seqs.map((x) => SEQ_LABEL[x.key]).join(', '), tone: seqs.find((x) => x.tone === 'green' || x.tone === 'red')?.tone || 'grey' } : { text: 'nothing special', tone: '' };
   return { pattern, candle, last3 };
+}
+
+// STEP 177. Before the open there is a price but no candle, so candle shapes, named candles, sequences and Single Pattern are left out
+// (a flat made-up candle would read as a doji). Everything that only needs "today's price" stays.
+export const premarketFlags = (flags) => flags.filter((name) => !['candle', 'sequence', 'Single Pattern'].includes(familyOf(name)));
+
+export const asPremarket = (text) => {
+  const [first, ...rest] = String(text).split('\n');
+  return [`🌅 PRE 4:05 — ${first} · premarket estimate`, ...rest].join('\n');
+};
+
+// Leverage of the Direxion single-stock ETFs (bull 2x, bear 1x). A name that is not listed gets no label.
+// The same map is in index.html (ND_LEVERAGE); a test checks they match.
+export const ETF_LEVERAGE = {
+  TSLL: '2x', NVDU: '2x', AAPU: '2x', AMZU: '2x', MSFU: '2x', GGLL: '2x', METU: '2x', AMUU: '2x', MUU: '2x', TSMX: '2x', AVL: '2x',
+  TSLS: '1x', NVDD: '1x', AAPD: '1x', AMZD: '1x', MSFD: '1x', GGLS: '1x', METD: '1x', AMDD: '1x', MUD: '1x', TSMZ: '1x', AVS: '1x',
+};
+
+// "Bull: NVDU 2x $X (+Y% pre) · Bear: NVDD 1x $X (−Y% pre)". `quotes` = price_live rows by symbol: before the open / after the close the extended price
+// and its % are shown, during the session the price alone. The same rules are in index.html (_nd35Etfs).
+export function etfLine(longEtf, inverseEtf, quotes = {}) {
+  const one = (label, symbol) => {
+    if (!symbol) return `${label}: none`;
+    const name = ETF_LEVERAGE[symbol] ? `${symbol} ${ETF_LEVERAGE[symbol]}` : symbol;
+    const q = quotes[symbol], extended = q && ['PRE', 'POST', 'POSTPOST'].includes(q.market_state) && Number(q.ext_price) > 0;
+    const price = extended ? Number(q.ext_price) : Number(q?.price);
+    if (!(price > 0)) return `${label}: ${name} (no price yet)`;
+    const move = extended && q.ext_change_pct != null ? Number(q.ext_change_pct) : null;
+    const tail = move === null ? '' : ` (${move >= 0 ? '+' : '−'}${Math.abs(move).toFixed(1)}% ${q.market_state === 'PRE' ? 'pre' : 'after'})`;
+    return `${label}: ${name} $${price.toFixed(2)}${tail}`;
+  };
+  return `${one('Bull', longEtf)} · ${one('Bear', inverseEtf)}`;
 }

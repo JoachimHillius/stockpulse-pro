@@ -1,13 +1,15 @@
 // outlook35 (STEP 169): the "next 3-5 days" meter for the 14 MAG 7+ stocks (Single Pattern pop-up) + the Telegram signal. rules.js holds the math.
 //  mode "auto" (default, pg_cron): New York 9:45 AM and 3:45 PM on trading days → works out every stock's light, stores one row per stock/day in public.outlook35,
 //    and sends ONE Telegram message per stock whose light changed to 🟢/🔴 since the last check (at most one per stock per day per direction).
+//    STEP 177: also 4:05 AM — a "premarket estimate" from price_live.ext_price. Colours: 🟢 🔵 🟡 🟠 🔴 (only 🟢/🔴 and HIGH send).
+//  { "dry": true } (owner or service key only): computes everything, writes nothing, sends nothing, returns the result.
 //  mode "backtest": the out-of-sample table for every signal (read-only).
 // Price data: price_history (10 years) for history, Yahoo for "today so far" (SPY and QQQ history can be a day behind in price_history, so today always comes from Yahoo).
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
 import { YAHOO_UA } from '../_shared/yahoo.ts';
 import { addTier } from '../_shared/tier.ts';
-import { buildEvents, checkList, convictionText, decideMessages, convictionFor, countedSignals, describeToday, factsAt, groupByFlag, passingSignals, flagsOf, meterFor, rsiSeries, SECTOR_ETF, SEMIS, SIGNALS, shouldSend, slotNow, splitTrainTest, statsOf, SYMBOLS, telegramText, whyOf } from './rules.js';
+import { asPremarket, buildEvents, checkList, etfLine, PREMARKET_SLOT, premarketFlags, convictionText, decideMessages, convictionFor, countedSignals, describeToday, factsAt, groupByFlag, passingSignals, flagsOf, meterFor, rsiSeries, SECTOR_ETF, SEMIS, SIGNALS, shouldSend, slotNow, splitTrainTest, statsOf, SYMBOLS, telegramText, whyOf } from './rules.js';
 
 type Bar = { date: string; o: number; h: number; l: number; c: number; v: number };
 const CONTEXT = ['USO', 'SMH', 'XLK', 'XLC', 'XLY', 'SPY', 'QQQ', 'VIX'];
@@ -104,12 +106,34 @@ async function liveContext(supa: any): Promise<Record<string, { price: number; a
   return out;
 }
 
+// STEP 177: the premarket price of each symbol — only a price_live row that is in the PRE session and was written today counts.
 // deno-lint-ignore no-explicit-any
-async function run(supa: any, owner: string, today: string, slot: string, url: string, key: string) {
+async function premarketPrices(supa: any, symbols: string[], today: string): Promise<Record<string, number>> {
+  const { data, error } = await supa.from('price_live').select('symbol, ext_price, market_state, updated_at').in('symbol', symbols);
+  if (error) throw new Error('price_live: ' + error.message);
+  const out: Record<string, number> = {};
+  for (const r of data || []) {
+    if (r.market_state !== 'PRE' || !(Number(r.ext_price) > 0) || !r.updated_at) continue;
+    if (new Date(r.updated_at).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) === today) out[r.symbol] = Number(r.ext_price);
+  }
+  return out;
+}
+
+// deno-lint-ignore no-explicit-any
+async function run(supa: any, owner: string, today: string, slot: { name: string; premarket?: boolean }, url: string, key: string, dry: boolean) {
   const { bars, ctxMaps, sectorOf } = await loadEverything(supa, today);
   const events = eventsFor(bars, ctxMaps, sectorOf);
   const groups = groupByFlag(events), counted = countedSignals(events, groups), pass = passingSignals(events, groups);
-  const [stockQuotes, ctxQuotes, ctxLive] = await Promise.all([Promise.all(SYMBOLS.map((s) => yahooDay(s, today))), Promise.all(CONTEXT.map((s) => yahooDay(s, today))), liveContext(supa)]);
+  const pre = !!slot.premarket;
+  let stockQuotes: (Bar | null)[], ctxQuotes: (Bar | null)[], ctxLive: Record<string, { price: number; asOf: string }>;
+  if (pre) {
+    const prices = await premarketPrices(supa, [...SYMBOLS, ...CONTEXT], today);
+    stockQuotes = SYMBOLS.map((s) => (prices[s] ? { date: today, o: prices[s], h: prices[s], l: prices[s], c: prices[s], v: 0 } : null));
+    ctxQuotes = CONTEXT.map(() => null);
+    ctxLive = Object.fromEntries(CONTEXT.filter((s) => prices[s]).map((s) => [s, { price: prices[s], asOf: today }]));   // the rest keep their last close, labelled
+  } else {
+    [stockQuotes, ctxQuotes, ctxLive] = await Promise.all([Promise.all(SYMBOLS.map((s) => yahooDay(s, today))), Promise.all(CONTEXT.map((s) => yahooDay(s, today))), liveContext(supa)]);
+  }
   // TODAY's value of oil, SPY, QQQ, VIX and the sector ETFs: market_live, then price_live, then Yahoo (only for what neither table has); price_history only for past days.
   // If nothing live exists the last saved close is used and labelled with its date (never carried silently). `asOf` keeps the date of every value.
   const live: Record<string, Map<string, number>> = {}, asOf: Record<string, string> = {};
@@ -131,22 +155,27 @@ async function run(supa: any, owner: string, today: string, slot: string, url: s
   const lastLight = Object.fromEntries((stateRows || []).map((r: { symbol: string; last_light: string }) => [r.symbol, r.last_light]));
   const lastConv = Object.fromEntries((stateRows || []).map((r: { symbol: string; last_conv: string | null }) => [r.symbol, r.last_conv || '']));
 
+  const etfSymbols = [...new Set((etfRows || []).flatMap((r: { long_etf: string; inverse_etf: string }) => [r.long_etf, r.inverse_etf]).filter(Boolean))];
+  const { data: etfQuoteRows } = etfSymbols.length ? await supa.from('price_live').select('symbol, price, ext_price, ext_change_pct, market_state').in('symbol', etfSymbols) : { data: [] };
+  const etfQuotes = Object.fromEntries((etfQuoteRows || []).map((r: { symbol: string }) => [r.symbol, r]));
+
   const out: Record<string, unknown>[] = [], toSend: { symbol: string; dir: string; text: string }[] = [], stateOut: Record<string, unknown>[] = [];
   for (let i = 0; i < SYMBOLS.length; i++) {
     const symbol = SYMBOLS[i], quote = stockQuotes[i], history = bars[symbol];
     if (!quote || history.length < MIN_HISTORY) continue;   // no price, or too little history for a tested meter
     const sector = sectorOf(symbol), full = [...history, quote], closes = full.map((b) => b.c), last = full.length - 1;
     const ctx = { uso: live.USO, sector: sector ? live[sector] : null, spy: live.SPY, qqq: live.QQQ, vix: live.VIX };
-    const facts = factsAt(symbol, full, last, closes, rsiSeries(closes), ctx), active = flagsOf(facts);
+    const allFacts = factsAt(symbol, full, last, closes, rsiSeries(closes), ctx);
+    const facts = pre ? { ...allFacts, candle: '', premarket: true } : allFacts, active = pre ? premarketFlags(flagsOf(allFacts)) : flagsOf(allFacts);
     const meter = meterFor(active, events, pass), conviction = convictionFor(active, events, pass), info = await newsInfo(supa, symbol);
     const reachUsd = meter.stats?.reachMed != null ? (meter.stats.reachMed / 100) * quote.c : null;
-    const checks = meter.light === 'green' ? [] : checkList(facts, { sectorName: sector || 'Sector', badHeadlines: info.n_bad ?? 0 });
+    const checks = meter.light === 'green' || meter.light === 'blue' ? [] : checkList(facts, { sectorName: sector || 'Sector', badHeadlines: info.n_bad ?? 0 });
     out.push({
-      user_id: owner, symbol, d: today, slot, light: meter.light, price: quote.c, n: meter.stats?.n ?? 0,
+      user_id: owner, symbol, d: today, slot: slot.name, light: meter.light, price: quote.c, n: meter.stats?.n ?? 0,
       up5: meter.stats?.up5 ?? null, avg5: meter.stats?.avg5 ?? null, up3: meter.stats?.up3 ?? null, avg3: meter.stats?.avg3 ?? null,
       reach3: meter.stats?.reach3 ?? null, reach5: meter.stats?.reach5 ?? null, reach_usd: reachUsd, exp_usd: meter.stats ? (meter.stats.avg5 / 100) * quote.c : null,
       used: meter.used, why: meter.why, checks,
-      conviction: conviction.label, conv_dir: conviction.dir, conv_k: conviction.k, conv_families: conviction.families, conv_n: conviction.stats?.n ?? 0, conv_up5: conviction.stats?.up5 ?? null, line: describeToday(facts, active, pass),
+      conviction: conviction.label, conv_dir: conviction.dir, conv_k: conviction.k, conv_families: conviction.families, conv_n: conviction.stats?.n ?? 0, conv_up5: conviction.stats?.up5 ?? null, line: pre ? { pattern: { text: 'none', tone: '' }, candle: { text: 'no candle yet (premarket estimate)', tone: 'grey' }, last3: { text: 'nothing special', tone: '' } } : describeToday(facts, active, pass),
       facts: { ...facts, sector, asof: staleOnes, sma50: undefined, sma100: undefined, sma200: undefined },
       active: active.map((name) => ({ name, label: (SIGNALS as Record<string, string>)[name], counted: !!counted[name], dir: pass[name] || null })),
       info, etf_long: etf[symbol]?.long_etf ?? null, etf_inverse: etf[symbol]?.inverse_etf ?? null, updated_at: new Date().toISOString(),
@@ -154,12 +183,21 @@ async function run(supa: any, owner: string, today: string, slot: string, url: s
     stateOut.push({ user_id: owner, symbol, last_light: meter.light, last_conv: conviction.label === 'HIGH' ? conviction.dir : '', updated_at: new Date().toISOString() });
     for (const msg of decideMessages({ light: meter.light, lastLight: lastLight[symbol], convLabel: conviction.label, convDir: conviction.dir, lastConv: lastConv[symbol] })) {
       const names = etf[symbol], etfName = msg.dir === 'up' ? names?.long_etf : names?.inverse_etf;
-      if (msg.kind === 'meter') toSend.push({ symbol, dir: msg.dir, text: telegramText({ sym: symbol, light: meter.light, stats: meter.stats, reachUsd, why: whyOf(facts, meter.used), etf: etfName || '', conviction: msg.withConviction ? 'HIGH' : conviction.label }) });
+      const finish = (text: string) => { const full = `${text}\n${etfLine(names?.long_etf, names?.inverse_etf, etfQuotes)}`; return pre ? asPremarket(full) : full; };
+      if (msg.kind === 'meter') toSend.push({ symbol, dir: msg.dir, text: finish(telegramText({ sym: symbol, light: meter.light, stats: meter.stats, reachUsd, why: whyOf(facts, meter.used), etf: etfName || '', conviction: msg.withConviction ? 'HIGH' : conviction.label })) });
       else {
         const cReach = conviction.stats?.reachMed != null ? (conviction.stats.reachMed / 100) * quote.c : null;
-        toSend.push({ symbol, dir: msg.dir, text: convictionText({ sym: symbol, dir: msg.dir, k: conviction.k, families: conviction.families, stats: conviction.stats, reachUsd: cReach, why: whyOf(facts, active.filter((n: string) => pass[n] === msg.dir)), etf: etfName || '' }) });
+        toSend.push({ symbol, dir: msg.dir, text: finish(convictionText({ sym: symbol, dir: msg.dir, k: conviction.k, families: conviction.families, stats: conviction.stats, reachUsd: cReach, why: whyOf(facts, active.filter((n: string) => pass[n] === msg.dir)), etf: etfName || '' })) });
       }
     }
+  }
+  if (dry) {   // nothing is written and nothing is sent. "would_send" = what the real check would put on Telegram (before the once-a-day claim)
+    const messages = await Promise.all(toSend.map(async (m) => ({ symbol: m.symbol, dir: m.dir, text: await addTier(supa, m.text) })));
+    return {
+      status: 'dry', slot: slot.name, premarket: pre, stocks: out.length, would_send: messages,
+      rows: out.map((r) => ({ symbol: r.symbol, light: r.light, price: r.price, up5: r.up5, n: r.n, why: r.why, conviction: r.conviction, conv_dir: r.conv_dir, conv_k: r.conv_k, conv_families: r.conv_families,
+        etfs: etfLine(etf[r.symbol as string]?.long_etf, etf[r.symbol as string]?.inverse_etf, etfQuotes) })),
+    };
   }
   if (out.length < 8) return { status: 'too_few_quotes', stocks: out.length };   // Yahoo hiccup: store nothing, the next check does it
   const { error: saveError } = await supa.from('outlook35').upsert(out, { onConflict: 'user_id,symbol,d' });
@@ -176,10 +214,10 @@ async function run(supa: any, owner: string, today: string, slot: string, url: s
     if (outboxError) { await supa.from('outlook35_runs').update({ [column]: null }).eq('user_id', owner).eq('symbol', item.symbol).eq('d', today); throw new Error('outbox: ' + outboxError.message); }
     sent++;
   }
-  // the light we saw now is the new "last state" (a stock that fell back to 🟠 can send again when it turns 🟢/🔴 later)
+  // the light we saw now is the new "last state" (a stock that fell back to 🔵/🟡/🟠 can send again when it turns 🟢/🔴 later)
   await supa.from('outlook35_state').upsert(stateOut, { onConflict: 'user_id,symbol' });
   if (sent) { const flush = await fetch(url + '/functions/v1/telegram-outbox', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(30000) }); await flush.body?.cancel(); }
-  return { status: 'ok', slot, stocks: out.length, sent, listed: toSend.map((s) => s.symbol) };
+  return { status: 'ok', slot: slot.name, stocks: out.length, sent, listed: toSend.map((s) => s.symbol) };
 }
 
 // deno-lint-ignore no-explicit-any
@@ -202,11 +240,20 @@ Deno.serve(async (req: Request) => {
     if (ownerError || !owner) throw new Error('no owner');
     const today = etToday();
     if (body.mode === 'backtest') return Response.json(await backtestReport(supa, today));
+    const minutes = etMinutes(Date.now());
+    if (body.dry === true) {
+      // the dry run returns the owner's meter rows, so unlike a scheduled check it is not open to the public anon key
+      const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+      const allowed = !!token && (token === key || (await supa.auth.getUser(token)).data?.user?.id === owner);
+      if (!allowed) return Response.json({ status: 'not_allowed' }, { status: 401 });
+      const slot = body.premarket === true || minutes < 9 * 60 + 30 ? PREMARKET_SLOT : { name: minutes < 15 * 60 + 45 ? '9:45 AM' : '3:45 PM' };
+      return Response.json(await run(supa, owner, today, slot, url, key, true));
+    }
     if (!isUsTradingDay(today)) return Response.json({ status: 'not_a_trading_day' });
-    // pg_cron runs in UTC, so both daylight-saving hours are scheduled; only the New York 9:45 AM / 3:45 PM windows act
-    const slot = slotNow(etMinutes(Date.now()));
+    // pg_cron runs in UTC, so both daylight-saving hours are scheduled; only the New York 4:05 AM / 9:45 AM / 3:45 PM windows act
+    const slot = slotNow(minutes);
     if (!slot) return Response.json({ status: 'outside_window', hm: etTimeFormat.format(new Date()) });
-    return Response.json(await run(supa, owner, today, slot.name, url, key));
+    return Response.json(await run(supa, owner, today, slot, url, key, false));
   } catch (e) {
     console.error('[outlook35]', String(e).slice(0, 300));
     return Response.json({ status: 'error', error: String(e).slice(0, 200) }, { status: 500 });
