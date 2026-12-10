@@ -1,0 +1,27 @@
+// STEP 168: the "What's unusual" rules, one case per line: [inputs, green flags, red flags]. Used by the rules test AND the pop-up's own copy of the rules (they must agree).
+export const UNUSUAL_CASES = [
+  [{ rsi: 29.6 }, ['RSI 30 (under 30)'], []],   // 29.6 < 30 → flagged (shown rounded)
+  [{ rsi: 30 }, [], []],
+  [{ rsi: 70 }, [], []],
+  [{ rsi: 70.4 }, [], ['RSI 70 (over 70)']],
+  [{ rsi: 85 }, [], ['RSI 85 (over 70)']],
+  [{ streakDir: 'down', streakN: 3 }, [], []],
+  [{ streakDir: 'down', streakN: 4 }, ['4↓ day down streak'], []],
+  [{ streakDir: 'down', streakN: 6 }, ['6↓ day down streak'], []],
+  [{ streakDir: 'up', streakN: 5 }, [], []],
+  [{ omenChg: 30 }, ['flow +30'], []],
+  [{ omenChg: 29.9 }, [], []],
+  [{ omenChg: -29.9 }, [], []],
+  [{ omenChg: -30 }, [], ['flow −30']],
+  [{ move: -4 }, ['down 4.0% today (bounce setup)'], []],
+  [{ move: -3.99 }, [], []],
+  [{ move: 5 }, [], []],
+  [{ newsVerdict: 'good' }, ['good news'], []],
+  [{ newsVerdict: 'bad' }, [], ['bad news']],
+  [{ newsVerdict: 'check' }, [], []],
+  [{ newsVerdict: 'none' }, [], []],
+  [{}, [], []],
+  [{ rsi: null, streakDir: null, omenChg: null, move: null, newsVerdict: null }, [], []],
+  [{ rsi: 25, streakDir: 'down', streakN: 5, omenChg: 41, move: -4.3, newsVerdict: 'good' }, ['RSI 25 (under 30)', '5↓ day down streak', 'flow +41', 'down 4.3% today (bounce setup)', 'good news'], []],
+  [{ rsi: 75, omenChg: -35, newsVerdict: 'bad' }, [], ['RSI 75 (over 70)', 'flow −35', 'bad news']],
+];
