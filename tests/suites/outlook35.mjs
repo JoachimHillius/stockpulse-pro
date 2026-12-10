@@ -1,6 +1,6 @@
 // STEP 169: the "next 3-5 days" meter — signal rules, meter cut-offs, "Check:" list, Telegram once-only + New York time check. Made-up prices, fake Yahoo, no Telegram.
 import { register } from 'node:module';
-import { PATTERN_LABEL, CTX_LABEL, LIGHT_ICON, MIN_CASES, SIGNALS, agreeing, candleMetrics, contextTags, convictionFor, convictionLabel, convictionStats, describeToday, namedTypes, passingSignals, sequencesAt, singlePatternAt, sizeBucket, SYMBOLS, candleOf, checkList, countedSignals, flagsOf, lightOfStats, meterFor, meterPos, rsiSeries, shouldSend, slotNow, splitTrainTest, statsOf, telegramText, whyOf } from '../../supabase/functions/outlook35/rules.js';
+import { familyOf, PATTERN_LABEL, CTX_LABEL, LIGHT_ICON, MIN_CASES, SIGNALS, agreeing, candleMetrics, contextTags, convictionFor, convictionLabel, convictionStats, describeToday, namedTypes, passingSignals, sequencesAt, singlePatternAt, sizeBucket, SYMBOLS, candleOf, checkList, countedSignals, flagsOf, lightOfStats, meterFor, meterPos, rsiSeries, shouldSend, slotNow, splitTrainTest, statsOf, telegramText, whyOf } from '../../supabase/functions/outlook35/rules.js';
 const PATTERN_NAMES = Object.keys(PATTERN_LABEL);
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 
@@ -38,7 +38,7 @@ const counted = countedSignals(rows);
 ok(counted.B_drop15 && counted.A_other_below200 && !counted.G_hammer, 'G_hammer has 39 test cases → "not enough data", does not count; the old (2022) cases are training only');
 ok(splitTrainTest(rows).train.length === 50 && splitTrainTest(rows).test.length === 144, 'train = up to 2023, test = 2024 onward');
 const m = meterFor(['A_other_below200', 'B_drop15', 'G_hammer'], rows);
-ok(m.light === 'green' && m.used.join() === 'A_other_below200,B_drop15' && m.stats.n === 60 && m.stats.up5 === 100 && m.trainStats.n === 0 + 0 || m.trainStats.n === 0, `biggest counted set with 40+ cases: ${m.used.join('+')} (n=${m.stats?.n}) → ${m.light}`);
+ok(m.light === 'green' && m.used.join() === 'B_drop15' && m.stats.n === 105 && m.trainStats.n === 50, `combination chosen on the train years (only B_drop15 has 40+ train cases); its test years: n=${m.stats?.n} → ${m.light}`);
 const only = meterFor(['G_hammer'], rows), none = meterFor([], rows);
 ok(only.light === 'orange' && only.stats === null && none.light === 'orange' && none.used.length === 0, 'no counted signal active → orange, no odds');
 ok(statsOf([ev('2024-01-01', [], 10, 4, 6), ev('2024-01-02', [], -2, -1, 2)]).up5 === 50 && statsOf([ev('2024-01-01', [], 10, 4, 6), ev('2024-01-02', [], -2, -1, 2)]).reach5 === 50, 'stats: up %, reach share');
@@ -91,16 +91,36 @@ ok(PATTERN_NAMES.join() === 'large,near,penny' && SIGNALS.P_large === 'Single Pa
 // conviction: passing signals chosen on the train years, counted by direction, bucketed 1/2/3/4+
 const mk = (date, flags, ret5) => ({ sym: 'TSLA', date, flags, ret3: ret5 / 2, ret5, reach: 4 });
 const cv = [];
-for (let i = 0; i < 50; i++) cv.push(mk('2022-01-01', ['S1', 'S2'], 4), mk('2022-01-01', ['S3'], -3), mk('2022-01-01', [], 1));
-for (let i = 0; i < 45; i++) cv.push(mk('2024-01-01', ['S1', 'S2'], 3), mk('2024-01-01', ['S1'], 2), mk('2024-01-01', ['S3'], -2));
-for (let i = 0; i < 20; i++) cv.push(mk('2024-02-01', ['S1', 'S2'], -1));
+for (let i = 0; i < 50; i++) cv.push(mk('2022-01-01', ['C_oilDown', 'D_sectorDown'], 4), mk('2022-01-01', ['F_below50'], -3), mk('2022-01-01', [], 1));
+for (let i = 0; i < 45; i++) cv.push(mk('2024-01-01', ['C_oilDown', 'D_sectorDown'], 3), mk('2024-01-01', ['C_oilDown'], 2), mk('2024-01-01', ['F_below50'], -2));
+for (let i = 0; i < 20; i++) cv.push(mk('2024-02-01', ['C_oilDown', 'D_sectorDown'], -1));
 const pass = passingSignals(cv);
-ok(pass.S1 === 'up' && pass.S2 === 'up' && pass.S3 === 'down', `passing signals: direction from the train years (${JSON.stringify(pass)})`);
-ok(agreeing(['S1', 'S2'], pass).k === 2 && agreeing(['S1', 'S3'], pass).dir === null && agreeing(['S3'], pass).dir === 'down', 'conviction count: signals that agree; a tie means no direction');
+ok(pass.C_oilDown === 'up' && pass.D_sectorDown === 'up' && pass.F_below50 === 'down', `passing signals: direction from the train years (${JSON.stringify(pass)})`);
+ok(agreeing(['C_oilDown', 'D_sectorDown'], pass).k === 2 && agreeing(['C_oilDown', 'F_below50'], pass).dir === null && agreeing(['F_below50'], pass).dir === 'down', 'conviction count: signals that agree; a tie means no direction');
 const cst = convictionStats(cv, pass);
 ok(cst.up2.n === 65 && cst.up1.n === 45 && cst.down1.n === 45, 'conviction buckets (test years): 1, 2, 3, 4+ agreeing');
 ok(convictionLabel('up', { n: 40, up5: 68, avg5: 3 }) === 'HIGH' && convictionLabel('up', { n: 39, up5: 90, avg5: 9 }) === 'LOW' && convictionLabel('down', { n: 50, up5: 32, avg5: -3 }) === 'HIGH' && convictionLabel('down', { n: 50, up5: 35, avg5: -3 }) === 'MEDIUM' && convictionLabel('up', { n: 50, up5: 64, avg5: 2 }) === 'MEDIUM' && convictionLabel('up', { n: 50, up5: 61, avg5: 2 }) === 'LOW' && convictionLabel(null, null) === 'LOW', 'conviction label: HIGH 68%+ (32% or less) with 40+ cases, MEDIUM = meter cut-offs, otherwise LOW; never HIGH under 40 cases');
-const cf = convictionFor(['S1', 'S2'], cv, pass);
+// STEP 171: a family is one vote; the combination is chosen without looking at the test years
+ok(familyOf('A_semi_below200') === 'setup' && familyOf('B_drop15') === 'setup' && familyOf('C_oilUp') === 'oil' && familyOf('D_sectorUp') === 'sector' && familyOf('E_vixHigh') === 'market' && familyOf('F_below50') === 'moving averages'
+  && ['SZ_small_red', 'RNG_wide', 'CP_top', 'N_fullRed', 'G_doji', 'X_doji__loc_low60'].every(n => familyOf(n) === 'candle') && familyOf('Q_red3') === 'sequence' && familyOf('P_large') === 'Single Pattern', 'every signal belongs to one family');
+const dojiPass = { G_doji: 'up', X_doji__loc_low60: 'up', X_doji__rsi_lt30: 'up', X_doji__oil_down: 'up', C_oilDown: 'up' };
+const dojiVote = agreeing(['G_doji', 'X_doji__loc_low60', 'X_doji__rsi_lt30', 'X_doji__oil_down', 'C_oilDown'], dojiPass);
+ok(dojiVote.k === 2 && dojiVote.families.join() === 'oil,candle', `one doji with 3 context flags counts as 1 family (${dojiVote.families.join(', ')})`);
+const mixedVote = agreeing(['X_doji__loc_low60', 'N_fullRed', 'C_oilDown'], { X_doji__loc_low60: 'up', N_fullRed: 'down', C_oilDown: 'up' });
+ok(mixedVote.k === 1 && mixedVote.families.join() === 'oil', 'a family with an up and a down signal counts as neither');
+ok(agreeing(['C_oilDown', 'F_below50'], { C_oilDown: 'up', F_below50: 'down' }).dir === null, 'one family up, one down → no direction');
+// a combination that is only good in the test years is not picked (train years decide)
+const tr = [], ev2 = (date, flags, ret5) => ({ sym: 'TSLA', date, flags, ret3: ret5 / 2, ret5, reach: 4 });
+for (let i = 0; i < 60; i++) tr.push(ev2('2022-01-01', ['T1', 'T2'], -2), ev2('2022-01-01', ['T1'], 3));   // train: T1 alone is fine, T1+T2 is bad
+for (let i = 0; i < 60; i++) tr.push(ev2('2024-01-01', ['T1', 'T2'], 6), ev2('2024-01-01', ['T1'], -1));  // test: T1+T2 looks great, T1 alone is poor
+const pick = meterFor(['T1', 'T2'], tr);
+ok([...pick.used].sort().join() === 'T1,T2' && pick.trainStats.n === 60 && pick.stats.n === 60, 'the biggest combination with 40+ TRAIN cases is picked (by size, not by how it did later)');
+const tr2 = tr.filter(r => !(r.flags.length === 2 && r.date < '2023'));   // now T1+T2 has no train cases
+const pick2 = meterFor(['T1', 'T2'], tr2);
+ok(pick2.used.join() === 'T1' && pick2.light !== 'green' && pick2.stats.n === 120 - 0 - 60 + 60, `T1+T2 is great in the test years only → ignored; the train-supported T1 is used (${pick2.light}, test up5 ${Math.round(pick2.stats.up5)}%)`);
+const few = meterFor(['T1'], [...tr.filter(r => r.date < '2023'), ...tr.filter(r => r.date > '2023').slice(0, 30)]);
+ok(few.light === 'orange' && few.stats === null && few.why === 'not enough data', 'enough train cases but under 40 test cases → orange, "not enough data"');
+const cf = convictionFor(['C_oilDown', 'D_sectorDown'], cv, pass);
 ok(cf.dir === 'up' && cf.k === 2 && cf.stats.n === 65 && cf.label === 'HIGH', `conviction for today (2 agree): ${cf.label}, n=${cf.stats.n}`);
 const dsc = describeToday({ pattern: 'large', named: ['doji'], seq: ['shrinkRed'] }, ['X_doji__loc_low60', 'Q_shrinkRed'], { P_large: 'up', X_doji__loc_low60: 'up', Q_shrinkRed: 'down' });
 ok(dsc.pattern.text === 'Single Pattern (large)' && dsc.pattern.tone === 'green' && dsc.candle.text === 'doji at the 60-day low' && dsc.candle.tone === 'green' && dsc.last3.text.startsWith('shrinking red bodies') && dsc.last3.tone === 'red', 'pop-up line: indecision candle gets the colour its context test gave it; untested items are grey');

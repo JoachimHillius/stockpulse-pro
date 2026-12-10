@@ -20,3 +20,15 @@ export const CASES = [
   { name: 'lowercase word is not a ticker', text: 'Fed holds rates', want: 'Fed holds rates' },
   { name: 'stoplist word', text: 'NEW high alert', want: 'NEW high alert' },
 ];
+
+// STEP 171: the 🟫 rule. 🟫 = now $10+ OR a close of $10+ in the last 252 trading days; 🟦 (MAG 7+) first; no history = the current price only.
+// The SQL copy of tg_tier was run on these same fixtures as temporary tables/functions (see the commit notes).
+export const RULE_CASES = [
+  { name: 'now $7, best close in the last 12 months $14 → 🟫', mag: false, now: 7, closes: [14, 7, 7], want: '🟫' },
+  { name: 'now $7, last close of $10+ was 13 months ago → no square', mag: false, now: 7, closes: [7, ...Array(251).fill(7), 12], want: '' },
+  { name: 'now $12, no history → 🟫', mag: false, now: 12, closes: [], want: '🟫' },
+  { name: 'MAG stock wins over everything', mag: true, now: 3, closes: [], want: '🟦' },
+  { name: 'always under $10 → nothing', mag: false, now: 3, closes: [4, 5, 9.99], want: '' },
+];
+// closes are newest first; only the newest 252 count
+export const squareFor = ({ mag, now, closes }) => (mag ? '🟦' : Math.max(now || 0, ...closes.slice(0, 252), 0) >= 10 ? '🟫' : '');

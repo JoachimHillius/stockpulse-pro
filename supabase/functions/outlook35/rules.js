@@ -384,10 +384,32 @@ export function passingSignals(rows, groups = groupByFlag(rows)) {
 
 // Conviction of a day: how many passing signals agree. kBucket 4 means "4 or more".
 export const convictionKey = (dir, k) => `${dir}${Math.min(k, 4)}`;
+
+// Every signal belongs to one family; a family is one vote, however many of its signals are on (a doji with 3 context flags is ONE candle vote).
+export const FAMILY_ORDER = ['setup', 'oil', 'sector', 'market', 'moving averages', 'candle', 'sequence', 'Single Pattern'];
+export function familyOf(name) {
+  const prefix = name.split('_')[0];   // 'CP' (close position) is a candle, not oil
+  if (prefix === 'A' || prefix === 'B') return 'setup';
+  if (prefix === 'C') return 'oil';
+  if (prefix === 'D') return 'sector';
+  if (prefix === 'E') return 'market';
+  if (prefix === 'F') return 'moving averages';
+  if (prefix === 'Q') return 'sequence';
+  if (prefix === 'P') return 'Single Pattern';
+  return 'candle';   // SZ_, RNG_, CP_, N_, G_, X_
+}
+// A family counts once, for the direction its passing signals agree on. A family with up AND down signals counts as neither.
 export function agreeing(flags, pass) {
-  const up = flags.filter((name) => pass[name] === 'up').length, down = flags.filter((name) => pass[name] === 'down').length;
-  if (up === down) return { dir: null, k: 0 };
-  return up > down ? { dir: 'up', k: up } : { dir: 'down', k: down };
+  const votes = {};
+  for (const name of flags) if (pass[name]) (votes[familyOf(name)] ||= new Set()).add(pass[name]);
+  const up = [], down = [];
+  for (const family of FAMILY_ORDER) {
+    const dirs = votes[family];
+    if (!dirs || dirs.size !== 1) continue;
+    (dirs.has('up') ? up : down).push(family);
+  }
+  if (up.length === down.length) return { dir: null, k: 0, families: [] };
+  return up.length > down.length ? { dir: 'up', k: up.length, families: up } : { dir: 'down', k: down.length, families: down };
 }
 export function convictionStats(rows, pass) {
   const buckets = {};
@@ -405,10 +427,10 @@ export function convictionLabel(dir, stats) {
   return lightOfStats(stats) === (dir === 'up' ? 'green' : 'red') ? 'MEDIUM' : 'LOW';
 }
 export function convictionFor(activeFlags, rows, pass = passingSignals(rows)) {
-  const { dir, k } = agreeing(activeFlags, pass);
-  if (!dir) return { dir: null, k: 0, label: 'LOW', stats: null };
+  const { dir, k, families } = agreeing(activeFlags, pass);
+  if (!dir) return { dir: null, k: 0, families: [], label: 'LOW', stats: null };
   const stats = convictionStats(rows, pass)[convictionKey(dir, k)] || null;
-  return { dir, k, label: convictionLabel(dir, stats), stats };
+  return { dir, k, families, label: convictionLabel(dir, stats), stats };
 }
 
 // Light for a stats object (test period). n < MIN_CASES -> no light.
@@ -420,23 +442,26 @@ export function lightOfStats(stats) {
 }
 
 // Meter for today's active signals: the biggest set of counted signals that still has MIN_CASES test cases.
+// The combination is chosen from the TRAIN years only (biggest set of active signals with 40+ train cases); the light then comes from that
+// combination's TEST years (40+ cases, else "not enough data"). Test-year results never take part in choosing.
 export function meterFor(activeFlags, rows, pass = passingSignals(rows)) {
-  const groups = groupByFlag(rows), counted = countedSignals(rows, groups);
-  const test = rows.filter((r) => r.date > TRAIN_END);
-  // many signals can be active now: passing ones first, then the ones with the most test cases
-  const usable = activeFlags.filter((name) => counted[name])
-    .sort((a, b) => (pass[b] ? 1 : 0) - (pass[a] ? 1 : 0) || groups[b].test.length - groups[a].test.length).slice(0, 8);
+  const groups = groupByFlag(rows);
+  const trainRows = rows.filter((r) => r.date <= TRAIN_END), testRows = rows.filter((r) => r.date > TRAIN_END);
+  // many signals can be active now: passing ones first, then the ones with the most train cases
+  const usable = activeFlags.filter((name) => groups[name] && groups[name].train.length >= MIN_CASES)
+    .sort((a, b) => (pass[b] ? 1 : 0) - (pass[a] ? 1 : 0) || groups[b].train.length - groups[a].train.length).slice(0, 8);
   if (!usable.length) return { light: 'orange', used: [], stats: null, why: 'no tested signal is active' };
   let best = null;
   for (let mask = 1; mask < 1 << usable.length; mask++) {
     const names = usable.filter((_, k) => mask & (1 << k));
-    const hit = test.filter((r) => names.every((name) => r.flags.includes(name)));
+    const hit = trainRows.filter((r) => names.every((name) => r.flags.includes(name)));
     if (hit.length < MIN_CASES) continue;
-    if (!best || names.length > best.names.length || (names.length === best.names.length && hit.length > best.hit.length)) best = { names, hit };
+    if (!best || names.length > best.names.length || (names.length === best.names.length && hit.length > best.n)) best = { names, n: hit.length };
   }
   if (!best) return { light: 'orange', used: [], stats: null, why: 'not enough data' };
-  const stats = statsOf(best.hit);
-  const trainStats = statsOf(rows.filter((r) => r.date <= TRAIN_END && best.names.every((name) => r.flags.includes(name))));
+  const inCombo = (r) => best.names.every((name) => r.flags.includes(name));
+  const stats = statsOf(testRows.filter(inCombo)), trainStats = statsOf(trainRows.filter(inCombo));
+  if (stats.n < MIN_CASES) return { light: 'orange', used: best.names, stats: null, trainStats, why: 'not enough data' };
   return { light: lightOfStats(stats), used: best.names, stats, trainStats, why: '' };
 }
 

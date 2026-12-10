@@ -118,7 +118,7 @@ async function run(supa: any, owner: string, today: string, slot: string, url: s
       up5: meter.stats?.up5 ?? null, avg5: meter.stats?.avg5 ?? null, up3: meter.stats?.up3 ?? null, avg3: meter.stats?.avg3 ?? null,
       reach3: meter.stats?.reach3 ?? null, reach5: meter.stats?.reach5 ?? null, reach_usd: reachUsd, exp_usd: meter.stats ? (meter.stats.avg5 / 100) * quote.c : null,
       used: meter.used, why: meter.why, checks,
-      conviction: conviction.label, conv_dir: conviction.dir, conv_k: conviction.k, conv_n: conviction.stats?.n ?? 0, conv_up5: conviction.stats?.up5 ?? null, line: describeToday(facts, active, pass),
+      conviction: conviction.label, conv_dir: conviction.dir, conv_k: conviction.k, conv_families: conviction.families, conv_n: conviction.stats?.n ?? 0, conv_up5: conviction.stats?.up5 ?? null, line: describeToday(facts, active, pass),
       facts: { ...facts, sector, sma50: undefined, sma100: undefined, sma200: undefined },
       active: active.map((name) => ({ name, label: (SIGNALS as Record<string, string>)[name], counted: !!counted[name], dir: pass[name] || null })),
       info, etf_long: etf[symbol]?.long_etf ?? null, etf_inverse: etf[symbol]?.inverse_etf ?? null, updated_at: new Date().toISOString(),
