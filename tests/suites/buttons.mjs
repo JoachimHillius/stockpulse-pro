@@ -175,6 +175,7 @@ async function run(bt, bname, opts, label) {
   const after = { r: await rect(page), tab: await page.evaluate(() => JR.eod.tab), rows: await page.evaluate(() => document.querySelectorAll('#jr-eod-tbl tr').length), sc: await page.evaluate(() => document.querySelector('#jr-eod .eod-scroll').scrollTop) };
   ok(after.tab === before.tab && after.rows === before.rows && JSON.stringify(after.r) === JSON.stringify(before.r) && near(after.sc, before.sc, 2) && before.sc > 50, `${tag}: a click on the bar restores the same window (tab ${after.tab}, ${after.rows} rows, scroll ${before.sc} → ${after.sc}, same size and place)`);
   // ---- switching pages with it open
+  await page.evaluate(() => { delete document.getElementById('jr-eod').dataset.auto; });   // as if opened with the 🔎 Scan button (one that opened by itself closes on a phone, see journal-auto-scan)
   await page.evaluate(() => goPage('telegram', null)); await settle(page, 1);
   ok(await page.evaluate(() => document.getElementById('page-telegram').classList.contains('active') && !!document.getElementById('jr-eod') && document.getElementById('jr-eod').getBoundingClientRect().width > 100), `${tag}: with the window open, switching to Telegram News works and the window stays`);
   await page.evaluate(() => goPage('journal', null)); await page.waitForTimeout(200);
@@ -191,10 +192,10 @@ async function run(bt, bname, opts, label) {
   if (!phone) { const bar = await rect(page, '#jr-eod [data-eod-drag]'); await page.mouse.move(bar.l + bar.w * 0.62, bar.t + bar.h / 2); await page.mouse.down(); await page.mouse.move(bar.l + bar.w * 0.62 - 60, bar.t + bar.h / 2 + 30, { steps: 4 }); await page.mouse.up(); }
   await page.evaluate(() => jrEodScan('large', null)); await settle(page, 2);
   const saved = await rect(page); await page.evaluate(() => document.querySelector('#jr-eod button[onclick="jrEodMin(true)"]').click()); await page.waitForTimeout(200);
-  const ls = await page.evaluate(() => JSON.parse(localStorage.getItem('jr_eod_win'))); ok(ls && ls.min === true && ls.tab === 'large' && (phone || (ls.w > 0 && ls.x >= 0)), `${tag}: position, size, shrunk state and tab are saved (${JSON.stringify(ls)})`);
+  const ls = await page.evaluate(() => ({ ...JSON.parse(localStorage.getItem('jr_eod_win')), min: sessionStorage.getItem('jr_eod_min') === '1' })); ok(ls && ls.min === true && ls.tab === 'large' && (phone || (ls.w > 0 && ls.x >= 0)), `${tag}: position, size and tab are saved, the shrunk state for this session (${JSON.stringify(ls)})`);
   await page.reload(); await page.waitForFunction(() => typeof jrEodScan === 'function');
   await page.evaluate(() => { document.getElementById('spa-gate')?.remove(); SPA.me = { role: 'admin', username: 'tester', first_name: 'Test', features: { all: true } }; spaApply(); goPage('journal', null); }); await page.waitForTimeout(300);
-  await page.evaluate(() => jrEodScan()); await settle(page, 3);
+  await settle(page, 3);   // Journal opens the window by itself
   const re = await page.evaluate(() => ({ txt: document.getElementById('jr-eod').textContent.trim(), tab: JR.eod.tab }));
   ok(/^🔎 Scan · Large caps/.test(re.txt) && re.tab === 'large', `${tag}: after a reload it opens shrunk, on the same tab ("${re.txt}")`);
   await page.click('#jr-eod button'); await page.waitForTimeout(300); const rr = await rect(page);

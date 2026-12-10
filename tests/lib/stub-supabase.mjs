@@ -1,7 +1,7 @@
 // A tiny in-memory stand-in for @supabase/supabase-js, used only to run edge functions (xsp-spx, float-sync) in tests (no network, made-up data).
 // Supports the calls the functions make: select / insert / upsert(ignoreDuplicates) / update / delete with .eq / .is / .in / .gte / .lt / .range, maybeSingle.
 export const DB = { tables: {}, calls: [] };
-const KEYS = { xsp_spx_15min: ['user_id', 'd', 't'], xsp_spx_days: ['user_id', 'd'], telegram_outbox: null, coverage_symbols: ['symbol'], coverage_backfill: ['symbol'], price_sync_status: ['symbol'], nextday_outlook: ['user_id', 'symbol', 'd'], nextday_runs: ['user_id', 'd'], nextday_model: ['user_id'], outlook35: ['user_id', 'symbol', 'd'], outlook35_state: ['user_id', 'symbol'], outlook35_runs: ['user_id', 'symbol', 'd'] };
+const KEYS = { xsp_spx_15min: ['user_id', 'd', 't'], xsp_spx_days: ['user_id', 'd'], telegram_outbox: null, coverage_symbols: ['symbol'], coverage_backfill: ['symbol'], price_sync_status: ['symbol'], nextday_outlook: ['user_id', 'symbol', 'd'], nextday_runs: ['user_id', 'd'], nextday_model: ['user_id'], outlook35: ['user_id', 'symbol', 'd'], outlook35_state: ['user_id', 'symbol'], outlook35_runs: ['user_id', 'symbol', 'd'], mag7_timing: ['symbol', 'rank'] };
 const rows = name => (DB.tables[name] ||= []);
 
 class Query {

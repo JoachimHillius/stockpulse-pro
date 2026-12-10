@@ -31,10 +31,10 @@ const RPC = {
 const wrap = (page, pageName, html) => `goPage('${pageName}', null); await sleep(500); let box = document.getElementById('tst-box'); if (box) box.remove(); box = document.createElement('div'); box.id = 'tst-box'; document.getElementById('page-${pageName}').prepend(box); box.innerHTML = ${html};`;
 const LISTS = [
   ['Watchlist', `goPage('watchlist', null); await sleep(400); document.getElementById('wl-search').value = 'AAPL'; renderWatchlist(true);`, '#watchlist-body'],
-  ['Journal → Watchlist', `JR.tab = 'watch'; goPage('journal', null); await sleep(900); JR.d = '${TODAY}'; jrRender();`, '#jr-root'],
-  ['Journal → Today cards', `JR.tab = 'today'; goPage('journal', null); await sleep(900); JR.d = '${TODAY}'; jrRender(); jrCardAll(true);`, '#jr-root'],
-  ['Journal → Open positions', `JR.tab = 'open'; goPage('journal', null); await sleep(700); jrRender();`, '#jr-root'],
-  ['Journal → Plan', `localStorage.setItem('jr_plan_open', '[1]'); JR.tab = 'plan'; goPage('journal', null); await sleep(700); JR.d = '${TODAY}'; jrRender();`, '#jr-root'],
+  ['Journal → Watchlist', `JR.tab = 'watch'; goPage('journal', null); await sleep(900); jrEodClose(); JR.d = '${TODAY}'; jrRender();`, '#jr-root'],
+  ['Journal → Today cards', `JR.tab = 'today'; goPage('journal', null); await sleep(900); jrEodClose(); JR.d = '${TODAY}'; jrRender(); jrCardAll(true);`, '#jr-root'],
+  ['Journal → Open positions', `JR.tab = 'open'; goPage('journal', null); await sleep(700); jrEodClose(); jrRender();`, '#jr-root'],
+  ['Journal → Plan', `localStorage.setItem('jr_plan_open', '[1]'); JR.tab = 'plan'; goPage('journal', null); await sleep(700); jrEodClose(); JR.d = '${TODAY}'; jrRender();`, '#jr-root'],
   ['Scan window', `goPage('journal', null); await jrEodScan('small', 'live'); await sleep(900);`, '#jr-eod-tbl'],
   ['Single Pattern Penny', `spOpenGroup('penny', null); await sleep(1200); _spRender();`, '#page-singlepattern', { newsOnly: true }],
   ['Single Pattern MAG 7 +', `spOpenGroup('large', null); await sleep(500); spSetTier('compare'); await sleep(900);`, '#page-singlepattern', { newsOnly: true }],
@@ -130,7 +130,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
     await overChart('#jc-full', 'jc-full', `${tag} Journal → full chart`, tools);
     await page.evaluate(() => { jcCloseFull(); jcSet && (JC.tf = 'D'); showHoverPopup('AAPL'); }); await page.waitForSelector('#hover-popup #jc-pop .jc-symbtn', { state: 'attached' }); await page.waitForTimeout(500);
     await style(page, '#hover-popup .jc-symbtn', `${tag} stock pop-up chart`); await page.evaluate(() => hideHoverPopup());
-    await go("JR.tab = 'open'; goPage('journal', null); await sleep(700); jrRender(); await jrOpenCardModal(10); await sleep(600);");
+    await go("JR.tab = 'open'; goPage('journal', null); await sleep(700); jrEodClose(); jrRender(); await jrOpenCardModal(10); await sleep(600);");
     await style(page, '#jr-cm .jc-symbtn', `${tag} Journal trade-card chart`); if (!light) await shot('journal_trade_chart');
     await overChart('#jr-cm', 'jr-cm', `${tag} Journal trade-card chart`); await page.evaluate(() => jrCmClose(true));
     await go("goPage('morning', null); await sleep(800);");
