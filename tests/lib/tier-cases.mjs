@@ -21,14 +21,21 @@ export const CASES = [
   { name: 'stoplist word', text: 'NEW high alert', want: 'NEW high alert' },
 ];
 
-// STEP 171: the 🟫 rule. 🟫 = now $10+ OR a close of $10+ in the last 252 trading days; 🟦 (MAG 7+) first; no history = the current price only.
-// The SQL copy of tg_tier was run on these same fixtures as temporary tables/functions (see the commit notes).
+// STEP 172: the 🟫 rule. 🟫 = now $10+ OR (a close of $10+ in the last 252 trading days AND now $3+ AND that high <= 5x the current price); 🟦 (MAG 7+) first.
+// The SQL copy of tg_tier was run on these same fixtures as temporary tables/functions (nothing saved).
 export const RULE_CASES = [
-  { name: 'now $7, best close in the last 12 months $14 → 🟫', mag: false, now: 7, closes: [14, 7, 7], want: '🟫' },
-  { name: 'now $7, last close of $10+ was 13 months ago → no square', mag: false, now: 7, closes: [7, ...Array(251).fill(7), 12], want: '' },
-  { name: 'now $12, no history → 🟫', mag: false, now: 12, closes: [], want: '🟫' },
+  { name: '$7 now, 12-month high close $14 → 🟫', mag: false, now: 7, closes: [7, 14, 7], want: '🟫' },
+  { name: '$9 now, 12-month high close $40 → 🟫', mag: false, now: 9, closes: [9, 40], want: '🟫' },
+  { name: '$2.50 now, high $12 (under $3) → none', mag: false, now: 2.5, closes: [2.5, 12], want: '' },
+  { name: '$0.67 now, high $5,118,529 (reverse split) → none', mag: false, now: 0.67, closes: [0.67, 5118529], want: '' },
+  { name: '$12 now, no history → 🟫', mag: false, now: 12, closes: [], want: '🟫' },
+  { name: '$7 now, the $10+ close was 13 months ago → none', mag: false, now: 7, closes: [...Array(252).fill(7), 12], want: '' },
+  { name: '$7 now, high $36 (more than 5x) → none', mag: false, now: 7, closes: [7, 36], want: '' },
   { name: 'MAG stock wins over everything', mag: true, now: 3, closes: [], want: '🟦' },
-  { name: 'always under $10 → nothing', mag: false, now: 3, closes: [4, 5, 9.99], want: '' },
 ];
 // closes are newest first; only the newest 252 count
-export const squareFor = ({ mag, now, closes }) => (mag ? '🟦' : Math.max(now || 0, ...closes.slice(0, 252), 0) >= 10 ? '🟫' : '');
+export const squareFor = ({ mag, now, closes }) => {
+  if (mag) return '🟦';
+  const high = Math.max(0, ...closes.slice(0, 252));
+  return now >= 10 || (high >= 10 && now >= 3 && high <= 5 * now) ? '🟫' : '';
+};

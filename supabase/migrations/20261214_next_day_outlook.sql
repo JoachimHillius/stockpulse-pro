@@ -155,6 +155,7 @@ create table if not exists public.outlook35_state (
   user_id uuid not null default public.sp_owner(),
   symbol text not null,
   last_light text not null,
+  last_conv text,                                    -- '' / 'up' / 'down': conviction HIGH last seen (STEP 172)
   updated_at timestamptz not null default now(),
   primary key (user_id, symbol)
 );
@@ -184,19 +185,20 @@ revoke all on function public.trigger_outlook35(jsonb) from public, anon, authen
 select cron.schedule('outlook35-check', '45,49,54 13,14,19,20 * * 1-5', $$select public.trigger_outlook35()$$);
 
 -- 10) TIER SQUARE on every Telegram message: 🟦 MAG 7+ (sp_compare list 'mag7' = JR_MAG in the page), 🟫 large cap (price $10 or more, the app's own
---     rule in sp_watch_universe / sp_live_candidates, widened in STEP 171 to 'closed at $10+ in the last 12 months'), small cap = nothing. These functions are the ONLY place the tier lists live.
+--     rule in sp_watch_universe / sp_live_candidates, widened to a common-sense 12-month rule in STEP 172), small cap = nothing. These functions are the ONLY place the tier lists live.
 create or replace function public.tg_tier(p_symbol text)
 returns text language sql stable security definer set search_path = public as $fn$
-  -- 🟫 large cap = $10 or more now, OR a close of $10 or more at any time in the last 252 trading days (a large cap that dips under $10 keeps its square for a year).
-  -- The 252-row lookup uses the index price_history (symbol, trading_date DESC) that already exists; no history = the current price only.
+  -- 🟫 large cap = $10 or more now, OR all three: a close of $10+ in the last 252 trading days, now $3 or more, and that high no more than 5x the current price
+  -- (the last two rules keep out reverse splits and collapsed stocks). The 252-row lookup uses the existing index price_history (symbol, trading_date DESC).
   select case
     when exists (select 1 from public.sp_compare where list = 'mag7' and symbol = upper(p_symbol)) then '🟦'
-    when greatest(
-           coalesce((select price from public.market_live where symbol = upper(p_symbol)),
-                    (select price from public.price_live where symbol = upper(p_symbol)),
-                    (select close from public.price_history where symbol = upper(p_symbol) order by trading_date desc limit 1), 0),
-           coalesce((select max(h.close) from (select close from public.price_history where symbol = upper(p_symbol) order by trading_date desc limit 252) h), 0)) >= 10 then '🟫'
+    when x.cur >= 10 or (x.hi >= 10 and x.cur >= 3 and x.hi <= 5 * x.cur) then '🟫'
     else '' end
+  from (select
+          coalesce((select price from public.market_live where symbol = upper(p_symbol)),
+                   (select price from public.price_live where symbol = upper(p_symbol)),
+                   (select close from public.price_history where symbol = upper(p_symbol) order by trading_date desc limit 1), 0) as cur,
+          coalesce((select max(h.close) from (select close from public.price_history where symbol = upper(p_symbol) order by trading_date desc limit 252) h), 0) as hi) x
 $fn$;
 
 -- the ticker a line is about: its first word after emoji, numbering, HTML tags and "WATCH" (same rule as supabase/functions/_shared/tier.js)

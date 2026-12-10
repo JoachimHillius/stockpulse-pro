@@ -17426,12 +17426,14 @@ function _nd35Facts(f) {
   const candleColor = f.candle === 'hammer' || f.candle === 'bullEngulf' ? 'green' : f.candle === 'bearEngulf' ? 'red' : '';
   const sector = f.sector ? `${f.sector} ${pc(f.sector1)} today / ${pc(f.sector5)} in 5d` : 'no sector';
   const mk = (name, a, b) => `${name} ${pc(a)} / ${pc(b)}`;
+  const asof = f.asof || {}, md = d => { const [, mm, dd] = String(d).slice(0, 10).split('-').map(Number); return `${mm}/${dd}`; };
+  const old = (...syms) => { const d = syms.map(x => asof[x]).filter(Boolean).sort()[0]; return d ? ` (as of ${md(d)})` : ''; };   // values older than 1 trading day say so
   const bits = [
     part(f.rsi == null ? 'RSI —' : `RSI ${Math.round(f.rsi)}`, _nd35Color.rsi(n(f.rsi))),
-    part(sector, _nd35Color.move5(n(f.sector5))),
-    part(`${mk('SPY', f.spy1, f.spy5)} · ${mk('QQQ', f.qqq1, f.qqq5)}`, _nd35Color.market5(Math.min(n(f.spy5) ?? 99, n(f.qqq5) ?? 99) === 99 ? null : Math.min(n(f.spy5), n(f.qqq5)))),
-    part(f.vix == null ? 'VIX —' : `VIX ${Number(f.vix).toFixed(1)} (${pc(f.vix5, 0)} in 5d)`, _nd35Color.vix(n(f.vix)) || _nd35Color.vix5(n(f.vix5))),
-    part(`oil ${pc(f.oil5)} in 5d`, _nd35Color.oil5(n(f.oil5))),
+    part(sector + (f.sector ? old(f.sector) : ''), _nd35Color.move5(n(f.sector5))),
+    part(`${mk('SPY', f.spy1, f.spy5)}${old('SPY')} · ${mk('QQQ', f.qqq1, f.qqq5)}${old('QQQ')}`, _nd35Color.market5(Math.min(n(f.spy5) ?? 99, n(f.qqq5) ?? 99) === 99 ? null : Math.min(n(f.spy5), n(f.qqq5)))),
+    part((f.vix == null ? 'VIX —' : `VIX ${Number(f.vix).toFixed(1)} (${pc(f.vix5, 0)} in 5d)`) + old('VIX'), _nd35Color.vix(n(f.vix)) || _nd35Color.vix5(n(f.vix5))),
+    part(`oil ${pc(f.oil5)} in 5d${old('USO')}`, _nd35Color.oil5(n(f.oil5))),
     part(`${maText('50d', n(f.d50))} · ${maText('100d', n(f.d100))} · ${maText('200d', n(f.d200))}`, _nd35Color.ma(n(f.d200))),
     part(`candle: ${candle}`, candleColor),
   ];
@@ -17466,6 +17468,7 @@ function _nd35Html(sym, m, etf) {
   return `<div style="font-size:11px;color:#8090a0;margin:2px 0 6px;">${ND_ICON[light]} 3–5 day meter · checked ${md(m.d)} ${_spEsc(m.slot)} ET</div>
     <div id="nd-meter" style="position:relative;height:12px;border-radius:6px;margin:8px 0 2px;background:linear-gradient(90deg,var(--red) 0%,var(--red) 42%,#ffb020 42%,#ffb020 62%,var(--green) 62%,var(--green) 100%);"><div id="nd-needle" data-pos="${pos}" style="position:absolute;left:${pos}%;top:-4px;width:3px;height:20px;background:#fff;border-radius:2px;transform:translateX(-50%);box-shadow:0 0 3px #000;"></div></div>
     <div style="display:flex;justify-content:space-between;font-size:10px;color:#8090a0;"><span style="color:var(--red);">↓ 42%</span><span style="color:#ffb020;">undecided</span><span style="color:var(--green);">62% ↑</span></div>
+    ${light === 'orange' && m.conviction === 'HIGH' ? `<div id="nd35-note" style="font-size:11px;color:#8090a0;margin-top:4px;">Meter: not enough data for this exact mix · Conviction HIGH from ${m.conv_k} famil${m.conv_k === 1 ? 'y' : 'ies'}</div>` : ''}
     ${odds}${conviction}${checks}${_nd35Facts(m.facts)}${lineHtml}${loose.length ? `<div id="nd35-loose" style="font-size:10.5px;color:#8090a0;margin-top:3px;">Also active, not counted (not enough data): ${loose.map(_spEsc).join(', ')}</div>` : ''}${newsHtml}`;
 }
 function _ndRender(sym) {

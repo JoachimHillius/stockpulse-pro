@@ -30,6 +30,7 @@ const M35 = (symbol, o) => ({ symbol, d: '2026-12-09', slot: '9:45 AM', light: '
   facts: FACTS, active: [{ name: 'B_drop15', label: 'Sharp drop over 15% in 6 days', counted: true }, { name: 'A_other_below200', label: 'Pullback (others, below 200-day)', counted: true }, { name: 'G_hammer', label: 'Hammer candle', counted: false }],
   info: { news_count: 5, news_top: [{ headline: 'Tesla headline one', url: 'https://example.com/a' }, { headline: '<img src=x onerror=window.__xss=1>', url: 'javascript:window.__xss=1' }], sp_verdict: 'check', n_good: 1, n_bad: 3 }, ...o });
 const M35S = { TSLA: M35('TSLA', {}),
+  AVGO: M35('AVGO', { light: 'orange', conviction: 'HIGH', conv_dir: 'up', conv_k: 3, conv_families: ['setup', 'oil', 'candle'], n: 0, up5: null, avg5: null, exp_usd: null, facts: { ...FACTS, asof: { SPY: '2026-12-04', QQQ: '2026-12-04' } } }),
   MU: M35('MU', { light: 'red', conviction: 'MEDIUM', conv_dir: 'down', conv_k: 2, conv_families: ['oil', 'sector'], line: { pattern: { text: 'none', tone: '' }, candle: { text: 'full red SPY and QQQ down in 5 days', tone: 'red' }, last3: { text: 'nothing special', tone: '' } }, n: 60, up5: 40, avg5: -2, exp_usd: -9.4, reach5: 20, reach_usd: 6, checks: ['Oil +6% this week', 'SMH \u22123.1% in 5 days', 'below the 200-day', '3 negative headlines'], facts: { ...FACTS, oil5: 6.2, sector: 'SMH', sector5: -3.1, rsi: 55, candle: '' } }),
   AAPL: M35('AAPL', { light: 'orange', conviction: 'LOW', conv_dir: null, conv_k: 0, line: { pattern: { text: 'none', tone: '' }, candle: { text: 'doji', tone: 'grey' }, last3: { text: 'nothing special', tone: '' } }, n: 0, up5: null, avg5: null, exp_usd: null, reach_usd: null, reach5: null, used: [], why: 'no tested signal is active', checks: ['below the 100-day'], active: [], facts: { ...FACTS, rsi: 50, candle: '' } }) };
 const ETFS = { TSLA: { long_etf: 'TSLL', inverse_etf: 'TSLZ' }, MU: { long_etf: 'MUU', inverse_etf: 'MUD' }, AAPL: { long_etf: 'AAPU', inverse_etf: 'AAPD' } };
@@ -105,7 +106,12 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   ok(/No tested signal is active right now/.test(t) && await page.locator('#nd35-check').count() === 1 && /Check: below the 100-day/.test(await page.textContent('#nd35-check')) && !/% up in 3–5 days/.test(t), `${tag}: 🟠 with no tested signal: no odds, but the Check list is there`);
   // covered stock without an outlook row yet / thin sample
   await open('NVDA'); t = await text(); ok(/No 3–5 day meter yet/.test(t), `${tag}: a covered stock with no meter row yet says so`);
-  await open('AVGO'); ok(/not enough past cases \(4\)/.test(await page.textContent('#nd-after')), `${tag}: fewer than 10 past cases → "not enough past cases"`);
+  await open('AVGO'); t = await text();
+  ok(await page.textContent('#nd35-note') === 'Meter: not enough data for this exact mix · Conviction HIGH from 3 families' && await page.locator('#nd35-conviction b[data-c="green"]').count() === 1, `${tag}: 🟠 meter + HIGH conviction → one line "Meter: not enough data for this exact mix · Conviction HIGH from 3 families"`);
+  ok(/SPY -0\.5% \/ -2\.5% \(as of 12\/4\) · QQQ -0\.8% \/ -3\.0% \(as of 12\/4\)/.test((await page.textContent('#nd35-facts')).replace(/−/g, '-').replace(/\s+/g, ' ')) && !/XLY[^|]*as of/.test(await page.textContent('#nd35-facts')), `${tag}: values older than 1 trading day say "(as of 12/4)", fresh ones say nothing`);
+  await open('TSLA', { signal_date: '2026-12-09', ...rsiRows(25) }, 'good');
+  ok(await page.locator('#nd35-note').count() === 0 && !/as of 12\/4/.test(await page.textContent('#nd35-facts')), `${tag}: 🟢 + HIGH → no extra line, no "as of" on fresh values`);
+  await open("AVGO"); ok(/not enough past cases \(4\)/.test(await page.textContent('#nd-after')), `${tag}: fewer than 10 past cases → "not enough past cases"`);
   // other tickers
   await open('XYZ', rsiRows(20), 'good'); t = await text();
   ok(/Next day: not covered yet/.test(t) && await page.locator('#nd-meter').count() === 0 && await page.locator('#nd-unusual .nd-flag[data-c="green"]').count() === 2, `${tag}: other tickers: "Next day: not covered yet" (RSI and news still flagged)`);

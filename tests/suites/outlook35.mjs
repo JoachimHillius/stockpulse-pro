@@ -1,6 +1,7 @@
 // STEP 169: the "next 3-5 days" meter — signal rules, meter cut-offs, "Check:" list, Telegram once-only + New York time check. Made-up prices, fake Yahoo, no Telegram.
 import { register } from 'node:module';
-import { familyOf, PATTERN_LABEL, CTX_LABEL, LIGHT_ICON, MIN_CASES, SIGNALS, agreeing, candleMetrics, contextTags, convictionFor, convictionLabel, convictionStats, describeToday, namedTypes, passingSignals, sequencesAt, singlePatternAt, sizeBucket, SYMBOLS, candleOf, checkList, countedSignals, flagsOf, lightOfStats, meterFor, meterPos, rsiSeries, shouldSend, slotNow, splitTrainTest, statsOf, telegramText, whyOf } from '../../supabase/functions/outlook35/rules.js';
+import { addTierToText } from '../../supabase/functions/_shared/tier.js';
+import { convictionText, decideMessages, familyOf, PATTERN_LABEL, CTX_LABEL, LIGHT_ICON, MIN_CASES, SIGNALS, agreeing, candleMetrics, contextTags, convictionFor, convictionLabel, convictionStats, describeToday, namedTypes, passingSignals, sequencesAt, singlePatternAt, sizeBucket, SYMBOLS, candleOf, checkList, countedSignals, flagsOf, lightOfStats, meterFor, meterPos, rsiSeries, shouldSend, slotNow, splitTrainTest, statsOf, telegramText, whyOf } from '../../supabase/functions/outlook35/rules.js';
 const PATTERN_NAMES = Object.keys(PATTERN_LABEL);
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 
@@ -128,6 +129,18 @@ ok(describeToday({ named: ['doji'], seq: [] }, [], {}).candle.tone === 'grey' &&
 ok(whyOf({ ...base, move6: -12, rsi: 31 }, ['X_doji__loc_low60', 'B_drop10', 'Q_gapDownUp']) === 'down 12% in 6d, RSI 31, doji at the 60-day low, gap down, closed above the open', 'Telegram why: candle / sequence signals that count are added (others are not)');
 ok(telegramText({ sym: 'TSLA', light: 'green', stats: S(73, 64.4, 2), reachUsd: 22, why: 'x', etf: 'TSLL', conviction: 'HIGH' }).split('\n')[0] === '🟢 TSLA ↑ next 3–5 days — 64% (n=73) · HIGH', 'Telegram line 1 carries the conviction label (the tier square comes after it)');
 
+// ---- STEP 172: Telegram also fires when conviction turns HIGH
+const dm = (o) => decideMessages({ light: 'orange', lastLight: 'orange', convLabel: 'LOW', convDir: null, lastConv: '', ...o });
+ok(JSON.stringify(dm({ convLabel: 'HIGH', convDir: 'up' })) === '[{"dir":"up","kind":"conviction"}]', 'conviction turns HIGH ↑ with an orange meter → one conviction message');
+ok(JSON.stringify(dm({ light: 'green', lastLight: 'orange', convLabel: 'HIGH', convDir: 'up' })) === '[{"dir":"up","kind":"meter","withConviction":true}]', 'green AND HIGH in the same direction → ONE message');
+ok(dm({ light: 'green', lastLight: 'orange', convLabel: 'HIGH', convDir: 'down' }).map(x => x.kind + x.dir).join() === 'meterup,conviction' + 'down', 'green meter and HIGH ↓ are different directions → two messages');
+ok(dm({ convLabel: 'HIGH', convDir: 'up', lastConv: 'up' }).length === 0 && dm({ convLabel: 'MEDIUM', convDir: 'up' }).length === 0 && dm({ convLabel: 'HIGH', convDir: null }).length === 0, 'already HIGH at the last check, or only MEDIUM / LOW → nothing');
+ok(dm({ light: 'green', lastLight: 'green', convLabel: 'HIGH', convDir: 'up', lastConv: '' }).map(x => x.kind).join() === 'conviction', 'green since earlier but HIGH is new → a conviction message');
+const ct = convictionText({ sym: 'NVDA', dir: 'up', k: 3, families: ['setup', 'oil', 'candle'], stats: { n: 108, up5: 75.9 }, reachUsd: 22.4, why: 'down 16% in 6d', etf: 'NVDL' });
+ok(ct === '🔥 NVDA ↑ HIGH — 3 agree: setup, oil, candle — 76% up in 5d (n=108)\nbounce reach +$22 | why: down 16% in 6d\nETF: NVDL', `HIGH line 1: ${ct.split('\n')[0]}`);
+ok(convictionText({ sym: 'MU', dir: 'down', k: 3, families: ['sector', 'market', 'candle'], stats: { n: 50, up5: 28 }, reachUsd: 9, why: '', etf: 'MUD' }).split('\n').join(' / ') === '🔥 MU ↓ HIGH — 3 agree: sector, market, candle — 72% down in 5d (n=50) / ETF: MUD', 'HIGH ↓: odds shown as % down, no bounce reach');
+ok(addTierToText(ct, s => (s === 'NVDA' ? '🟦' : '')).split('\n')[0].endsWith('(n=108)  🟦'), 'the tier square stays at the end of the HIGH line 1');
+
 // ---- Telegram text and the once-only rule
 ok(telegramText({ sym: 'TSLA', light: 'green', stats: S(73, 64.4, 2), reachUsd: 22, why: 'down 16% in 6d, RSI 31, oil −5%', etf: 'TSLL' }) === '🟢 TSLA ↑ next 3–5 days — 64% (n=73)\nbounce reach +$22 | why: down 16% in 6d, RSI 31, oil −5%\nETF: TSLL', 'Telegram text: three lines');
 ok(telegramText({ sym: 'MU', light: 'red', stats: S(60, 40, -2), reachUsd: null, why: '', etf: '' }) === '🔴 MU ↓ next 3–5 days — 40% (n=60)', 'Telegram text for red without extras: one line');
@@ -193,6 +206,30 @@ for (const [iso, why] of [['2026-12-09T14:30:00Z', '9:30 AM'], ['2026-12-09T15:0
   reset(); at(iso); const r = await (await call()).json();
   ok(r.status === 'outside_window' && !DB.tables.outlook35.length && !DB.tables.telegram_outbox.length, `${why}: outside the New York windows → nothing`);
 }
+// ---- STEP 172: TODAY's values of oil / SPY / QQQ / VIX / sector ETFs come from market_live, then price_live, then Yahoo; old values are labelled
+reset(); at('2026-12-09T14:45:00Z');
+DB.tables.market_live = [{ symbol: 'USO', price: lastClose('USO') * 1.1, updated_at: '2026-12-09T14:40:00Z' }];
+DB.tables.price_live = [{ symbol: 'USO', price: lastClose('USO') * 0.5, quote_date: '2026-12-09' }, { symbol: 'SPY', price: lastClose('SPY') * 0.97, quote_date: '2026-12-04' }, { symbol: 'QQQ', price: lastClose('QQQ') * 0.97, quote_date: '2026-12-09' }];
+await call();
+ok(Math.abs(tsla().facts.oil5 - 10) < 0.5 && tsla().facts.asof.USO === undefined, `oil today comes from market_live before price_live and Yahoo (oil5 ${tsla().facts.oil5.toFixed(1)}%)`);
+ok(tsla().facts.asof.SPY === '2026-12-04' && !('QQQ' in tsla().facts.asof) && !('USO' in tsla().facts.asof) && Math.abs(tsla().facts.qqq5 + 3) < 0.6, `SPY value from 12/4 is labelled as old; QQQ from today is not (asof ${JSON.stringify(tsla().facts.asof)})`);
+reset(); at('2026-12-09T14:45:00Z'); yahoo.SPY = null; DB.tables.market_live = []; DB.tables.price_live = [];
+await call();
+ok(tsla().facts.asof.SPY === undefined && Object.keys(tsla().facts.asof).length === 0, 'no live SPY at all → the last saved close (12/8, one trading day old) is used and not labelled');
+DB.tables.price_history = DB.tables.price_history.filter(r => r.symbol !== 'SPY' || r.trading_date <= '2026-12-03'); at('2026-12-09T14:49:00Z');
+await call();
+ok(tsla().facts.asof.SPY === '2026-12-03', 'saved SPY ends 12/3 and nothing live exists → used, labelled "as of 12/3" (never carried silently)');
+
+// HIGH conviction fires on its own (the meter was already green at the last check, HIGH is new): one 🔥 message, once
+reset(lastClose('TSLA') * 0.96); at('2026-12-09T14:45:00Z');
+DB.tables.outlook35_state = [{ user_id: 'owner-test', symbol: 'TSLA', last_light: 'green', last_conv: '' }];
+await call();
+const fire = () => DB.tables.telegram_outbox.filter(m => /^🔥 TSLA /u.test(m.text));
+ok(tsla().conviction === 'HIGH' && fire().length === 1 && /^🔥 TSLA ↑ HIGH — 1 agree: moving averages — \d+% up in 5d \(n=\d+\)  🟦\n/.test(fire()[0].text) && !DB.tables.telegram_outbox.some(m => /^🟢 TSLA /u.test(m.text)), `HIGH with the meter unchanged → one 🔥 message, no second 🟢 one (${fire()[0]?.text.split('\n')[0]})`);
+at('2026-12-09T14:49:00Z'); await call(); at('2026-12-09T20:45:00Z'); await call();
+ok(fire().length === 1 && DB.tables.outlook35_state.find(x => x.symbol === 'TSLA').last_conv === 'up', 'HIGH still on at the next checks → not sent again');
+reset(lastClose('TSLA') * 0.96); at('2026-12-09T14:45:00Z'); await call();
+ok(DB.tables.telegram_outbox.filter(m => /^(🟢|🔥) TSLA /u.test(m.text)).length === 1 && /· HIGH/.test(DB.tables.telegram_outbox.find(m => /^🟢 TSLA /u.test(m.text))?.text || ''), 'green AND HIGH at once → ONE message (the 🟢 one, with HIGH on line 1)');
 reset(); at('2026-12-12T14:45:00Z'); ok((await (await call()).json()).status === 'not_a_trading_day', 'Saturday → nothing');
 reset(); at('2026-07-15T13:45:00Z'); { const r = await (await call()).json(); ok(r.status === 'ok', `summer time: 13:45 UTC is 9:45 AM New York (${r.status})`); }
 reset(); yahooUp = false; at('2026-12-09T14:45:00Z');

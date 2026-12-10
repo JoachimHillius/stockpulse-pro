@@ -515,6 +515,30 @@ export function telegramText({ sym, light, stats, reachUsd, why, etf, conviction
   return lines.join('\n');
 }
 
+// What to send now. The meter turning green/red and conviction turning HIGH both count; one message per direction (a stock that is
+// green AND HIGH in the same direction gets ONE message). lastLight / lastConv = what the previous check saw ('' / 'up' / 'down' for conviction).
+export function decideMessages({ light, lastLight, convLabel, convDir, lastConv }) {
+  const out = [];
+  const meterDir = light === 'green' ? 'up' : light === 'red' ? 'down' : null;
+  const meterNew = meterDir && shouldSend({ light, lastSent: lastLight, sentToday: [] });
+  const convNew = convLabel === 'HIGH' && convDir && lastConv !== convDir;
+  if (meterNew) out.push({ dir: meterDir, kind: 'meter', withConviction: convLabel === 'HIGH' && convDir === meterDir });
+  if (convNew && !(meterNew && meterDir === convDir)) out.push({ dir: convDir, kind: 'conviction' });
+  return out;
+}
+
+// "🔥 NVDA ↑ HIGH — 3 agree: setup, oil, candle — 76% up in 5d (n=108)" (for down: "72% down in 5d")
+export function convictionText({ sym, dir, k, families, stats, reachUsd, why, etf }) {
+  const odds = dir === 'up' ? `${Math.round(stats.up5)}% up` : `${Math.round(100 - stats.up5)}% down`;
+  const lines = [`\uD83D\uDD25 ${sym} ${dir === 'up' ? '\u2191' : '\u2193'} HIGH \u2014 ${k} agree: ${families.join(', ')} \u2014 ${odds} in 5d (n=${stats.n})`];
+  const second = [];
+  if (dir === 'up' && reachUsd !== null && reachUsd !== undefined) second.push(`bounce reach +$${Math.round(reachUsd)}`);
+  if (why) second.push(`why: ${why}`);
+  if (second.length) lines.push(second.join(' | '));
+  if (etf) lines.push(`ETF: ${etf}`);
+  return lines.join('\n');
+}
+
 // Which ET check windows exist (minutes after midnight, 9:45 and 15:45, +/- 14 minutes)
 export const CHECK_SLOTS = [{ name: '9:45 AM', at: 9 * 60 + 45 }, { name: '3:45 PM', at: 15 * 60 + 45 }];
 export function slotNow(minutesET) {
