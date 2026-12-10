@@ -70,7 +70,7 @@ const days = tradingDays('2026-08-03', 61).slice(1);
   const bars = [];
   days.forEach((d, i) => {
     bars.push(noon(d), bar(d, '09:30', 1, '-04:00', { up: i % 4 !== 0 }), bar(d, '10:00', 0.5), bar(d, '11:00', i < 12 ? 20 : 0.1), bar(d, '12:00', 0.3), bar(d, '13:00', 0.25), bar(d, '14:00', 0.22));
-    if (i < 39) bars.push(bar(d, '04:00', 9));      // thin premarket: 39 days only
+    if (i < 39) bars.push(bar(d, '04:00', 1.5));    // thin premarket: 39 days only
     if (i < 40) bars.push(bar(d, '16:00', 0.7, '-04:00', { volume: 0 }));
   });
   const chart = chartOf(bars), now = Date.parse('2026-12-09T17:00:00Z');
@@ -81,6 +81,16 @@ const days = tradingDays('2026-08-03', 61).slice(1);
   const spiky = all.find((w) => w.window_start === '11:00'), open = top[0];
   ok(spiky.avg_move_pct > 3.9 && spiky.median_move_pct < 0.11 && !names.includes('11:00'), `12 huge days lift the average to ${spiky.avg_move_pct}% but the window is not ranked (typical ${spiky.median_move_pct}%)`);
   ok(open.avg_move_pct > 0 && open.up_pct === 75 && open.days === 60 && open.vol_share > 0 && top[1].vol_share === null, `% up, days, volume share; no reported volume shows as unknown (${open.up_pct}% ${open.days}d ${open.vol_share}%)`);
+}
+{
+  // bad after-hours prints: no volume outside regular hours, so the size against the opening half hour decides
+  const quiet = { volume: 0 };
+  const top = topWindows(sessionsOf(chartOf(days.flatMap((d) => [noon(d), bar(d, '09:30', 1.5), bar(d, '11:00', 4), bar(d, '04:00', 3, '-04:00', quiet),
+    bar(d, '09:00', 3.1, '-04:00', quiet), bar(d, '16:30', 6.6, '-04:00', quiet), bar(d, '17:00', 5.5, '-04:00', quiet)])), Date.parse('2026-12-09T17:00:00Z')));
+  const names = top.map((w) => w.window_start);
+  ok(!names.includes('16:30') && !names.includes('17:00'), `after-hours windows moving over 2x the opening half hour are not ranked (${names.join()})`);
+  ok(names.includes('04:00') && !names.includes('09:00'), 'outside regular hours exactly 2x is kept, just over 2x is not');
+  ok(names[0] === '11:00', 'a window in regular hours is ranked however big it is');
 }
 {
   const chart = chartOf([bar('2026-12-07', '15:55', 0, '-05:00'), [stamp('2026-12-08', '09:30', '-05:00'), 199, 201, 200, 200, 1]], 50);
@@ -189,7 +199,9 @@ const ME = { role: 'admin', first_name: 'Test', last_name: 'T', username: 'teste
 const SESSION = { access_token: 'test-token-not-real', refresh_token: 'test-refresh-not-real', token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: '00000000-0000-0000-0000-000000000001', aud: 'authenticated', role: 'authenticated', email: 'tester@example.test', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' } };
 const win = (symbol, rank, start, end, move, extra = {}) => ({ symbol, rank, window_start: start + ':00', window_end: end + ':00', avg_move_pct: move, median_move_pct: move - 0.1, up_pct: 55, vol_share: 8.4, days: 60, computed_at: '2026-12-09T01:31:00Z', ...extra });
 // the test clock is Wednesday 12:00 New York
-const TIMING = [win('NVDA', 1, '09:30', '10:00', 0.624), win('NVDA', 2, '04:00', '04:30', 0.5, { vol_share: null, days: 44 }), win('TSLA', 1, '12:00', '12:30', 1.2), win('AAPL', 1, '16:00', '16:30', 0.4)];
+const TIMING = [win('NVDA', 1, '09:30', '10:00', 0.624), win('NVDA', 2, '04:00', '04:30', 0.5, { vol_share: null, days: 44, up_pct: 45 }),
+  win('NVDA', 3, '10:00', '10:30', 0.4, { up_pct: 54.7 }), win('NVDA', 4, '11:00', '11:30', 0.3, { up_pct: 45.4 }), win('NVDA', 5, '13:00', '13:30', 0.2, { up_pct: 56.9 }),
+  win('TSLA', 1, '12:00', '12:30', 1.2, { up_pct: 44.8 }), win('AAPL', 1, '16:00', '16:30', 0.4, { up_pct: 50 })];
 
 for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const [w, h, label] of [[1400, 900, 'desktop'], [390, 844, 'iPhone']]) {
   const tag = `${bn} ${label}`, browser = await bt.launch(), ctx = await browser.newContext({ viewport: { width: w, height: h } }), errs = [];
@@ -220,12 +232,19 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
     await page.evaluate((m) => jrEodScan('mag', m), mode);
     await page.waitForSelector('#jr-eod .mt-best');
     const v = await view();
-    ok(v.at > 0 && v.cells.NVDA?.[0] === '9:30–10:00 · 0.5% typical' && v.cells.AAPL?.[0] === '4:00–4:30 PM · 0.3% typical' && v.cells.MSFT?.[0] === '—', `${tag} MAG 7+ ${mode}: Best time column (${v.cells.NVDA?.[0]} | ${v.cells.AAPL?.[0]})`);
+    ok(v.at > 0 && v.cells.NVDA?.[0] === '9:30–10:00 · 0.5% ↑55%' && v.cells.AAPL?.[0] === '4:00–4:30 PM · 0.3% →50%' && v.cells.TSLA?.[0] === '12:00–12:30 · 1.1% ↓45%' && v.cells.MSFT?.[0] === '—', `${tag} MAG 7+ ${mode}: Best time column (${v.cells.NVDA?.[0]} | ${v.cells.AAPL?.[0]})`);
     ok(v.cells.TSLA?.[1] === true && v.cells.NVDA?.[1] === false && v.widths === String(v.heads), `${tag} MAG 7+ ${mode}: only the window running now is highlighted; columns line up (${v.widths}/${v.heads})`);
   }
   await page.click('#jr-eod .mt-best >> text=9:30–10:00');
   const pop = await page.evaluate(() => { const m = document.getElementById('mt-pop'); return m && { rows: [...m.querySelectorAll('tr')].slice(1).map((r) => [...r.cells].map((c) => c.textContent).join('|')), text: m.textContent }; });
-  ok(pop?.rows[0] === '1|9:30–10:00|0.52%|0.62%|55%|8.4%|60' && pop.rows[1] === '2|4:00–4:30 AM|0.40%|0.50%|55%|—|44' && /Typical.*Average/.test(pop.text) && /NVDA/.test(pop.text) && /Updated 12\/8\/2026/.test(pop.text), `${tag} click: top times table with update date (${pop?.rows.join(' / ')})`);
+  ok(pop?.rows[0] === '1|9:30–10:00|0.52% ↑55%|0.62%|8.4%|60' && pop.rows[1] === '2|4:00–4:30 AM|0.40% ↓45%|0.50%|—|44' && pop.rows.length === 5 && /Typical.*Average/.test(pop.text) && /NVDA/.test(pop.text) && /Updated 12\/8\/2026/.test(pop.text), `${tag} click: top times table with update date (${pop?.rows.join(' / ')})`);
+  const arrows = await page.evaluate(() => {
+    const paint = (name) => { const probe = document.body.appendChild(document.createElement('i')); probe.style.color = `var(${name})`; const c = getComputedStyle(probe).color; probe.remove(); return c; };
+    const names = { [paint('--green')]: 'green', [paint('--red')]: 'red', [paint('--text3')]: 'grey' };
+    return [...document.querySelectorAll('#mt-pop .mt-up')].map((a) => [a.textContent, names[getComputedStyle(a).color], a.title]);
+  });
+  ok(arrows.map((a) => a.slice(0, 2).join(' ')).join() === '↑55% green,↓45% red,→54% grey,→46% grey,↑57% green', `${tag} arrow and colour at the 55 / 45 edges, on all 5 rows (${arrows.map((a) => a[0]).join(' ')})`);
+  ok(arrows[4]?.[2] === 'up on 57% of the last 60 days in this window' && arrows[1]?.[2] === 'up on 45% of the last 44 days in this window', `${tag} arrow tooltip says how often and over how many days`);
   await page.keyboard.press('Escape');
   ok(await page.evaluate(() => !document.getElementById('mt-pop') && !!document.getElementById('jr-eod')), `${tag} Esc closes the small table, the Scan window stays`);
   await page.evaluate(() => jrEodScan('small', 'close'));
