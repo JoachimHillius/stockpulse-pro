@@ -84,9 +84,14 @@ export function windowStats(sessions) {
 }
 
 // Ranked by the typical (median) day: a few earnings evenings lift an average a lot and the median hardly at all.
+// Yahoo sends no volume outside regular hours, so bad prints there cannot be told apart by volume: a premarket or
+// after-hours window that "typically" moves more than twice as much as the opening half hour is treated as bad data.
 export function topWindows(sessions) {
-  return windowStats(sessions)
-    .filter((w) => w.days >= MIN_DAYS)
+  const windows = windowStats(sessions);
+  const opening = windows.find((w) => w.window_start === clock(OPEN))?.median_move_pct ?? 0;
+  const regular = (w) => w.window_start >= clock(OPEN) && w.window_start < clock(CLOSE);
+  return windows
+    .filter((w) => w.days >= MIN_DAYS && (regular(w) || w.median_move_pct <= 2 * opening))
     .sort((a, b) => b.median_move_pct - a.median_move_pct || b.avg_move_pct - a.avg_move_pct || a.window_start.localeCompare(b.window_start))
     .slice(0, 5)
     .map((w, i) => ({ rank: i + 1, ...w }));
