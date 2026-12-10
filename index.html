@@ -1314,6 +1314,7 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
       style="background:#00d4ff18;border:1px solid #00d4ff55;color:#00d4ff;font-size:11px;padding:5px 12px;border-radius:5px;cursor:pointer;font-family:var(--font);font-weight:700;letter-spacing:0.3px;">+ Add Ticker</button>
     <button class="btn btn-sm" onclick="showMarketMap()" style="padding:5px 12px;background:transparent;border:1px solid rgba(0,212,255,0.4);border-radius:4px;font-family:var(--font);font-size:11px;color:#00d4ff;cursor:pointer;" title="Market Map">⊞ Map</button>
   </div>
+  <div id="sc-mag7"></div>
   <div id="sc-body" style="overflow-x:auto;">
     <div style="color:#6080a0;font-size:12px;padding:20px;text-align:center;">Loading…</div>
   </div>
@@ -13221,7 +13222,60 @@ async function _scFetchLivePrices(syms, pageKey) {
   if (pageKey) showRefreshProgress(pageKey, syms.length, syms.length, { unavailable, complete: true });
 }
 
+// ══ STEP 178: the MAG 7+ line at the top of the Scanners page — the newest 3–5 day check (outlook35), each stock's colour and today's %.
+const SC_MAG7_SLOTS = [{ name: '4:05 AM', at: 245 }, { name: '9:45 AM', at: 585 }, { name: '3:45 PM', at: 945 }];   // minutes after midnight New York
+// NYSE trading days. Same rules as supabase/functions/_shared/market-days.ts (a test compares the two day by day).
+function _scTradingDay(day) {
+  const [y, mo, dd] = day.split('-').map(Number), wd = new Date(Date.UTC(y, mo - 1, dd)).getUTCDay();
+  if (wd === 0 || wd === 6 || day === '2025-01-09') return false;
+  const iso = t => t.toISOString().slice(0, 10), at = (m, d) => new Date(Date.UTC(y, m - 1, d));
+  const nth = (m, weekday, n) => at(m, 1 + ((weekday - at(m, 1).getUTCDay() + 7) % 7) + (n - 1) * 7);
+  const observed = (m, d) => { const w = at(m, d).getUTCDay(); return at(m, d + (w === 6 ? -1 : w === 0 ? 1 : 0)); };
+  const lastMonday = at(6, 0); lastMonday.setUTCDate(lastMonday.getUTCDate() - ((lastMonday.getUTCDay() + 6) % 7));   // last Monday of May
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7, n = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114;
+  const holidays = [nth(1, 1, 3), nth(2, 1, 3), at(Math.floor(n / 31), (n % 31) + 1 - 2), lastMonday, observed(7, 4), nth(9, 1, 1), nth(11, 4, 4), observed(12, 25)];
+  if (y >= 2022) holidays.push(observed(6, 19));
+  if (at(1, 1).getUTCDay() !== 6) holidays.push(observed(1, 1));
+  return !holidays.some(t => iso(t) === day);
+}
+function _scEtNow() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
+}
+function _scMag7Html(rows, quotes) {
+  const now = _scEtNow(), rank = name => SC_MAG7_SLOTS.findIndex(x => x.name === name);
+  const newest = [...rows].sort((a, b) => String(b.d).localeCompare(String(a.d)) || rank(b.slot) - rank(a.slot))[0] || null;
+  // a slot counts as missed once its 15-minute window is over and nothing from it (or later) is stored
+  const due = _scTradingDay(now.day) ? SC_MAG7_SLOTS.filter(x => now.min >= x.at + 15).pop() : null;
+  const missed = !!due && (!newest || String(newest.d) < now.day || (String(newest.d) === now.day && rank(newest.slot) < rank(due.name)));
+  const md = d => { const [, m, dd] = String(d).slice(0, 10).split('-').map(Number); return `${m}/${dd}`; };
+  const when = newest ? `${String(newest.d) === now.day ? '' : md(newest.d) + ' '}${newest.slot} ET${newest.slot === '4:05 AM' ? ' (premarket estimate)' : ''}` : '';
+  const head = missed ? `MAG 7+ · ${newest ? `last scan ${md(newest.d)} ${newest.slot} ET` : 'no scan yet'} — missed ${due.name}` : `MAG 7+ · ${newest ? 'scanned ' + when : 'no scan yet'}`;
+  const light = Object.fromEntries(rows.filter(r => newest && r.d === newest.d && r.slot === newest.slot).map(r => [r.symbol, r.light]));
+  const chips = JR_MAG.map(sym => {
+    const q = quotes[sym], pre = now.min < 570 && q && q.market_state === 'PRE' && q.ext_change_pct != null;
+    const raw = pre ? q.ext_change_pct : q && q.change_pct, pct = raw == null ? null : Number(raw);
+    const dot = ND_ICON[light[sym]] || '<span class="sc-nodot" title="no meter" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#6a7a8a;"></span>';
+    return `<button type="button" class="sc-mag7-sym" data-sym="${sym}" data-light="${ND_ICON[light[sym]] ? light[sym] : 'none'}" onclick="openSymPattern('${sym}')" style="background:none;border:1px solid var(--border2);border-radius:5px;padding:3px 7px;cursor:pointer;font-family:var(--font);font-size:11px;color:var(--text);">${dot} <b>${sym}</b> <span style="color:${pct == null ? '#8090a0' : pct >= 0 ? 'var(--green)' : 'var(--red)'};">${pct == null ? '—' : `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%`}</span></button>`;
+  }).join('');
+  return `<div id="sc-mag7-line" data-missed="${missed ? 1 : 0}" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px;"><span id="sc-mag7-head" style="font-size:11px;font-weight:700;color:${missed ? 'var(--amber)' : 'var(--cyan)'};">${_spEsc(head)}</span>${chips}</div>`;
+}
+async function scMag7Load() {
+  const box = document.getElementById('sc-mag7'); if (!box) return;
+  try {
+    const supa = await getSupabaseAsync(); if (!supa) return;
+    const [scan, live] = await Promise.all([
+      supa.from('outlook35').select('symbol,d,slot,light').order('d', { ascending: false }).limit(40),
+      supa.from('price_live').select('symbol,change_pct,ext_change_pct,market_state').in('symbol', JR_MAG),
+    ]);
+    if (scan.error) throw scan.error;   // never show "missed" just because the read failed
+    box.innerHTML = _scMag7Html(scan.data || [], Object.fromEntries((live.error ? [] : live.data || []).map(q => [q.symbol, q])));
+  } catch (e) { console.warn('[MAG 7+ line]', e.message || e); box.innerHTML = '<div style="font-size:11px;color:#8090a0;margin-bottom:10px;">MAG 7+ · could not load the last scan</div>'; }
+}
+
 async function refreshScanners() {
+  scMag7Load();
   await loadScannerData();
   const syms = [...new Set(_scannerData.map(r => r.symbol).filter(Boolean))];
   // Step B: register new symbols so cron builds price history for them
@@ -13254,6 +13308,7 @@ async function refreshScanners() {
 
 async function initScanners() {
   renderScanners(); // show loading state
+  scMag7Load();
   await loadScannerData();
   renderScanners();
   const syms = [...new Set(_scannerData.map(r => r.symbol).filter(Boolean))];

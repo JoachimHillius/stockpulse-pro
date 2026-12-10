@@ -521,10 +521,10 @@ export function telegramText({ sym, light, stats, reachUsd, why, etf, conviction
 
 // What to send now. The meter turning green/red and conviction turning HIGH both count; one message per direction (a stock that is
 // green AND HIGH in the same direction gets ONE message). lastLight / lastConv = what the previous check saw ('' / 'up' / 'down' for conviction).
-export function decideMessages({ light, lastLight, convLabel, convDir, lastConv }) {
+export function decideMessages({ light, lastLight, convLabel, convDir, lastConv, meterAllowed = true }) {
   const out = [];
   const meterDir = light === 'green' ? 'up' : light === 'red' ? 'down' : null;
-  const meterNew = meterDir && shouldSend({ light, lastSent: lastLight, sentToday: [] });
+  const meterNew = meterAllowed && meterDir && shouldSend({ light, lastSent: lastLight, sentToday: [] });
   const convNew = convLabel === 'HIGH' && convDir && lastConv !== convDir;
   if (meterNew) out.push({ dir: meterDir, kind: 'meter', withConviction: convLabel === 'HIGH' && convDir === meterDir });
   if (convNew && !(meterNew && meterDir === convDir)) out.push({ dir: convDir, kind: 'conviction' });
@@ -614,4 +614,16 @@ export function etfLine(longEtf, inverseEtf, quotes = {}) {
     return `${label}: ${name} $${price.toFixed(2)}${tail}`;
   };
   return `${one('Bull', longEtf)} · ${one('Bear', inverseEtf)}`;
+}
+
+// STEP 178. A 🟢 / 🔴 meter message needs at least one signal about the STOCK itself: oil, sector and market move every stock at once.
+export const STOCK_FAMILIES = ['setup', 'candle', 'sequence', 'Single Pattern', 'moving averages'];
+export const stockSpecific = (used) => (used || []).some((name) => STOCK_FAMILIES.includes(familyOf(name)));
+
+// The messages of one stock plus the colour to remember. At 4:05 AM only HIGH conviction sends. A held-back 🟢 / 🔴 is NOT
+// remembered as seen, so a later check that is allowed to send it still does.
+export function messagesFor({ light, used, premarket, lastLight, convLabel, convDir, lastConv }) {
+  const meterAllowed = !premarket && stockSpecific(used);
+  const heldBack = (light === 'green' || light === 'red') && !meterAllowed;
+  return { messages: decideMessages({ light, lastLight, convLabel, convDir, lastConv, meterAllowed }), stateLight: heldBack ? lastLight || '' : light };
 }

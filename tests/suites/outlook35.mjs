@@ -1,7 +1,7 @@
 // STEP 169: the "next 3-5 days" meter — signal rules, meter cut-offs, "Check:" list, Telegram once-only + New York time check. Made-up prices, fake Yahoo, no Telegram.
 import { register } from 'node:module';
 import { addTierToText } from '../../supabase/functions/_shared/tier.js';
-import { ETF_LEVERAGE, etfLine, premarketFlags, convictionText, decideMessages, familyOf, PATTERN_LABEL, CTX_LABEL, LIGHT_ICON, MIN_CASES, SIGNALS, agreeing, candleMetrics, contextTags, convictionFor, convictionLabel, convictionStats, describeToday, namedTypes, passingSignals, sequencesAt, singlePatternAt, sizeBucket, SYMBOLS, candleOf, checkList, countedSignals, flagsOf, lightOfStats, meterFor, meterPos, rsiSeries, shouldSend, slotNow, splitTrainTest, statsOf, telegramText, whyOf } from '../../supabase/functions/outlook35/rules.js';
+import { messagesFor, stockSpecific, ETF_LEVERAGE, etfLine, premarketFlags, convictionText, decideMessages, familyOf, PATTERN_LABEL, CTX_LABEL, LIGHT_ICON, MIN_CASES, SIGNALS, agreeing, candleMetrics, contextTags, convictionFor, convictionLabel, convictionStats, describeToday, namedTypes, passingSignals, sequencesAt, singlePatternAt, sizeBucket, SYMBOLS, candleOf, checkList, countedSignals, flagsOf, lightOfStats, meterFor, meterPos, rsiSeries, shouldSend, slotNow, splitTrainTest, statsOf, telegramText, whyOf } from '../../supabase/functions/outlook35/rules.js';
 const PATTERN_NAMES = Object.keys(PATTERN_LABEL);
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 
@@ -234,6 +234,15 @@ at('2026-12-09T14:49:00Z'); await call(); at('2026-12-09T20:45:00Z'); await call
 ok(fire().length === 1 && DB.tables.outlook35_state.find(x => x.symbol === 'TSLA').last_conv === 'up', 'HIGH still on at the next checks → not sent again');
 reset(lastClose('TSLA') * 0.96); at('2026-12-09T14:45:00Z'); await call();
 ok(DB.tables.telegram_outbox.filter(m => /^(🟢|🔥) TSLA /u.test(m.text)).length === 1 && /· HIGH/.test(DB.tables.telegram_outbox.find(m => /^🟢 TSLA /u.test(m.text))?.text || ''), 'green AND HIGH at once → ONE message (the 🟢 one, with HIGH on line 1)');
+// ---- STEP 178: who may send
+ok(stockSpecific(['C_oilDown', 'B_drop15']) && stockSpecific(['F_below200']) && stockSpecific(['G_doji']) && stockSpecific(['Q_red3']) && stockSpecific(['P_large']) && !stockSpecific(['C_oilDown', 'D_sectorDown', 'E_marketDown']) && !stockSpecific([]), 'stock-specific = setup, candle, sequence, Single Pattern or moving averages; oil / sector / market are not');
+const mf = (o) => messagesFor({ light: 'green', used: ['B_drop15'], premarket: false, lastLight: 'yellow', convLabel: 'LOW', convDir: null, lastConv: '', ...o });
+ok(mf({ premarket: true }).messages.length === 0 && mf({ premarket: true }).stateLight === 'yellow', '4:05 green without HIGH → no message (and the green is not remembered as sent)');
+ok(mf({ premarket: true, convLabel: 'HIGH', convDir: 'up' }).messages.map(m => m.kind).join() === 'conviction', '4:05 HIGH → exactly one message (the HIGH one)');
+ok(mf({ used: ['C_oilDown', 'D_sectorDown'] }).messages.length === 0 && mf({ used: ['C_oilDown', 'D_sectorDown'] }).stateLight === 'yellow', '9:45 green from oil + sector only → no message');
+ok(mf({ used: ['C_oilDown', 'B_drop15'] }).messages.map(m => m.kind + m.dir).join() === 'meterup' && mf({}).stateLight === 'green', '9:45 green with a setup signal → one message');
+ok(mf({ light: 'red', used: ['E_marketDown'] }).messages.length === 0 && mf({ used: ['C_oilDown'], convLabel: 'HIGH', convDir: 'up' }).messages.map(m => m.kind).join() === 'conviction', 'same rule for red; HIGH conviction still sends when the meter message is held back');
+
 // ---- STEP 177: the Bull / Bear line, with the leverage after each name
 const q = { NVDU: { price: 80, ext_price: 81.5, ext_change_pct: 1.88, market_state: 'PRE' }, NVDD: { price: 12, ext_price: 11.7, ext_change_pct: -2.5, market_state: 'PRE' } };
 ok(etfLine('NVDU', 'NVDD', q) === 'Bull: NVDU 2x $81.50 (+1.9% pre) · Bear: NVDD 1x $11.70 (−2.5% pre)', `before the open: ${etfLine('NVDU', 'NVDD', q)}`);
@@ -261,9 +270,11 @@ reset(); yahooUp = false; at('2026-12-09T09:05:00Z'); DB.tables.price_live = pre
 let pre = await (await call()).json();
 const preMsg = () => DB.tables.telegram_outbox.filter(m => /TSLA /.test(m.text.split('\n')[0]));
 ok(pre.status === 'ok' && pre.slot === '4:05 AM' && tsla().slot === '4:05 AM' && Math.abs(tsla().price - lastClose('TSLA') * 0.82) < 0.01 && tsla().facts.premarket === true && !tsla().active.some(a => ['candle', 'sequence', 'Single Pattern'].includes(familyOf(a.name))) && /premarket estimate/.test(tsla().line.candle.text), `winter 4:05 AM (09:05 UTC): the premarket price is today's price, no candle signals (${pre.status} ${pre.slot}, no Yahoo needed)`);
-ok(tsla().light === 'green' && preMsg().length === 1 && /^🌅 PRE 4:05 — 🟢 TSLA ↑ next 3–5 days — \d+% \(n=\d+\).* · premarket estimate  🟦\n/.test(preMsg()[0].text) && /\nBull: TSLL 2x \$9\.00 \(−10\.0% pre\) · Bear: TSLZ \$11\.00 \(\+10\.0% pre\)$/.test(preMsg()[0].text), `premarket message: ${preMsg()[0]?.text.split('\n').join(' / ')}`);
-yahooUp = true; yahoo.TSLA = lastClose('TSLA') * 0.82; at('2026-12-09T14:45:00Z'); await call();
-ok(tsla().slot === '9:45 AM' && preMsg().length === 1, '9:45 AM, still the same direction → not sent a second time after the 4:05 message');
+ok(tsla().light === 'green' && !DB.tables.telegram_outbox.some(m => m.text.includes('🟢')) && DB.tables.telegram_outbox.every(m => m.text.includes('🔥')), '4:05 AM: the green colour is stored for the card; no 🟢 meter message goes out, only HIGH ones');
+reset(); yahooUp = false; at('2026-12-09T09:05:00Z'); DB.tables.price_live = premarket('2026-12-09', 0.96); await call();
+ok(tsla().conviction === 'HIGH' && preMsg().length === 1 && /^🌅 PRE 4:05 — 🔥 TSLA ↑ HIGH — .* · premarket estimate  🟦\n/u.test(preMsg()[0].text) && /\nBull: TSLL 2x \$9\.00 \(−10\.0% pre\) · Bear: TSLZ \$11\.00 \(\+10\.0% pre\)$/.test(preMsg()[0].text), `4:05 AM HIGH → one message: ${preMsg()[0]?.text.split('\n').join(' / ')} (${tsla().conviction})`);
+yahooUp = true; yahoo.TSLA = lastClose('TSLA') * 0.96; at('2026-12-09T14:45:00Z'); await call();
+ok(preMsg().length === 1, '9:45 AM, same direction → not sent a second time after the 4:05 message');
 reset(); at('2027-07-07T08:05:00Z'); DB.tables.price_live = premarket('2027-07-07');
 pre = await (await call()).json(); ok(pre.status === 'ok' && pre.slot === '4:05 AM', `summer 4:05 AM (08:05 UTC) runs (${pre.status} ${pre.slot})`);
 reset(); at('2027-07-07T09:05:00Z'); ok((await (await call()).json()).status === 'outside_window', 'summer: 09:05 UTC is 5:05 AM New York → nothing');
@@ -275,7 +286,7 @@ ok((await (await call()).json()).status === 'too_few_quotes' && !DB.tables.teleg
 reset(); at('2026-12-09T09:35:00Z'); DB.tables.price_live = premarket('2026-12-09'); DB.calls.length = 0;
 const dryCall = (headers) => handler(new Request('http://x', { method: 'POST', headers, body: JSON.stringify({ dry: true }) }));
 const dry = await (await dryCall({ Authorization: 'Bearer x' })).json();
-ok(dry.status === 'dry' && dry.premarket === true && dry.rows.length === 12 && dry.would_send.some(m => m.symbol === 'TSLA' && /^🌅 PRE 4:05 — /u.test(m.text)) && /^Bull: TSLL 2x \$9\.00/.test(dry.rows.find(r => r.symbol === 'TSLA').etfs), `dry run outside the window returns 12 rows and what it would send (${dry.status}, ${dry.would_send?.length} message(s))`);
+ok(dry.status === 'dry' && dry.premarket === true && dry.rows.length === 12 && dry.would_send.every(m => /^🌅 PRE 4:05 — 🔥 /u.test(m.text)) && /^Bull: TSLL 2x \$9\.00/.test(dry.rows.find(r => r.symbol === 'TSLA').etfs), `dry run outside the window returns 12 rows and what it would send (${dry.status}, ${dry.would_send?.length} message(s))`);
 ok(!DB.calls.some(([op]) => op !== 'select') && !DB.tables.outlook35.length && !DB.tables.telegram_outbox.length && !DB.tables.outlook35_state.length && !flushed.length, 'dry run: no insert / update / upsert / delete, no Telegram, no flush');
 ok((await dryCall({})).status === 401, 'dry run without a token → 401');
 

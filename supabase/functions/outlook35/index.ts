@@ -1,6 +1,7 @@
 // outlook35 (STEP 169): the "next 3-5 days" meter for the 14 MAG 7+ stocks (Single Pattern pop-up) + the Telegram signal. rules.js holds the math.
 //  mode "auto" (default, pg_cron): New York 9:45 AM and 3:45 PM on trading days → works out every stock's light, stores one row per stock/day in public.outlook35,
 //    and sends ONE Telegram message per stock whose light changed to 🟢/🔴 since the last check (at most one per stock per day per direction).
+//    STEP 178: a 🟢/🔴 message needs a stock-specific signal behind it; at 4:05 AM only HIGH conviction sends (colours: card only).
 //    STEP 177: also 4:05 AM — a "premarket estimate" from price_live.ext_price. Colours: 🟢 🔵 🟡 🟠 🔴 (only 🟢/🔴 and HIGH send).
 //  { "dry": true } (owner or service key only): computes everything, writes nothing, sends nothing, returns the result.
 //  mode "backtest": the out-of-sample table for every signal (read-only).
@@ -9,7 +10,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
 import { YAHOO_UA } from '../_shared/yahoo.ts';
 import { addTier } from '../_shared/tier.ts';
-import { asPremarket, buildEvents, checkList, etfLine, PREMARKET_SLOT, premarketFlags, convictionText, decideMessages, convictionFor, countedSignals, describeToday, factsAt, groupByFlag, passingSignals, flagsOf, meterFor, rsiSeries, SECTOR_ETF, SEMIS, SIGNALS, shouldSend, slotNow, splitTrainTest, statsOf, SYMBOLS, telegramText, whyOf } from './rules.js';
+import { asPremarket, buildEvents, checkList, etfLine, PREMARKET_SLOT, premarketFlags, convictionText, convictionFor, countedSignals, describeToday, factsAt, groupByFlag, messagesFor, passingSignals, flagsOf, meterFor, rsiSeries, SECTOR_ETF, SEMIS, SIGNALS, shouldSend, slotNow, splitTrainTest, statsOf, SYMBOLS, telegramText, whyOf } from './rules.js';
 
 type Bar = { date: string; o: number; h: number; l: number; c: number; v: number };
 const CONTEXT = ['USO', 'SMH', 'XLK', 'XLC', 'XLY', 'SPY', 'QQQ', 'VIX'];
@@ -180,8 +181,9 @@ async function run(supa: any, owner: string, today: string, slot: { name: string
       active: active.map((name) => ({ name, label: (SIGNALS as Record<string, string>)[name], counted: !!counted[name], dir: pass[name] || null })),
       info, etf_long: etf[symbol]?.long_etf ?? null, etf_inverse: etf[symbol]?.inverse_etf ?? null, updated_at: new Date().toISOString(),
     });
-    stateOut.push({ user_id: owner, symbol, last_light: meter.light, last_conv: conviction.label === 'HIGH' ? conviction.dir : '', updated_at: new Date().toISOString() });
-    for (const msg of decideMessages({ light: meter.light, lastLight: lastLight[symbol], convLabel: conviction.label, convDir: conviction.dir, lastConv: lastConv[symbol] })) {
+    const { messages, stateLight } = messagesFor({ light: meter.light, used: meter.used, premarket: pre, lastLight: lastLight[symbol], convLabel: conviction.label, convDir: conviction.dir, lastConv: lastConv[symbol] });
+    stateOut.push({ user_id: owner, symbol, last_light: stateLight, last_conv: conviction.label === 'HIGH' ? conviction.dir : '', updated_at: new Date().toISOString() });
+    for (const msg of messages) {
       const names = etf[symbol], etfName = msg.dir === 'up' ? names?.long_etf : names?.inverse_etf;
       const finish = (text: string) => { const full = `${text}\n${etfLine(names?.long_etf, names?.inverse_etf, etfQuotes)}`; return pre ? asPremarket(full) : full; };
       if (msg.kind === 'meter') toSend.push({ symbol, dir: msg.dir, text: finish(telegramText({ sym: symbol, light: meter.light, stats: meter.stats, reachUsd, why: whyOf(facts, meter.used), etf: etfName || '', conviction: msg.withConviction ? 'HIGH' : conviction.label })) });
@@ -195,7 +197,7 @@ async function run(supa: any, owner: string, today: string, slot: { name: string
     const messages = await Promise.all(toSend.map(async (m) => ({ symbol: m.symbol, dir: m.dir, text: await addTier(supa, m.text) })));
     return {
       status: 'dry', slot: slot.name, premarket: pre, stocks: out.length, would_send: messages,
-      rows: out.map((r) => ({ symbol: r.symbol, light: r.light, price: r.price, up5: r.up5, n: r.n, why: r.why, conviction: r.conviction, conv_dir: r.conv_dir, conv_k: r.conv_k, conv_families: r.conv_families,
+      rows: out.map((r) => ({ symbol: r.symbol, light: r.light, price: r.price, up5: r.up5, n: r.n, why: r.why, used: r.used, conviction: r.conviction, conv_dir: r.conv_dir, conv_k: r.conv_k, conv_families: r.conv_families,
         etfs: etfLine(etf[r.symbol as string]?.long_etf, etf[r.symbol as string]?.inverse_etf, etfQuotes) })),
     };
   }
