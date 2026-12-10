@@ -21271,11 +21271,13 @@ async function jrEodSaved(kind, date) {
   return x ? { at: Date.parse(x.scanned_at), rows: x.rows || [], d: x.d } : null;
 }
 // One scan run. pastDate (close mode only) rebuilds that day from price history.
+// Live lists everything that passes the filters (a 20-row cap once hid a +147% day); this is only a safety stop.
+const JR_LIVE_N = 500;
 async function jrEodRun(k, tab, pastDate) {
   const supa = await getSupabaseAsync(), F = jrLiveF(tab), when = pastDate ? { p_d: pastDate } : {};
   const live = k === 'live' || k === 'llive' || k === 'mlive';
-  const q = k === 'live' ? supa.rpc('jr_live_scan', { p_n: 20, p_min_px: F.min, p_max_px: F.max, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
-    : k === 'llive' ? supa.rpc('jr_big_live_scan', { p_list: 'large', p_n: 20, p_min_px: F.min, p_max_px: F.max > 0 ? F.max : null, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
+  const q = k === 'live' ? supa.rpc('jr_live_scan', { p_n: JR_LIVE_N, p_min_px: F.min, p_max_px: F.max, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
+    : k === 'llive' ? supa.rpc('jr_big_live_scan', { p_list: 'large', p_n: JR_LIVE_N, p_min_px: F.min, p_max_px: F.max > 0 ? F.max : null, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
     : k === 'mlive' ? supa.rpc('jr_big_live_scan', { p_list: 'mag', p_n: 20 })
     : k === 'mclose' ? supa.rpc('jr_eod_scan', { p_kind: 'large', p_n: JR_MAG.length, p_syms: JR_MAG, ...when })
     : supa.rpc('jr_eod_scan', { p_kind: k, p_n: 20, ...when });
@@ -21406,8 +21408,8 @@ function jrEodRender() {
     ${D.rebuilt ? `<div id="jr-eod-rebuilt" style="font-size:11px;color:var(--amber);margin-bottom:4px;">Rebuilt from price history — after-hours, float rotation and phase line not available.</div>` : ''}
     <div style="font-size:11.5px;color:var(--text2);margin-bottom:8px;">${mag
       ? 'All 14 MAG 7+ stocks, ranked: the same <b>strength meter</b> as on Telegram (from 9:30 — 1 square = each stock\'s own step, 5 = one of its top-5% days), <b>volume pace</b> vs the 20-day average, and the odds of one more square.'
-      : live && tab === 'large' ? 'Large caps moving right now: live % change, <b>volume pace</b> (today\'s volume vs the 20-day average at this time of day), $ traded and runner alerts. Quotes refresh every 5 minutes.'
-      : live ? 'Today\'s movers right now (from 4 AM): <b>today\'s volume so far vs yesterday\'s full day</b> — the morning tell — plus the live % change, $ traded, float rotation, runner alerts and multi-day runs.'
+      : live && tab === 'large' ? 'Large caps moving right now: live % change, <b>volume pace</b> (today\'s volume vs the 20-day average at this time of day), $ traded and runner alerts — every match, biggest % first. Quotes refresh every 5 minutes.'
+      : live ? 'Today\'s movers right now (from 4 AM): <b>today\'s volume so far vs yesterday\'s full day</b> — the morning tell — plus the live % change, $ traded, float rotation, runner alerts and multi-day runs — every match, biggest % first. After 4 PM <b>Change</b> is the day\'s move and the after-hours move is the <b>AH</b> chip.'
       : tab === 'mag' ? 'All 14 MAG 7+ stocks from the last close, ranked by that day\'s change: relative volume, where it closed, spike alerts and the after-hours move.'
       : 'Top 20 from the last close: that day\'s gain, relative volume, where it closed, 🟩 runner alerts, spike alerts, multi-day runs, float rotation and the after-hours move.'}
       Hover a chip for what it means; <b>📈 Chart</b> opens the chart (close it to come back here). Room on the ${lk} list for ${jrShowMD(next)}: <b>${Math.max(0, room - E.sel.size)}</b> of ${JR_WCAP[lk]} — added tickers also go on your Watchlist page.</div>
