@@ -66,6 +66,16 @@ export function isUsTradingDay(dateStr: string): boolean {
   return !EXTRA_CLOSURES.has(dateStr) && !holidaysOf(y).has(dateStr);
 }
 
+// Days the market closes at 1 PM: the day after Thanksgiving, Christmas Eve, and July 3 (when they are trading days).
+export function isUsHalfDay(dateStr: string): boolean {
+  if (!isUsTradingDay(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (m === 11) return d === nthWeekday(y, 11, 4, 4) + 1;
+  if (m === 12) return d === 24;
+  // July 3 counts only when July 4 itself is the holiday that follows it (Tuesday – Friday).
+  return m === 7 && d === 3 && new Date(Date.UTC(y, 6, 4)).getUTCDay() >= 2 && new Date(Date.UTC(y, 6, 4)).getUTCDay() <= 5;
+}
+
 // The New York calendar date of a Unix timestamp (seconds) — the session a bar belongs to.
 export function etDateOfTimestamp(seconds: number): string {
   return new Date(seconds * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
