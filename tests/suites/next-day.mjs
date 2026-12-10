@@ -101,9 +101,9 @@ ok(eventNote('2026-12-08', '2026-12-09') === '⚠ Fed decision tomorrow 2:00 PM 
 
 // ---- Telegram text: only 🟢 / 🔴 stocks
 const item = (symbol, p, etf, reason = 'x') => ({ symbol, p, light: lightOf(p), etf, reason });
-ok(telegramText({ at: '4:20 PM', items: [item('TSLA', 0.66, 'TSLL', 'down 4.3%, flow turned bullish +49.5'), item('AAPL', 0.5, 'AAPU')], note: null }) === 'Next day 4:20 PM — 🟢 TSLA 66% ↑ TSLL (down 4.3%, flow turned bullish +49.5)', 'one 🟢 stock; the 🟠 one is left out');
-ok(telegramText({ at: '4:20 PM', items: [item('TSLA', 0.7, 'TSLL'), item('MU', 0.3, 'MUD', 'weak'), item('AMD', 0.5, 'AMUU')], note: '⚠ CPI tomorrow 8:30 AM — wait for the reaction' }) === 'Next day 4:20 PM — 🟢 TSLA 70% ↑ TSLL (x)\n🔴 MU 70% ↓ MUD (weak)\n⚠ CPI tomorrow 8:30 AM — wait for the reaction', '🟢 and 🔴 together, then the event line');
-ok(telegramText({ at: '4:20 PM', items: [item('TSLA', 0.5, 'TSLL'), item('MU', 0.55, null)], note: null }) === null && telegramText({ at: '4:20 PM', items: [item('AVGO', 0.62, null)], note: null }) === 'Next day 4:20 PM — 🟢 AVGO 62% ↑ (x)', 'all 🟠 → no message; a stock without an ETF name is listed without one');
+ok(telegramText({ at: '4:20 PM', items: [item('TSLA', 0.66, 'TSLL', 'down 4.3%, flow turned bullish +49.5'), item('AAPL', 0.5, 'AAPU')], note: null }) === 'Next day 4:20 PM\n🟢 TSLA 66% ↑ TSLL (down 4.3%, flow turned bullish +49.5)', 'one 🟢 stock; the 🟠 one is left out');
+ok(telegramText({ at: '4:20 PM', items: [item('TSLA', 0.7, 'TSLL'), item('MU', 0.3, 'MUD', 'weak'), item('AMD', 0.5, 'AMUU')], note: '⚠ CPI tomorrow 8:30 AM — wait for the reaction' }) === 'Next day 4:20 PM\n🟢 TSLA 70% ↑ TSLL (x)\n🔴 MU 70% ↓ MUD (weak)\n⚠ CPI tomorrow 8:30 AM — wait for the reaction', '🟢 and 🔴 together, then the event line');
+ok(telegramText({ at: '4:20 PM', items: [item('TSLA', 0.5, 'TSLL'), item('MU', 0.55, null)], note: null }) === null && telegramText({ at: '4:20 PM', items: [item('AVGO', 0.62, null)], note: null }) === 'Next day 4:20 PM\n🟢 AVGO 62% ↑ (x)', 'all 🟠 → no message; a stock without an ETF name is listed without one');
 
 // ---- the pooled model: made-up bars of 14 stocks where a drop of 4%+ is followed by a higher open
 const weekdaysBack = (last, n) => { const out = []; let t = Date.parse(last + 'T12:00:00Z'); while (out.length < n) { const wd = new Date(t).getUTCDay(); if (wd !== 0 && wd !== 6) out.unshift(new Date(t).toISOString().slice(0, 10)); t -= 864e5; } return out; };
@@ -163,7 +163,7 @@ const reset = (drop = true) => {
 reset(); at('2026-12-09T21:20:00Z');   // 4:20 PM New York (EST)
 let result = await (await call()).json();
 const outbox = DB.tables.telegram_outbox;
-ok(result.status === 'sent' && outbox.length === 1 && /^Next day 4:20 PM — 🟢 TSLA \d+% ↑ TSLL \(/.test(outbox[0].text) && !/(AAPL|MSFT|META)/.test(outbox[0].text) && sentToFunction.length === 1, `4:20 PM → one message with the 🟢 stock only (${JSON.stringify(result)} ${outbox[0]?.text.split('\n')[0].slice(0, 100)})`);
+ok(result.status === 'sent' && outbox.length === 1 && /^Next day 4:20 PM\n🟢 TSLA \d+% ↑ TSLL \(/.test(outbox[0].text) && !/(AAPL|MSFT|META)/.test(outbox[0].text) && sentToFunction.length === 1, `4:20 PM → one message with the 🟢 stock only (${JSON.stringify(result)} ${outbox[0]?.text.split('\n')[0].slice(0, 100)})`);
 ok(DB.tables.nextday_outlook.length === 14 && DB.tables.nextday_outlook.every(r => r.d === '2026-12-09' && r.last10.length === 10 && r.light_open && r.reason), 'an outlook row for every one of the 14 stocks (last 10 days, light, reason)');
 const tsla = DB.tables.nextday_outlook.find(r => r.symbol === 'TSLA');
 ok(/down 6\.0% today/.test(tsla.reason) && /after-hours \+1\.1%/.test(tsla.reason) && tsla.flags.green.some(f => /down 6\.0% today \(bounce setup\)/.test(f)) && tsla.after_streak.years === 2 && tsla.event_note === '⚠ Fed decision today 2:00 PM — wait for the reaction', `TSLA row: reason "${tsla.reason}", flags ${JSON.stringify(tsla.flags.green)}, event note`);

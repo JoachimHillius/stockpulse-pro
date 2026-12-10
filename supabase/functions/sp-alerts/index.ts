@@ -23,6 +23,7 @@
 //                  No live bid/ask (outside market hours) → the last good value is kept. Live + signals runs refresh first.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { addTier } from "../_shared/tier.ts";
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 const LEVELS: Record<string, number[]> = { large: [3, 6, 10], penny: [10, 20, 40] };
@@ -613,7 +614,7 @@ Deno.serve(async (req: Request) => {
 
     let pdfErr: string | null = null, pdfB64: string | null = null;
     if (livePdf) {   // last-hour running file: messages (max 5) then one PDF of the whole day so far
-      if (out.length && !body.dry) { await supa.from('telegram_outbox').insert(out.map(text => ({ text }))); await flush(supa); }
+      if (out.length && !body.dry) { await supa.from('telegram_outbox').insert(await Promise.all(out.map(async text => ({ text: await addTier(supa, text) })))); await flush(supa); }
       const P = livePdf.rows, np = P.filter((r: any) => r.tier === 'penny').length, nl = P.filter((r: any) => r.tier === 'large').length;
       const title = `Single Pattern - TODAY, forming now (live) - ${et.date} ${livePdf.clock} ET - check ${livePdf.runNo} of 7`;
       const pdf = makePdf(title, P, true);
@@ -629,7 +630,7 @@ Deno.serve(async (req: Request) => {
       const clock = `${hh > 12 ? hh - 12 : hh || 12}:${String(mm).padStart(2, '0')} ${hh >= 12 ? 'PM' : 'AM'} ET`;
       const syms = [...new Set(out.map(t => (t.match(/\$([A-Z][A-Z.\-]{0,6})/) || [])[1]).filter(Boolean))];
       const texts = many ? [...out.slice(0, 5), `📎 SINGLE PATTERN · ${out.length - 5} more alerts (${label}, ${clock}) — all ${out.length} are in the ${afterClose ? 'TOTAL list ' : ''}PDF below:\n${syms.slice(5).join(', ')}`] : out;
-      const { error } = await supa.from('telegram_outbox').insert(texts.map(text => ({ text })));
+      const { error } = await supa.from('telegram_outbox').insert(await Promise.all(texts.map(async text => ({ text: await addTier(supa, text) }))));
       if (error) throw new Error('outbox: ' + error.message);
       if (logKeys.length) await supa.from('sp_alert_log').upsert(logKeys.map(key => ({ key })), { onConflict: 'key', ignoreDuplicates: true });
       await flush(supa);

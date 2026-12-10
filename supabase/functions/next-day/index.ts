@@ -8,6 +8,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
 import { YAHOO_UA } from '../_shared/yahoo.ts';
+import { addTier } from '../_shared/tier.ts';
 import { afterStreak, backtest, buildRows, evaluateTos, eventNote, featureVector, fitBoth, lastTen, lightOf, parseThinkorswim, predictBoth, reasonOf, slotOf, streakOf, summarize, telegramText, TOS, unusualFlags, weekOfMonth, weekdayOf } from './rules.js';
 
 // the same 14 stocks as JR_MAG in index.html (a test keeps the two lists equal)
@@ -109,7 +110,7 @@ async function run(supa: any, owner: string, today: string, at: '4:20 PM' | 'ref
   await refreshTosModel(supa, owner, bars.TSLA).catch(e => console.error('[next-day] tos model', String(e).slice(0, 160)));
   const text = telegramText({ at, items, note });
   if (!text) return { status: 'all_orange', stocks: out.length };   // nothing to say
-  const { error: outboxError } = await supa.from('telegram_outbox').insert({ text });
+  const { error: outboxError } = await supa.from('telegram_outbox').insert({ text: await addTier(supa, text) });
   if (outboxError) { await supa.from('nextday_runs').update({ sent_420_at: null }).eq('user_id', owner).eq('d', today); throw new Error('outbox: ' + outboxError.message); }
   const sent = await fetch(url + '/functions/v1/telegram-outbox', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(30000) });
   await sent.body?.cancel();

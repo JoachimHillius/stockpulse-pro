@@ -344,7 +344,7 @@ export function telegramText({ at, items, note }) {
     return `${LIGHT_ICON[i.light]} ${i.symbol} ${pct}% ${green ? '↑' : '↓'}${i.etf ? ' ' + i.etf : ''} (${i.reason})`;
   });
   if (!lines.length) return null;
-  const out = [`Next day ${at} — ${lines[0]}`, ...lines.slice(1)];
+  const out = [`Next day ${at}`, ...lines];   // the title has its own line so each stock line can end with its tier square
   if (note) out.push(note);
   return out.join('\n');
 }

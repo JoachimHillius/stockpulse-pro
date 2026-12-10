@@ -117,3 +117,121 @@ revoke all on function public.trigger_next_day(jsonb) from public, anon, authent
 -- pg_cron runs in UTC: both daylight-saving hours are listed, the function only acts in the New York 4:20 PM window.
 -- A few tries, because the message is claimed first and goes out only once.
 select cron.schedule('next-day-420', '20,24,29 20,21 * * 1-5', $$select public.trigger_next_day()$$);
+
+
+-- ===================================================================================================================
+-- STEP 169: "next 3-5 days" meter, its Telegram signal, and the tier square on every Telegram message. Run in the same SQL Editor session.
+-- ===================================================================================================================
+
+-- 7) the meter of each stock and day (written by the outlook35 function; the pop-up only reads the newest row)
+create table if not exists public.outlook35 (
+  user_id uuid not null default public.sp_owner(),
+  symbol text not null,
+  d date not null,
+  slot text not null,                                -- '9:45 AM' or '3:45 PM' (the check that wrote it last)
+  light text not null check (light in ('green', 'orange', 'red')),
+  price numeric,
+  n int,                                             -- test cases behind the odds
+  up5 numeric, avg5 numeric, up3 numeric, avg3 numeric,
+  reach3 numeric, reach5 numeric,                    -- % of cases whose highest high in 3 days reached +3% / +5%
+  reach_usd numeric, exp_usd numeric,                -- median bounce reach and expected 5-day move, in $ at today's price
+  used jsonb, why text, checks jsonb,                -- signals behind the odds, "not enough data" text, the "Check:" list
+  facts jsonb, active jsonb, info jsonb,             -- header facts, active signals (counted or not), news info (not tested yet)
+  etf_long text, etf_inverse text,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, symbol, d)
+);
+alter table public.outlook35 enable row level security;
+drop policy if exists own_rows on public.outlook35;
+create policy own_rows on public.outlook35 for select to authenticated using (user_id = auth.uid());
+revoke all on public.outlook35 from public, anon;
+grant select on public.outlook35 to authenticated;
+grant all on public.outlook35 to service_role;
+
+-- 8) last light seen per stock (the Telegram message goes out when it CHANGES to green/red) and the once-per-day-per-direction claim
+create table if not exists public.outlook35_state (
+  user_id uuid not null default public.sp_owner(),
+  symbol text not null,
+  last_light text not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, symbol)
+);
+create table if not exists public.outlook35_runs (
+  user_id uuid not null default public.sp_owner(),
+  symbol text not null,
+  d date not null,
+  green_at timestamptz,
+  red_at timestamptz,
+  primary key (user_id, symbol, d)
+);
+alter table public.outlook35_state enable row level security;
+alter table public.outlook35_runs enable row level security;
+revoke all on public.outlook35_state, public.outlook35_runs from public, anon, authenticated;
+grant all on public.outlook35_state, public.outlook35_runs to service_role;
+
+-- 9) schedule: New York 9:45 AM and 3:45 PM. pg_cron runs in UTC, so both daylight-saving hours are listed; the function only acts inside the New York windows.
+create or replace function public.trigger_outlook35(p_body jsonb default '{}'::jsonb)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_key text := substring(pg_get_functiondef('public.trigger_price_sync_batch'::regproc) from 'Bearer ([A-Za-z0-9._-]+)');
+begin
+  return net.http_post(url := 'https://siwrhqcojoyxxwaxnopc.supabase.co/functions/v1/outlook35',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_key, 'apikey', v_key),
+    body := p_body, timeout_milliseconds := 120000);
+end $$;
+revoke all on function public.trigger_outlook35(jsonb) from public, anon, authenticated;
+select cron.schedule('outlook35-check', '45,49,54 13,14,19,20 * * 1-5', $$select public.trigger_outlook35()$$);
+
+-- 10) TIER SQUARE on every Telegram message: 🟦 MAG 7+ (sp_compare list 'mag7' = JR_MAG in the page), 🟫 large cap (price $10 or more, the app's own
+--     rule in sp_watch_universe / sp_live_candidates), small cap = nothing. These functions are the ONLY place the tier lists live.
+create or replace function public.tg_tier(p_symbol text)
+returns text language sql stable security definer set search_path = public as $fn$
+  select case
+    when exists (select 1 from public.sp_compare where list = 'mag7' and symbol = upper(p_symbol)) then '🟦'
+    when coalesce((select price from public.market_live where symbol = upper(p_symbol)),
+                  (select price from public.price_live where symbol = upper(p_symbol)),
+                  (select close from public.price_history where symbol = upper(p_symbol) order by trading_date desc limit 1), 0) >= 10 then '🟫'
+    else '' end
+$fn$;
+
+-- the ticker a line is about: its first word after emoji, numbering, HTML tags and "WATCH" (same rule as supabase/functions/_shared/tier.js)
+create or replace function public.tg_line_symbol(p_line text)
+returns text language sql immutable set search_path = public as $fn$
+  select case when s = any (array['STOP','WATCH','NEW','NEWS','TEST','CHECK','NEAR','ALERT','FOMC','CPI','FED','GDP','OMEN','ETF','SPX','XSP','NOW','ALL','FOR','IT','SO','BIG','TOP','LOW','HIGH']) then null else s end
+  from (select (regexp_match(regexp_replace(regexp_replace(p_line, '<[^>]*>', '', 'g'), '^[^A-Za-z$]*(WATCH\s+)?', ''),
+                             '^\$?([A-Z]{1,5}(?:\.[A-Z])?)(?=$|[\s—:+·,\-–])'))[1] as s) t
+$fn$;
+
+-- one symbol in the message: square at the end of its first line. Several symbols: at the end of each symbol's line. None: unchanged.
+create or replace function public.tg_add_tier(p_text text)
+returns text language plpgsql stable security definer set search_path = public as $fn$
+declare
+  v_lines text[]; v_syms text[]; v_first int; v_distinct int; v_square text; i int;
+begin
+  if p_text is null or p_text = '' then return p_text; end if;
+  v_lines := string_to_array(p_text, E'\n');
+  v_syms := array(select public.tg_line_symbol(l) from unnest(v_lines) with ordinality as t(l, n) order by n);
+  select count(distinct s), min(n) filter (where s is not null) into v_distinct, v_first from unnest(v_syms) with ordinality as t(s, n);
+  for i in 1..coalesce(array_length(v_lines, 1), 0) loop
+    if v_syms[i] is null or (v_distinct = 1 and i <> v_first) or v_lines[i] ~ '(🟦|🟫)\s*$' then continue; end if;
+    v_square := public.tg_tier(v_syms[i]);
+    if v_square <> '' then v_lines[i] := regexp_replace(v_lines[i], '\s+$', '') || '  ' || v_square; end if;
+  end loop;
+  return array_to_string(v_lines, E'\n');
+end $fn$;
+
+-- every row put into telegram_outbox (by any SQL function or edge function) passes through it; a failure never holds a message back
+create or replace function public.tg_outbox_tier()
+returns trigger language plpgsql security definer set search_path = public as $fn$
+begin
+  begin
+    new.text := public.tg_add_tier(new.text);
+  exception when others then
+    null;
+  end;
+  return new;
+end $fn$;
+drop trigger if exists tg_outbox_tier on public.telegram_outbox;
+create trigger tg_outbox_tier before insert on public.telegram_outbox for each row execute function public.tg_outbox_tier();
+
+revoke all on function public.tg_tier(text), public.tg_line_symbol(text), public.tg_add_tier(text), public.tg_outbox_tier() from public, anon, authenticated;
+grant execute on function public.tg_tier(text), public.tg_line_symbol(text), public.tg_add_tier(text) to service_role;

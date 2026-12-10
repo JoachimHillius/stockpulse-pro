@@ -1,4 +1,4 @@
-// STEP 168: the "Next day" section in the Single Pattern pop-up — meter, squares, streak, unusual chips, ETF names, thinkorswim upload. Made-up outlook rows, mocked Supabase, fixed clock.
+// STEP 168/169: the "Next day" section in the Single Pattern pop-up — meter, squares, streak, unusual chips, ETF names, thinkorswim upload. Made-up outlook rows, mocked Supabase, fixed clock.
 import { chromium, webkit, APP_FILE } from '../lib/harness.mjs';
 import { parseThinkorswim, summarize } from '../../supabase/functions/next-day/rules.js';
 import { UNUSUAL_CASES } from '../lib/unusual-cases.mjs';
@@ -24,6 +24,13 @@ const OUTLOOKS = { TSLA: outlook('TSLA', { event_note: '⚠ CPI tomorrow 8:30 AM
   MU: outlook('MU', { p_open: 0.3, p_close: 0.35, light_open: 'red', light_close: 'red', streak_dir: 'up', streak_n: 3, move_pct: 2, omen_chg: -35, reason: 'up 2.0% today' }),
   AAPL: outlook('AAPL', { p_open: 0.5, p_close: 0.5, light_open: 'orange', light_close: 'orange', streak_n: 0, streak_dir: null, move_pct: 0.2, omen_chg: null, after_streak: { samples: 0, upPct: null, years: 2 } }),
   AVGO: outlook('AVGO', { streak_n: 1, after_streak: { samples: 4, upPct: 75, years: 2 }, move_pct: -1, omen_chg: 0 }) };
+const FACTS = { rsi: 25, sector: 'XLY', sector1: -1.2, sector5: -3.4, spy1: -0.5, spy5: -2.5, qqq1: -0.8, qqq5: -3, vix: 27.3, vix5: 30, oil5: -6.1, d50: -5, d100: -8, d200: -12, candle: 'hammer' };
+const M35 = (symbol, o) => ({ symbol, d: '2026-12-09', slot: '9:45 AM', light: 'green', price: 350, n: 73, up5: 64.4, avg5: 2.3, up3: 60, avg3: 1.1, reach3: 70, reach5: 58, reach_usd: 22, exp_usd: 8.05, used: ['B_drop15', 'A_other_below200'], why: '', checks: [],
+  facts: FACTS, active: [{ name: 'B_drop15', label: 'Sharp drop over 15% in 6 days', counted: true }, { name: 'A_other_below200', label: 'Pullback (others, below 200-day)', counted: true }, { name: 'G_hammer', label: 'Hammer candle', counted: false }],
+  info: { news_count: 5, news_top: [{ headline: 'Tesla headline one', url: 'https://example.com/a' }, { headline: '<img src=x onerror=window.__xss=1>', url: 'javascript:window.__xss=1' }], sp_verdict: 'check', n_good: 1, n_bad: 3 }, ...o });
+const M35S = { TSLA: M35('TSLA', {}),
+  MU: M35('MU', { light: 'red', n: 60, up5: 40, avg5: -2, exp_usd: -9.4, reach5: 20, reach_usd: 6, checks: ['Oil +6% this week', 'SMH \u22123.1% in 5 days', 'below the 200-day', '3 negative headlines'], facts: { ...FACTS, oil5: 6.2, sector: 'SMH', sector5: -3.1, rsi: 55, candle: '' } }),
+  AAPL: M35('AAPL', { light: 'orange', n: 0, up5: null, avg5: null, exp_usd: null, reach_usd: null, reach5: null, used: [], why: 'no tested signal is active', checks: ['below the 100-day'], active: [], facts: { ...FACTS, rsi: 50, candle: '' } }) };
 const ETFS = { TSLA: { long_etf: 'TSLL', inverse_etf: 'TSLZ' }, MU: { long_etf: 'MUU', inverse_etf: 'MUD' }, AAPL: { long_etf: 'AAPU', inverse_etf: 'AAPD' } };
 const row = (exp, strike, cVol, cOi, pVol, pOi) => `,,50%,.01,.50,-.1,${cVol},${cOi},1,1,1,S,1.1,S,${exp},${strike},1,D,1.1,D,50%,.01,-.50,-.1,${pVol},${pOi},0,0,,`;
 const HEAD = ',,Impl Vol,Gamma,Delta,Theta,Volume,Open.Int,High,Low,BID,BX,ASK,AX,Exp,Strike,BID,BX,ASK,AX,Impl Vol,Gamma,Delta,Theta,Volume,Open.Int,High,Low,,';
@@ -42,6 +49,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
     if (p.includes('/functions/v1/')) return route.fulfill({ json: {} });
     if (p.endsWith('/rpc/sp_me')) return route.fulfill({ json: ME });
     const name = p.split('/').pop(), sym = (u.searchParams.get('symbol') || '').replace('eq.', ''), single = (route.request().headers().accept || '').includes('pgrst.object');
+    if (name === 'outlook35') return route.fulfill({ json: M35S[sym] ? [M35S[sym]] : [] });
     if (name === 'nextday_outlook') return route.fulfill({ json: OUTLOOKS[sym] ? [OUTLOOKS[sym]] : [] });
     if (name === 'nextday_etf') { if (m !== 'GET') { saves.push(JSON.parse(route.request().postData() || '[]')); return route.fulfill({ status: 201, json: [] }); } return route.fulfill(ETFS[sym] ? { json: single ? ETFS[sym] : [ETFS[sym]] } : single ? { status: 406, json: { code: 'PGRST116' } } : { json: [] }); }
     if (name === 'nextday_model') return route.fulfill({ json: single ? { tos_note: 'thinkorswim put/call: weight 0 (3/20 trading days of uploads)' } : [{ tos_note: 'thinkorswim put/call: weight 0 (3/20 trading days of uploads)' }] });
@@ -59,7 +67,15 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   await open('TSLA', { signal_date: '2026-12-09', ...rsiRows(25) }, 'good');
   let t = await text();
   ok(/66% up by tomorrow's open · 58% by the close/.test(t) && /↑ TSLL/.test(t), `${tag}: text "66% up by tomorrow's open · 58% by the close", ETF name TSLL (${t.slice(0, 120)})`);
-  ok(await page.evaluate(() => document.getElementById('nd-needle').dataset.pos === '66' && getComputedStyle(document.getElementById('nd-needle')).left !== '' && document.getElementById('nd-meter').style.background.includes('var(--red)') && /↓/.test(document.getElementById('hp-nextday').innerText) && /undecided/.test(document.getElementById('hp-nextday').innerText) && /↑/.test(document.getElementById('hp-nextday').innerText)), `${tag}: meter with ↓ / undecided / ↑ and the needle at 66%`);
+  ok(await page.evaluate(() => document.getElementById('nd-needle').dataset.pos === '64' && getComputedStyle(document.getElementById('nd-needle')).left !== '' && document.getElementById('nd-meter').style.background.includes('var(--red)') && /↓/.test(document.getElementById('hp-nextday').innerText) && /undecided/.test(document.getElementById('hp-nextday').innerText) && /↑/.test(document.getElementById('hp-nextday').innerText)), `${tag}: meter with ↓ / undecided / ↑ and the needle at the 3–5 day odds (64%)`);
+  ok(/64% up in 3–5 days \(n=73\)/.test(t) && /expected 5-day move: \+\$8\.05 \(\+2\.3%\)/.test(t) && /bounce reach: \+\$22 \(58% of cases reach \+5%\)/.test(t) && /NEXT 3–5 DAYS/.test(t) && /Based on: Sharp drop over 15% in 6 days \+ Pullback/.test(t), `${tag}: 🟢 3–5 day text: odds, n, expected move in $, bounce reach in $ (${t.slice(0, 200)})`);
+  ok(await page.locator('#nd35-check').count() === 0 && /Overnight \(not part of the meter\)/.test(t) && await page.evaluate(() => document.getElementById('nd-overnight').style.color === 'rgb(128, 144, 160)' && parseFloat(document.getElementById('nd-overnight').style.fontSize) <= 10.5), `${tag}: green → no Check list; the overnight odds are one small grey line`);
+  const facts = await page.evaluate(() => ({ text: document.getElementById('nd35-facts').innerText.replace(/\s+/g, ' '), colors: [...document.querySelectorAll('#nd35-facts .nd-fact')].map(x => x.dataset.c || '') }));
+  ok(/RSI 25 \| XLY -1\.2% today \/ -3\.4% in 5d \| SPY -0\.5% \/ -2\.5% · QQQ -0\.8% \/ -3\.0% \| VIX 27\.3 \(\+30% in 5d\) \| oil -6\.1% in 5d \| 50d below -5\.0% · 100d below -8\.0% · 200d below -12\.0% \| candle: hammer/.test(facts.text.replace(/−/g, '-')), `${tag}: one facts line (${facts.text.slice(0, 160)})`);
+  ok(JSON.stringify(facts.colors) === JSON.stringify(['green', 'red', 'red', 'red', 'green', 'red', 'green']), `${tag}: unusual values coloured (green bullish, red bearish): ${facts.colors.join(',')}`);
+  ok(/Also active, not counted \(not enough data\): Hammer candle/.test(t) && /Information only — not tested yet: 5 headlines/.test(t) && /news verdict: check \(1 good \/ 3 bad\)/.test(t), `${tag}: signals without enough data are listed apart; news is information only`);
+  const links = await page.evaluate(() => ({ hrefs: [...document.querySelectorAll('#nd35-info a')].map(a => a.getAttribute('href')), imgs: document.querySelectorAll('#nd35-info img').length, xss: window.__xss || 0, text: document.getElementById('nd35-info').innerText }));
+  ok(JSON.stringify(links.hrefs) === JSON.stringify(['https://example.com/a']) && links.imgs === 0 && !links.xss && /<img src=x/.test(links.text), `${tag}: only https links are clickable, headlines are shown as plain text`);
   const sq = await page.evaluate(() => [...document.querySelectorAll('#nd-squares .nd-sq')].map(x => x.classList.contains('up') ? 'U' : 'D').join(''));
   ok(sq === 'UUDUUDDDDD' && await page.textContent('#nd-streak') === '4↓', `${tag}: last 10 days as squares (${sq}) and the streak 4↓`);
   ok(/after a streak like this: next open up 61% of the time \(2 years, 23 cases\)/.test(await page.textContent('#nd-after')), `${tag}: after a streak like this …`);
@@ -69,15 +85,19 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   ok(/SINGLE PATTERN · TRADE/.test(await page.evaluate(() => document.getElementById('hover-popup').innerText)) && await page.evaluate(() => document.getElementById('hp-nextday').nextElementSibling.innerText.includes('SINGLE PATTERN')), `${tag}: the Single Pattern box is still there, right under Next day`);
   // red stock: MU 30% → ↓ MUD; RSI 75, flow −35, bad news
   await open('MU', rsiRows(75), 'bad'); t = await text();
-  ok(/30% up by tomorrow's open · 35% by the close/.test(t) && /↓ MUD/.test(t) && await page.evaluate(() => document.getElementById('nd-needle').dataset.pos) === '30' && await page.textContent('#nd-streak') === '3↑', `${tag}: 🔴 stock: needle at 30%, ↓ MUD, streak 3↑`);
+  ok(/30% up by tomorrow's open · 35% by the close/.test(t) && /↓ MUD/.test(t) && await page.evaluate(() => document.getElementById('nd-needle').dataset.pos) === '40' && await page.textContent('#nd-streak') === '3↑', `${tag}: 🔴 stock: needle at 40%, ↓ MUD, streak 3↑`);
+  const checkText = await page.textContent('#nd35-check');
+  ok(/^Check: Oil \+6% this week · SMH .3\.1% in 5 days · below the 200-day · 3 negative headlines$/.test(checkText.replace(/\s+/g, ' ').trim()) && await page.evaluate(() => [...document.querySelectorAll('#nd35-check span')].length === 4 && [...document.querySelectorAll('#nd35-check span')].every(x => x.style.color === 'var(--red)')), `${tag}: 🔴 shows the Check list (${checkText.replace(/\s+/g, ' ').trim().slice(0, 120)})`);
+  ok(/40% up in 3–5 days \(n=60\)/.test(t) && /expected 5-day move: −\$9\.40/.test(t), `${tag}: 🔴 odds 40% and the expected move in $`);
   const red = await page.evaluate(() => [...document.querySelectorAll('#nd-unusual .nd-flag')].map(x => x.dataset.c + ':' + x.textContent));
   ok(JSON.stringify(red) === JSON.stringify(['red:RSI 75 (over 70)', 'red:flow −35', 'red:bad news']), `${tag}: unusual (red): ${red.join(' | ')}`);
   ok(await page.locator('#nd-file').count() === 0, `${tag}: no thinkorswim upload control on other stocks`);
   // orange stock: no ETF name; no unusual line
   await open('AAPL'); t = await text();
   ok(/50% up by tomorrow's open/.test(t) && !/AAPU|AAPD/.test(t) && await page.locator('#nd-unusual').count() === 0 && await page.locator('#nd-after').count() === 0, `${tag}: 🟠 stock: no ETF name, nothing unusual, no streak line (${t.slice(0, 80)})`);
+  ok(/No tested signal is active right now/.test(t) && await page.locator('#nd35-check').count() === 1 && /Check: below the 100-day/.test(await page.textContent('#nd35-check')) && !/% up in 3–5 days/.test(t), `${tag}: 🟠 with no tested signal: no odds, but the Check list is there`);
   // covered stock without an outlook row yet / thin sample
-  await open('NVDA'); t = await text(); ok(/No outlook yet/.test(t), `${tag}: a covered stock with no outlook row yet says so`);
+  await open('NVDA'); t = await text(); ok(/No 3–5 day meter yet/.test(t), `${tag}: a covered stock with no meter row yet says so`);
   await open('AVGO'); ok(/not enough past cases \(4\)/.test(await page.textContent('#nd-after')), `${tag}: fewer than 10 past cases → "not enough past cases"`);
   // other tickers
   await open('XYZ', rsiRows(20), 'good'); t = await text();

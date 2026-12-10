@@ -15,6 +15,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isUsTradingDay } from "../_shared/market-days.ts";
+import { addTier } from "../_shared/tier.ts";
 import { findSetups, toBars, sessionOf, etDateOf, msgForming, msgTrigger, type Bar, type Setup } from "../_shared/abcd.ts";
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
@@ -105,7 +106,7 @@ Deno.serve(async (req: Request) => {
       const id = up[0].id; if (muted.has(sym)) continue;
       const claim = async (col: 'c_alerted_at' | 'd_alerted_at', text: string) => {
         const { data: ok } = await supa.from('abcd_setups').update({ [col]: new Date().toISOString() }).eq('id', id).is(col, null).select('id');
-        if (ok && ok.length) { await supa.from('telegram_outbox').insert(test ? { text, parse_mode: 'HTML', status: 'test' } : { text, parse_mode: 'HTML' }); sent++; }
+        if (ok && ok.length) { const tiered = await addTier(supa, text); await supa.from('telegram_outbox').insert(test ? { text: tiered, parse_mode: 'HTML', status: 'test' } : { text: tiered, parse_mode: 'HTML' }); sent++; }
       };
       if (!up[0].c_alerted_at && (test || now - c.doneT <= FRESH_SECONDS)) await claim('c_alerted_at', msgForming(sym, s));
       if (s.d && !up[0].d_alerted_at && (test || now - s.d.t <= FRESH_SECONDS)) await claim('d_alerted_at', msgTrigger(sym, s));
