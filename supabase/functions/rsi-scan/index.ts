@@ -1,6 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { addTier } from "../_shared/tier.ts";
+import { loadMag7 } from "../_shared/mag7.js";
+import { guard, serverHeaders } from '../_shared/guard.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -275,7 +277,10 @@ async function buildUniverse(supa: any): Promise<{ symbols: string[], extras: Ma
   for (const r of await pagedRead(supa, 'scanner_watchlist', 'symbol, sector', 'id')) touch(r.symbol, 'scanner', r.sector);
   for (const r of await pagedRead(supa, 'scanner_alerts', 'symbol', 'id')) touch(r.symbol, 'alerts', null);
   for (const r of await pagedRead(supa, 'swing_watchlist', 'symbol, sector', 'id')) touch(r.symbol, 'momentum', r.sector);
-  return { symbols: [...new Set([...base, ...extras.keys()])].sort(), extras };
+  // STEP 179: MAG 7+ is always scanned, whatever the watchlist says. Added after "extras" so rsi_universe is unchanged.
+  let mag: string[] = [];
+  try { mag = await loadMag7(supa); } catch (e) { console.error('[rsi-scan]', String(e).slice(0, 120)); }
+  return { symbols: [...new Set([...base, ...extras.keys(), ...mag])].sort(), extras };
 }
 
 async function finnhubSector(symbol: string, token: string): Promise<{ sector: string | null, rateLimited: boolean, ok: boolean }> {
@@ -682,7 +687,7 @@ async function attachOptionsData(supa: any, rows: any[], previous: Map<string, a
 async function handOff(payload: unknown): Promise<void> {
   const controller = new AbortController();
   const request = fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/rsi-scan`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: serverHeaders(),
     body: JSON.stringify(payload), signal: controller.signal,
   }).catch((e) => { if (e?.name !== 'AbortError') console.error('[rsi-scan] handoff failed', String(e).slice(0, 80)); });
   await Promise.race([request, sleep(HANDOFF_WAIT_MS)]);
@@ -706,7 +711,7 @@ function sanitizeCrossings(raw: unknown): Crossing[] {
   return out;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -795,4 +800,4 @@ Deno.serve(async (req: Request) => {
     console.error('[rsi-scan]', String(e).slice(0, 200));
     return json({ error: String(e) }, 500);
   }
-});
+}));

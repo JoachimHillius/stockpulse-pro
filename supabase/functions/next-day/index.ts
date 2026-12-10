@@ -9,10 +9,11 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
 import { YAHOO_UA } from '../_shared/yahoo.ts';
 import { addTier } from '../_shared/tier.ts';
+import { loadMag7 } from '../_shared/mag7.js';
 import { afterStreak, backtest, buildRows, evaluateTos, eventNote, featureVector, fitBoth, lastTen, lightOf, parseThinkorswim, predictBoth, reasonOf, slotOf, streakOf, summarize, telegramText, TOS, unusualFlags, weekOfMonth, weekdayOf } from './rules.js';
+import { guard } from '../_shared/guard.ts';
 
-// the same 14 stocks as JR_MAG in index.html (a test keeps the two lists equal)
-const SYMBOLS = ['TSLA', 'META', 'MSFT', 'AMZN', 'AAPL', 'GOOGL', 'NVDA', 'MU', 'AMD', 'AVGO', 'SNDK', 'TSM', 'SPCX', 'ANT'];
+let SYMBOLS: string[] = [];   // the MAG 7+ list, read from the database on every request (_shared/mag7.js)
 const UPLOAD_SYMBOLS = ['TSLA'];   // thinkorswim uploads: TSLA only for now
 const TRAIN_YEARS = 5;
 const etTimeFormat = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -145,13 +146,14 @@ async function backtestReport(supa: any, today: string) {
   return { status: 'ok', testFrom: dayMinus(today, 365), report: backtest(rows, dayMinus(today, 365)).report };
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}));
     const url = Deno.env.get('SUPABASE_URL')!, key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supa = createClient(url, key);
     const { data: owner, error: ownerError } = await supa.rpc('sp_owner');
     if (ownerError || !owner) throw new Error('no owner');
+    SYMBOLS = await loadMag7(supa);
     const today = etToday(), hm = etHm(Date.now());
 
     if (body.mode === 'upload' || body.mode === 'refresh') {   // the signed-in user's own token (the page calls these)
@@ -184,4 +186,4 @@ Deno.serve(async (req: Request) => {
     console.error('[next-day]', String(e).slice(0, 300));
     return Response.json({ status: 'error', error: String(e).slice(0, 200) }, { status: 500 });
   }
-});
+}, { admin: true }));

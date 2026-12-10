@@ -43,12 +43,12 @@ DB.tables.symbol_float_hist = [
 DB.tables.price_live = [{ symbol: 'UPP', price: 0.8 }, { symbol: 'DWN', price: 6 }, { symbol: 'FLT', price: 3 }, { symbol: 'BIG', price: 250 }, { symbol: 'NEW', price: 2 }];
 DB.tables.sp_dilution = [{ symbol: 'UPP', items: FILINGS }];
 await import('../../supabase/functions/float-sync/index.ts');
-const first = await (await handler(new Request('http://stub.invalid', { method: 'POST' }))).json();
+const first = await (await handler(new Request('http://stub.invalid', { method: 'POST', headers: { 'x-cron-secret': 'x' } }))).json();
 const sentTexts = () => (DB.tables.telegram_outbox || []).map(r => r.text);
 ok(first.alerts === 2 && outboxCalls === 1 && sentTexts().length === 2, `function: 2 alerts queued and Telegram kicked once (${JSON.stringify(first)})`);
 ok(sentTexts().some(t => t.startsWith('⚠ UPP shares out 1.7M → 31.0M') && t.includes('last offering 424B5 12/1')) && sentTexts().some(t => t.startsWith('🔥 DWN float 12.0M → 3.0M')), 'function: up and down texts, with the filing');
 ok(!sentTexts().some(t => /FLT|BIG|NEW/.test(t)), 'function: nothing for under 25%, a $250 stock, or a first-ever row');
-const second = await (await handler(new Request('http://stub.invalid', { method: 'POST' }))).json();
+const second = await (await handler(new Request('http://stub.invalid', { method: 'POST', headers: { 'x-cron-secret': 'x' } }))).json();
 ok(second.alerts === 0 && sentTexts().length === 2 && outboxCalls === 1, 'function: each change is alerted once only');
 ok(DB.tables.symbol_float_hist.every(r => r.checked_at), 'function: every change is marked as checked');
 globalThis.fetch = realFetch;

@@ -8,7 +8,6 @@
 //  Body (all optional): { force: true }  run outside 4–8 PM / on a non-trading day (tests)
 //                       { symbols: ["JEM"] }  skip the candidate list
 //                       { dry: true }  detect and build the texts, write and send NOTHING — returns them in the answer
-//                       { bars: { "JEM": [{t,o,h,l,c,v}, …1-minute bars] } }  use these bars instead of Yahoo (replay tests; with dry or force)
 //                       { max: 150 }  how many candidates
 //                       { test: true }  store the rows but give every outbox row status 'test' (the Telegram flush skips them) and ignore the 20-minute freshness rule — for tests
 //                       { date: "2026-12-01" }  use that New York session date instead of today (replay)
@@ -17,6 +16,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isUsTradingDay } from "../_shared/market-days.ts";
 import { addTier } from "../_shared/tier.ts";
 import { findSetups, toBars, sessionOf, etDateOf, msgForming, msgTrigger, type Bar, type Setup } from "../_shared/abcd.ts";
+import { guard } from '../_shared/guard.ts';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 const CHUNK = 15;                // stocks per worker: a run over ~60 stocks in ONE worker hit the platform's CPU limit (546), so a long list is split and each part is sent to this same function
@@ -47,7 +47,7 @@ async function flush() {   // same as fast-scan: the key comes from the function
   try { const r = await fetch(Deno.env.get('SUPABASE_URL')! + '/functions/v1/telegram-outbox', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(30_000) }); await r.text(); } catch (_) { /**/ }
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}));
     const t0 = Date.now(), et = etParts(), dry = !!body.dry, test = !!body.test, now = Date.now() / 1000;
@@ -57,15 +57,14 @@ Deno.serve(async (req: Request) => {
     const supa = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 
     let syms: string[] = Array.isArray(body.symbols) ? body.symbols.map((x: any) => String(x).toUpperCase()).filter((x: string) => /^[A-Z][A-Z.\-]{0,6}$/.test(x)).slice(0, 200) : [];
-    if (!syms.length && !body.bars) {
+    if (!syms.length) {
       const { data, error } = await supa.rpc('abcd_candidates', { p_n: Math.min(Number(body.max) || 150, 200) });
       if (error) throw new Error('abcd_candidates: ' + error.message);
       syms = (data || []).map((r: any) => r.symbol);
     }
-    if (body.bars) syms = Object.keys(body.bars);
 
     // ---- a long list: one call per chunk of 30 (in parallel), then merge the answers
-    if (!body.bars && syms.length > CHUNK) {
+    if (syms.length > CHUNK) {
       const url = Deno.env.get('SUPABASE_URL')! + '/functions/v1/abcd-scan', key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
       const parts: string[][] = []; for (let k = 0; k < syms.length; k += CHUNK) parts.push(syms.slice(k, k + CHUNK));
       const outs = await Promise.all(parts.map(async (part) => {
@@ -82,8 +81,7 @@ Deno.serve(async (req: Request) => {
     const found: { sym: string; s: Setup }[] = []; let fetched = 0, noBars = 0, i = 0;
     await Promise.all(Array.from({ length: 6 }, async () => { while (i < syms.length) {
       const sym = syms[i++];
-      let bars: Bar[] = body.bars ? body.bars[sym] : await yahooBars(sym);
-      if (!body.bars) bars = bars.filter(b => etDateOf(b.t) === et.date);   // today's session only
+      const bars: Bar[] = (await yahooBars(sym)).filter(b => etDateOf(b.t) === et.date);   // today's session only; bars are never taken from the request
       if (bars.length < 20) { noBars++; continue; }
       fetched++;
       for (const tf of [5, 1] as const) for (const s of findSetups(toBars(bars, tf), tf)) if (s.c) found.push({ sym, s });
@@ -116,4 +114,4 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     return Response.json({ error: String(e).slice(0, 200) }, { status: 500 });
   }
-});
+}));

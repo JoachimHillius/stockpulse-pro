@@ -5,8 +5,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { backfillProgress, backfillRun, enrollRun, seedBackfill } from "./rules.js";
+import { guard } from '../_shared/guard.ts';
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}));
     const supa = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -23,4 +24,4 @@ Deno.serve(async (req: Request) => {
     console.error('[coverage-sync]', String(e).slice(0, 200));
     return Response.json({ error: String(e).slice(0, 200) }, { status: 500 });
   }
-});
+}));

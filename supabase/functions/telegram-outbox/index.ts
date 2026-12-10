@@ -1,9 +1,10 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { guard } from '../_shared/guard.ts';
 
 // Sends unsent rows from public.telegram_outbox to the configured chat (up to 25 per call, oldest first).
 // The request body is ignored: only text already stored in the outbox (RLS-locked) can be sent.
 // Optional per row: reply_markup (buttons, e.g. the RUNNER alert's Add to Watchlist / Ignore today) and parse_mode ('HTML' for bold / quote box).
-Deno.serve(async () => {
+Deno.serve(guard(async () => {
   const token = Deno.env.get('TELEGRAM_BOT_TOKEN');
   const chatId = Deno.env.get('TELEGRAM_CHAT_ID');
   if (!token || !chatId) return Response.json({ status: 'skipped_no_secrets' });
@@ -39,4 +40,4 @@ Deno.serve(async () => {
     results.push({ id: r.id, status });
   }
   return Response.json({ results });
-});
+}));

@@ -1,5 +1,6 @@
 // chart-data: intraday candles for the StockPulse chart (1-min to 1-hour), from Yahoo Finance, incl. pre-market and after-hours.
 // Daily / weekly / monthly charts read public.price_history directly; this function only serves the short timeframes.
+import { guard } from '../_shared/guard.ts';
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -9,7 +10,7 @@ const CORS = {
 const IV: Record<string, [string, string]> = { '1m': ['1m', '7d'], '5m': ['5m', '60d'], '15m': ['15m', '60d'], '30m': ['30m', '60d'], '1h': ['60m', '730d'] };
 const SYM = /^[A-Z^][A-Z0-9.\-]{0,9}$/;
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
   try {
@@ -32,4 +33,4 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     return json({ error: String(e).slice(0, 160), candles: [] }, 500);
   }
-});
+}, { admin: true }));

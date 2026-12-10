@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isUsTradingDay, etDateOfTimestamp } from "../_shared/market-days.ts";
 import { expectedSession } from "../_shared/sync-today.ts";
+import { guard } from '../_shared/guard.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -255,7 +256,7 @@ async function watchlistFirst(supa: any, tickers: string[]): Promise<string[]> {
   }
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   try {
@@ -458,4 +459,4 @@ Deno.serve(async (req: Request) => {
       status:500, headers: { ...corsHeaders, 'Content-Type':'application/json' }
     });
   }
-});
+}, { admin: true }));

@@ -1,6 +1,7 @@
 // ticker-info: a short company description (and sector / industry / website) for one ticker, looked up once and kept in public.ticker_info.
 // Source: Yahoo Finance company profile (assetProfile); backup: Nasdaq company profile. The app reads it through rpc ticker_brief.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { guard } from '../_shared/guard.ts';
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -50,7 +51,7 @@ async function companyNews(sym: string) {
   return a.filter((n: any) => n.headline).sort((x: any, y: any) => y.datetime - x.datetime).slice(0, 3)
     .map((n: any) => ({ headline: String(n.headline).slice(0, 220), source: n.source || null, url: n.url || null, published_at: new Date(n.datetime * 1000).toISOString() }));
 }
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
   try {
@@ -76,4 +77,4 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     return json({ error: String((e as Error).message || e).slice(0, 200) }, 500);
   }
-});
+}, { admin: true }));

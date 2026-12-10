@@ -19,6 +19,7 @@ export const CASES = [
   { name: 'trailing spaces', text: '⚡ TSLA +10%   \nline 2', want: '⚡ TSLA +10%  🟦\nline 2' },
   { name: 'lowercase word is not a ticker', text: 'Fed holds rates', want: 'Fed holds rates' },
   { name: 'stoplist word', text: 'NEW high alert', want: 'NEW high alert' },
+  { name: 'premarket prefix: the ticker after it', text: '🌅 PRE 4:05 — 🟢 NVDA ↑ next 3–5 days · premarket estimate\nBull: NVDL $1', want: '🌅 PRE 4:05 — 🟢 NVDA ↑ next 3–5 days · premarket estimate  🟦\nBull: NVDL $1' },
 ];
 
 // STEP 172: the 🟫 rule. 🟫 = now $10+ OR (a close of $10+ in the last 252 trading days AND now $3+ AND that high <= 5x the current price); 🟦 (MAG 7+) first.

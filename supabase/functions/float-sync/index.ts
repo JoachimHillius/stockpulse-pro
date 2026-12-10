@@ -9,6 +9,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { alertText, inUniverse } from "./rules.js";
 import { addTier } from "../_shared/tier.ts";
+import { guard } from '../_shared/guard.ts';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 
@@ -70,7 +71,7 @@ async function sendChangeAlerts(supa: any): Promise<number> {
   return queued;
 }
 
-Deno.serve(async (_req: Request) => {
+Deno.serve(guard(async (_req: Request) => {
   try {
     const supa = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
     const { data: list, error } = await supa.rpc('float_sync_list', { p_n: 60 });
@@ -108,4 +109,4 @@ Deno.serve(async (_req: Request) => {
   } catch (e) {
     return Response.json({ error: String(e) }, { status: 500 });
   }
-});
+}));

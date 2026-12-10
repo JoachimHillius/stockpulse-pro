@@ -8,6 +8,7 @@
 // Writes public.sp_news. Each run handles the stocks checked longest ago (up to MAX_PER_RUN).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { guard } from '../_shared/guard.ts';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 const WINDOW_MS = 5 * 86400_000;
@@ -71,7 +72,7 @@ async function yahooNews(sym: string): Promise<any[] | null> {
   } catch (_) { return null; }
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   const started = Date.now();
   try {
     const body = await req.json().catch(() => ({}));
@@ -112,4 +113,4 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     return Response.json({ error: String(e) }, { status: 500 });
   }
-});
+}));

@@ -1314,6 +1314,7 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
       style="background:#00d4ff18;border:1px solid #00d4ff55;color:#00d4ff;font-size:11px;padding:5px 12px;border-radius:5px;cursor:pointer;font-family:var(--font);font-weight:700;letter-spacing:0.3px;">+ Add Ticker</button>
     <button class="btn btn-sm" onclick="showMarketMap()" style="padding:5px 12px;background:transparent;border:1px solid rgba(0,212,255,0.4);border-radius:4px;font-family:var(--font);font-size:11px;color:#00d4ff;cursor:pointer;" title="Market Map">⊞ Map</button>
   </div>
+  <div id="sc-mag7"></div>
   <div id="sc-body" style="overflow-x:auto;">
     <div style="color:#6080a0;font-size:12px;padding:20px;text-align:center;">Loading…</div>
   </div>
@@ -8117,6 +8118,13 @@ const PRICE_SYNC_URL='https://siwrhqcojoyxxwaxnopc.supabase.co/functions/v1/sync
 const PRICE_SYNC_ANON_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNpd3JocWNvam95eHh3YXhub3BjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2MjEwMDUsImV4cCI6MjA5NDE5NzAwNX0._Dp0woo3iIcCCN5yQGgIGbBHZW8evf5MLUqIaudVlaU';
 let _priceSyncRunning=false;
 
+// The price sync does not accept the public key alone, so send the signed-in user's own token.
+async function priceSyncHeaders(){
+  const supa=await getSupabaseAsync();
+  const session=supa?(await supa.auth.getSession()).data?.session:null;
+  return {'Content-Type':'application/json','Authorization':'Bearer '+(session?.access_token||PRICE_SYNC_ANON_KEY),'apikey':PRICE_SYNC_ANON_KEY};
+}
+
 async function startPriceSync(forceRefresh){
   if(_priceSyncRunning){console.warn('[PriceSync] Already running');return;}
   _priceSyncRunning=true;
@@ -8142,7 +8150,7 @@ async function startPriceSync(forceRefresh){
     while(true){
       const r=await fetch(PRICE_SYNC_URL,{
         method:'POST',
-        headers:{'Content-Type':'application/json','Authorization':'Bearer '+PRICE_SYNC_ANON_KEY,'apikey':PRICE_SYNC_ANON_KEY},
+        headers:await priceSyncHeaders(),
         body:JSON.stringify({
           max_batch:30,
           force_refresh:!!forceRefresh,
@@ -13221,7 +13229,80 @@ async function _scFetchLivePrices(syms, pageKey) {
   if (pageKey) showRefreshProgress(pageKey, syms.length, syms.length, { unavailable, complete: true });
 }
 
+// ══ STEP 178: the MAG 7+ line at the top of the Scanners page — the newest 3–5 day check (outlook35), each stock's colour and today's %.
+const SC_MAG7_SLOTS = [{ name: '4:05 AM', at: 245 }, { name: '9:45 AM', at: 585 }, { name: '3:45 PM', at: 945 }];   // minutes after midnight New York
+// NYSE trading days. Same rules as supabase/functions/_shared/market-days.ts (a test compares the two day by day).
+function _scTradingDay(day) {
+  const [y, mo, dd] = day.split('-').map(Number), wd = new Date(Date.UTC(y, mo - 1, dd)).getUTCDay();
+  if (wd === 0 || wd === 6 || day === '2025-01-09') return false;
+  const iso = t => t.toISOString().slice(0, 10), at = (m, d) => new Date(Date.UTC(y, m - 1, d));
+  const nth = (m, weekday, n) => at(m, 1 + ((weekday - at(m, 1).getUTCDay() + 7) % 7) + (n - 1) * 7);
+  const observed = (m, d) => { const w = at(m, d).getUTCDay(); return at(m, d + (w === 6 ? -1 : w === 0 ? 1 : 0)); };
+  const lastMonday = at(6, 0); lastMonday.setUTCDate(lastMonday.getUTCDate() - ((lastMonday.getUTCDay() + 6) % 7));   // last Monday of May
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7, n = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114;
+  const holidays = [nth(1, 1, 3), nth(2, 1, 3), at(Math.floor(n / 31), (n % 31) + 1 - 2), lastMonday, observed(7, 4), nth(9, 1, 1), nth(11, 4, 4), observed(12, 25)];
+  if (y >= 2022) holidays.push(observed(6, 19));
+  if (at(1, 1).getUTCDay() !== 6) holidays.push(observed(1, 1));
+  return !holidays.some(t => iso(t) === day);
+}
+function _scEtNow() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
+}
+// STEP 179: how many of the MAG 7+ are down / up right now — the same rule as mag7_breadth() in the database (which sends the alert):
+// premarket % before 9:30, day % after, quotes of the last 15 minutes, 4:00 AM–4:00 PM on trading days. null = nothing to show.
+function _scBreadth(quotes, now) {
+  if (!_scTradingDay(now.day) || now.min < 240 || now.min > 962) return null;
+  const pre = now.min < 570;
+  const pctOf = q => {
+    if (!q || !(Date.now() - Date.parse(q.updated_at) < 15 * 60000)) return null;
+    const live = pre ? q.market_state === 'PRE' : q.quote_date === now.day && !['PRE', 'PREPRE'].includes(q.market_state);
+    const raw = pre ? q.ext_change_pct : q.change_pct;
+    return live && raw != null ? Number(raw) : null;
+  };
+  const pcts = JR_MAG.map(sym => pctOf(quotes[sym])).filter(x => x != null), qqq = pctOf(quotes.QQQ);
+  if (!pcts.length) return null;
+  const down = pcts.filter(x => x < 0).length, up = pcts.filter(x => x > 0).length;
+  const direction = down >= 9 && qqq != null && qqq <= -0.75 ? 'drop' : up >= 9 && qqq != null && qqq >= 0.75 ? 'rally' : '';
+  const side = direction === 'drop' || (!direction && down >= up) ? `${down} of ${JR_MAG.length} down` : `${up} of ${JR_MAG.length} up`;
+  return { direction, text: side + (qqq == null ? '' : ` · QQQ ${qqq < 0 ? '−' : '+'}${Math.abs(qqq).toFixed(1)}%`) };
+}
+function _scMag7Html(rows, quotes) {
+  const now = _scEtNow(), rank = name => SC_MAG7_SLOTS.findIndex(x => x.name === name);
+  const newest = [...rows].sort((a, b) => String(b.d).localeCompare(String(a.d)) || rank(b.slot) - rank(a.slot))[0] || null;
+  // a slot counts as missed once its 15-minute window is over and nothing from it (or later) is stored
+  const due = _scTradingDay(now.day) ? SC_MAG7_SLOTS.filter(x => now.min >= x.at + 15).pop() : null;
+  const missed = !!due && (!newest || String(newest.d) < now.day || (String(newest.d) === now.day && rank(newest.slot) < rank(due.name)));
+  const md = d => { const [, m, dd] = String(d).slice(0, 10).split('-').map(Number); return `${m}/${dd}`; };
+  const when = newest ? `${String(newest.d) === now.day ? '' : md(newest.d) + ' '}${newest.slot} ET${newest.slot === '4:05 AM' ? ' (premarket estimate)' : ''}` : '';
+  const head = missed ? `MAG 7+ · ${newest ? `last scan ${md(newest.d)} ${newest.slot} ET` : 'no scan yet'} — missed ${due.name}` : `MAG 7+ · ${newest ? 'scanned ' + when : 'no scan yet'}`;
+  const light = Object.fromEntries(rows.filter(r => newest && r.d === newest.d && r.slot === newest.slot).map(r => [r.symbol, r.light]));
+  const chips = JR_MAG.map(sym => {
+    const q = quotes[sym], pre = now.min < 570 && q && q.market_state === 'PRE' && q.ext_change_pct != null;
+    const raw = pre ? q.ext_change_pct : q && q.change_pct, pct = raw == null ? null : Number(raw);
+    const dot = ND_ICON[light[sym]] || '<span class="sc-nodot" title="no meter" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#6a7a8a;"></span>';
+    return `<button type="button" class="sc-mag7-sym" data-sym="${sym}" data-light="${ND_ICON[light[sym]] ? light[sym] : 'none'}" onclick="openSymPattern('${sym}')" style="background:none;border:1px solid var(--border2);border-radius:5px;padding:3px 7px;cursor:pointer;font-family:var(--font);font-size:11px;color:var(--text);">${dot} <b>${sym}</b> <span style="color:${pct == null ? '#8090a0' : pct >= 0 ? 'var(--green)' : 'var(--red)'};">${pct == null ? '—' : `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%`}</span></button>`;
+  }).join('');
+  const breadth = _scBreadth(quotes, now);
+  const breadthHtml = breadth ? `<span id="sc-mag7-breadth" data-direction="${breadth.direction || 'none'}" style="font-size:11px;font-weight:700;color:${breadth.direction === 'drop' ? 'var(--red)' : breadth.direction === 'rally' ? 'var(--green)' : '#8090a0'};">${_spEsc(breadth.text)}</span>` : '';
+  return `<div id="sc-mag7-line" data-missed="${missed ? 1 : 0}" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px;"><span id="sc-mag7-head" style="font-size:11px;font-weight:700;color:${missed ? 'var(--amber)' : 'var(--cyan)'};">${_spEsc(head)}</span>${breadthHtml}${chips}</div>`;
+}
+async function scMag7Load() {
+  const box = document.getElementById('sc-mag7'); if (!box) return;
+  try {
+    const supa = await getSupabaseAsync(); if (!supa) return;
+    const [scan, live] = await Promise.all([
+      supa.from('outlook35').select('symbol,d,slot,light').order('d', { ascending: false }).limit(40),
+      supa.from('price_live').select('symbol,change_pct,ext_change_pct,market_state,quote_date,updated_at').in('symbol', [...JR_MAG, 'QQQ']),
+    ]);
+    if (scan.error) throw scan.error;   // never show "missed" just because the read failed
+    box.innerHTML = _scMag7Html(scan.data || [], Object.fromEntries((live.error ? [] : live.data || []).map(q => [q.symbol, q])));
+  } catch (e) { console.warn('[MAG 7+ line]', e.message || e); box.innerHTML = '<div style="font-size:11px;color:#8090a0;margin-bottom:10px;">MAG 7+ · could not load the last scan</div>'; }
+}
+
 async function refreshScanners() {
+  scMag7Load();
   await loadScannerData();
   const syms = [...new Set(_scannerData.map(r => r.symbol).filter(Boolean))];
   // Step B: register new symbols so cron builds price history for them
@@ -13254,6 +13335,7 @@ async function refreshScanners() {
 
 async function initScanners() {
   renderScanners(); // show loading state
+  scMag7Load();
   await loadScannerData();
   renderScanners();
   const syms = [...new Set(_scannerData.map(r => r.symbol).filter(Boolean))];
@@ -17356,7 +17438,7 @@ function _spPopPanel(sym) {
 // ══ STEP 168: "Next day" at the top of the Single Pattern pop-up — the 14 JR_MAG stocks (others: "not covered yet").
 // The server (supabase/functions/next-day) works out one pooled outlook per stock at 4:20 PM ET and after each OMEN upload; this only draws it.
 const ND = { cache: {}, status: '' };
-const ND_ICON = { green: '🟢', orange: '🟠', red: '🔴' };
+const ND_ICON = { green: '🟢', blue: '🔵', yellow: '🟡', orange: '🟠', red: '🔴' };
 const _ndSigned = (v, d = 1) => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d);
 // "What's unusual" — the only things coloured here. A copy of unusualFlags() in supabase/functions/next-day/rules.js (a test runs both on the same cases).
 function _ndUnusual({ rsi = null, streakDir = null, streakN = 0, omenChg = null, move = null, newsVerdict = null } = {}) {
@@ -17396,7 +17478,9 @@ async function _ndLoad(sym, r) {
       sym === 'TSLA' ? supa.from('nextday_uploads').select('id,d,slot,uploaded_at,file_time,last,summary').eq('symbol', 'TSLA').order('uploaded_at', { ascending: false }).limit(1) : Promise.resolve({ data: [] }),
       supa.from('outlook35').select('*').eq('symbol', sym).order('d', { ascending: false }).limit(1),
     ]);
-    ND.cache[sym] = { m: m35.error ? null : (m35.data || [])[0] || null, o: o.error ? null : (o.data || [])[0] || null, etf: etf.error ? null : etf.data, model: model.error ? null : model.data, upload: up.error ? null : (up.data || [])[0] || null, r };
+    const names = etf.error || !etf.data ? [] : [etf.data.long_etf, etf.data.inverse_etf].filter(Boolean);
+    const live = names.length ? await supa.from('price_live').select('symbol,price,ext_price,ext_change_pct,market_state').in('symbol', names) : { data: [] };
+    ND.cache[sym] = { quotes: Object.fromEntries((live.error ? [] : live.data || []).map(q => [q.symbol, q])), m: m35.error ? null : (m35.data || [])[0] || null, o: o.error ? null : (o.data || [])[0] || null, etf: etf.error ? null : etf.data, model: model.error ? null : model.data, upload: up.error ? null : (up.data || [])[0] || null, r };
   } catch (e) { console.warn('[next day]', e); ND.cache[sym] = { m: null, o: null, etf: null, model: null, upload: null, r }; }
   _ndRender(sym);
 }
@@ -17407,7 +17491,8 @@ function _ndUploadLine(u) {
   return `<span style="color:#8090a0;">${md(u.d)} ${_spEsc(u.slot)}:</span> put/call volume <b>${pc == null ? '—' : Number(pc).toFixed(2)}</b> <span style="color:#8090a0;">(without options expiring that day)</span>${nx ? ` · max pain <b>${nx.maxPain ?? '—'}</b> (${md(nx.exp)})${nx.bigCall ? ` · biggest call strike <b>${nx.bigCall.strike}</b> (${n0(nx.bigCall.vol)})` : ''}${nx.bigPut ? ` · biggest put strike <b>${nx.bigPut.strike}</b> (${n0(nx.bigPut.vol)})` : ''}` : ''}`;
 }
 // ══ STEP 169: the "next 3-5 days" meter. The server (supabase/functions/outlook35) tests the signals on 2018-2023 and 2024-today and writes one row per stock;
-// this only draws it. Cut-offs match lightOfStats() in outlook35/rules.js: green 62%+ (and +1.5% average), red 42% or less (or −1.0% average).
+// this only draws it. Cut-offs match lightOfStats() in outlook35/rules.js (odds of being up in 5 days; averages count too):
+// 🟢 62%+ (and +1.5%) · 🔵 57%+ (and above 0) · 🟡 in between, or not enough data · 🟠 48% or less (or below 0) · 🔴 42% or less (or −1.0%).
 const _nd35Color = {
   rsi: v => v == null ? '' : v < 30 ? 'green' : v > 70 ? 'red' : '',
   move5: v => v == null ? '' : v <= -3 ? 'red' : v >= 3 ? 'green' : '',
@@ -17439,7 +17524,26 @@ function _nd35Facts(f) {
   ];
   return `<div id="nd35-facts" style="font-size:11px;margin-top:6px;line-height:1.6;">${bits.join('<span style="color:#8090a0;"> | </span>')}</div>`;
 }
-function _nd35Html(sym, m, etf) {
+// Same values as ETF_LEVERAGE in outlook35/rules.js (Direxion single-stock ETFs). A name that is not listed gets no label.
+const ND_LEVERAGE = {
+  TSLL: '2x', NVDU: '2x', AAPU: '2x', AMZU: '2x', MSFU: '2x', GGLL: '2x', METU: '2x', AMUU: '2x', MUU: '2x', TSMX: '2x', AVL: '2x',
+  TSLS: '1x', NVDD: '1x', AAPD: '1x', AMZD: '1x', MSFD: '1x', GGLS: '1x', METD: '1x', AMDD: '1x', MUD: '1x', TSMZ: '1x', AVS: '1x',
+};
+// "Bull: NVDU 2x $X (+Y% pre) · Bear: NVDD 1x $X (−Y% pre)" from price_live. Same rules as etfLine() in outlook35/rules.js.
+function _nd35Etfs(etf, quotes) {
+  const one = (label, symbol) => {
+    if (!symbol) return `${label}: none`;
+    const name = _spEsc(ND_LEVERAGE[symbol] ? `${symbol} ${ND_LEVERAGE[symbol]}` : symbol);
+    const q = (quotes || {})[symbol], extended = q && ['PRE', 'POST', 'POSTPOST'].includes(q.market_state) && Number(q.ext_price) > 0;
+    const price = extended ? Number(q.ext_price) : Number(q && q.price);
+    if (!(price > 0)) return `${label}: ${name} (no price yet)`;
+    const move = extended && q.ext_change_pct != null ? Number(q.ext_change_pct) : null;
+    const tail = move === null ? '' : ` (${move >= 0 ? '+' : '−'}${Math.abs(move).toFixed(1)}% ${q.market_state === 'PRE' ? 'pre' : 'after'})`;
+    return `${label}: ${name} $${price.toFixed(2)}${tail}`;
+  };
+  return `<div id="nd35-etfs" style="font-size:11.5px;margin-top:3px;">${one('Bull', etf && etf.long_etf)} · ${one('Bear', etf && etf.inverse_etf)}</div>`;
+}
+function _nd35Html(sym, m, etf, quotes) {
   const grey = t => `<div style="font-size:11px;color:#8090a0;margin-top:4px;">${t}</div>`;
   if (!m) return grey(['SPCX', 'ANT'].includes(sym) ? 'Not enough price history for a tested 3–5 day meter yet.' : 'No 3–5 day meter yet — the first one is worked out at 9:45 AM ET.');
   const light = m.light, hasOdds = m.up5 != null && m.n > 0, pos = hasOdds ? Math.max(0, Math.min(100, Math.round(Number(m.up5)))) : 50;
@@ -17459,23 +17563,23 @@ function _nd35Html(sym, m, etf) {
   const conviction = m.conviction ? `<div id="nd35-conviction" data-level="${_spEsc(m.conviction)}" style="font-size:11.5px;margin-top:3px;">Conviction: <b${cc ? ` data-c="${cc}" style="color:var(--${cc});"` : ''}>${_spEsc(m.conviction)}${arrow ? ' ' + arrow : ''}</b> <span style="color:#8090a0;">(${m.conv_k ? `${m.conv_k} agree${Array.isArray(m.conv_families) && m.conv_families.length ? ': ' + m.conv_families.map(_spEsc).join(', ') : ''}` : 'no tested signals agree'})</span></div>` : '';
   const ln = m.line || null, part = (label, x) => x ? `<span class="nd-lp"${x.tone === 'green' || x.tone === 'red' ? ` data-c="${x.tone}" style="color:var(--${x.tone});font-weight:600;"` : x.tone === 'grey' ? ' data-c="grey" style="color:#8090a0;"' : ''}>${label}: ${_spEsc(x.text)}</span>` : '';
   const lineHtml = ln ? `<div id="nd35-line" style="font-size:11px;margin-top:6px;line-height:1.6;">${[part('Pattern', ln.pattern), part('Candle', ln.candle), part('Last 3 days', ln.last3)].join('<span style="color:#8090a0;"> | </span>')}</div>` : '';
-  const checks = (light === 'orange' || light === 'red') && Array.isArray(m.checks) && m.checks.length ? `<div id="nd35-check" style="font-size:11.5px;margin-top:4px;"><b style="color:${light === 'red' ? 'var(--red)' : '#ffb020'};">Check:</b> ${m.checks.map(t => `<span style="color:var(--red);">${_spEsc(t)}</span>`).join(' · ')}</div>` : '';
+  const checks = ['yellow', 'orange', 'red'].includes(light) && Array.isArray(m.checks) && m.checks.length ? `<div id="nd35-check" style="font-size:11.5px;margin-top:4px;"><b style="color:${light === 'red' ? 'var(--red)' : light === 'yellow' ? '#facc15' : 'var(--amber)'};">Check:</b> ${m.checks.map(t => `<span style="color:var(--red);">${_spEsc(t)}</span>`).join(' · ')}</div>` : '';
   const loose = active.filter(a => !a.counted).map(a => a.label);
   const info = m.info || {}, news = Array.isArray(info.news_top) ? info.news_top : [];
   const safe = u => /^https?:\/\//i.test(u || '') ? _spEsc(u) : '';
   const newsHtml = `<div id="nd35-info" style="font-size:10.5px;color:#8090a0;margin-top:6px;"><b>Information only — not tested yet:</b> ${info.news_count || 0} headline${info.news_count === 1 ? '' : 's'} in 24h about ${_spEsc(sym)}, NVDA, AI, semis, Fed or oil${info.sp_verdict ? ` · news verdict: ${_spEsc(info.sp_verdict)}${info.n_good != null ? ` (${info.n_good} good / ${info.n_bad} bad)` : ''}` : ''}
       ${news.map(n => safe(n.url) ? `<div><a href="${safe(n.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--text2);">${_spEsc(n.headline)}</a></div>` : `<div>${_spEsc(n.headline)}</div>`).join('')}</div>`;
-  return `<div style="font-size:11px;color:#8090a0;margin:2px 0 6px;">${ND_ICON[light]} 3–5 day meter · checked ${md(m.d)} ${_spEsc(m.slot)} ET</div>
-    <div id="nd-meter" style="position:relative;height:12px;border-radius:6px;margin:8px 0 2px;background:linear-gradient(90deg,var(--red) 0%,var(--red) 42%,#ffb020 42%,#ffb020 62%,var(--green) 62%,var(--green) 100%);"><div id="nd-needle" data-pos="${pos}" style="position:absolute;left:${pos}%;top:-4px;width:3px;height:20px;background:#fff;border-radius:2px;transform:translateX(-50%);box-shadow:0 0 3px #000;"></div></div>
-    <div style="display:flex;justify-content:space-between;font-size:10px;color:#8090a0;"><span style="color:var(--red);">↓ 42%</span><span style="color:#ffb020;">undecided</span><span style="color:var(--green);">62% ↑</span></div>
-    ${light === 'orange' && m.conviction === 'HIGH' ? `<div id="nd35-note" style="font-size:11px;color:#8090a0;margin-top:4px;">Meter: not enough data for this exact mix · Conviction HIGH from ${m.conv_k} famil${m.conv_k === 1 ? 'y' : 'ies'}</div>` : ''}
-    ${odds}${conviction}${checks}${_nd35Facts(m.facts)}${lineHtml}${loose.length ? `<div id="nd35-loose" style="font-size:10.5px;color:#8090a0;margin-top:3px;">Also active, not counted (not enough data): ${loose.map(_spEsc).join(', ')}</div>` : ''}${newsHtml}`;
+  return `<div style="font-size:11px;color:#8090a0;margin:2px 0 6px;">${ND_ICON[light]} 3–5 day meter · checked ${md(m.d)} ${_spEsc(m.slot)} ET${m.slot === '4:05 AM' ? ' · <b id="nd35-pre">premarket estimate</b>' : ''}</div>
+    <div id="nd-meter" style="position:relative;height:12px;border-radius:6px;margin:8px 0 2px;background:linear-gradient(90deg,var(--red) 0%,var(--red) 42%,var(--amber) 42%,var(--amber) 48%,#facc15 48%,#facc15 57%,#3b82f6 57%,#3b82f6 62%,var(--green) 62%,var(--green) 100%);"><div id="nd-needle" data-pos="${pos}" style="position:absolute;left:${pos}%;top:-4px;width:3px;height:20px;background:#fff;border-radius:2px;transform:translateX(-50%);box-shadow:0 0 3px #000;"></div></div>
+    <div style="display:flex;justify-content:space-between;font-size:10px;color:#8090a0;"><span style="color:var(--red);">↓ 42%</span><span style="color:var(--amber);">48</span><span style="color:#facc15;">flat</span><span style="color:#3b82f6;">57</span><span style="color:var(--green);">62% ↑</span></div>
+    ${!hasOdds && m.conviction === 'HIGH' ? `<div id="nd35-note" style="font-size:11px;color:#8090a0;margin-top:4px;">Meter: not enough data for this exact mix · Conviction HIGH from ${m.conv_k} famil${m.conv_k === 1 ? 'y' : 'ies'}</div>` : ''}
+    ${odds}${_nd35Etfs(etf, quotes)}${conviction}${checks}${_nd35Facts(m.facts)}${lineHtml}${loose.length ? `<div id="nd35-loose" style="font-size:10.5px;color:#8090a0;margin-top:3px;">Also active, not counted (not enough data): ${loose.map(_spEsc).join(', ')}</div>` : ''}${newsHtml}`;
 }
 function _ndRender(sym) {
   const el = document.getElementById('hp-nextday'); if (!el || el.dataset.sym !== sym) return;
   const c = ND.cache[sym] || {}, o = c.o, etf = c.etf || {}, label = 'font-size:9px;letter-spacing:1px;color:#e0e0e0;';
   const md = d => { const [, m, dd] = String(d).slice(0, 10).split('-').map(Number); return `${m}/${dd}`; };
-  const m = c.m, meter = _nd35Html(sym, m, etf);
+  const m = c.m, meter = _nd35Html(sym, m, etf, c.quotes);
   let top = meter;
   if (o) {
     const pOpen = Math.round(Number(o.p_open) * 100), pClose = Math.round(Number(o.p_close) * 100);
@@ -18115,7 +18219,7 @@ async function _rsSyncPhase() {
       const tId = setTimeout(() => ctrl.abort(), 90000);
       const resp = await fetch(PRICE_SYNC_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + PRICE_SYNC_ANON_KEY, 'apikey': PRICE_SYNC_ANON_KEY },
+        headers: await priceSyncHeaders(),
         body: JSON.stringify({ tickers: chunk, max_batch: 30, stale_days: 1 }),
         signal: ctrl.signal,
       });

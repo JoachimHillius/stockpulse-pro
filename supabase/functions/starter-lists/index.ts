@@ -5,6 +5,7 @@
 // so a bad download never empties it. Tickers with a dot or dash (BRK.B, BF.B) are skipped: the Watchlist
 // only takes plain letter tickers.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { guard } from '../_shared/guard.ts';
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -66,7 +67,7 @@ async function save(supa: any, list: string, rows: Row[], min: number, max: numb
   return { list, count: clean.length, skipped: rows.filter(r => !OK.test(r.symbol)).map(r => r.symbol) };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guard(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   const supa = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
   const result: any = {};
@@ -80,4 +81,4 @@ Deno.serve(async (req) => {
   const { data: n, error } = await supa.rpc('sp_starter_penny_refresh');
   result.penny = error ? { error: error.message } : { count: n };
   return new Response(JSON.stringify(result), { headers: { ...CORS, 'Content-Type': 'application/json' } });
-});
+}));

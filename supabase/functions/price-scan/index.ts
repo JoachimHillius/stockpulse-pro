@@ -1,6 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { yahooSession, YAHOO_UA, type YahooSession } from "../_shared/yahoo.ts";
+import { loadMag7 } from "../_shared/mag7.js";
+import { guard } from '../_shared/guard.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -63,6 +65,19 @@ async function loadUniverse(supa: any): Promise<string[]> {
       if (SYMBOL_RE.test(sym)) all.add(sym);
     }
   }
+  // STEP 179: scanned whatever the watchlist says — the MAG 7+ stocks, the index / sector ETFs their alerts use,
+  // and (below) their bull / bear ETFs.
+  for (const sym of ['QQQ', 'SPY', 'SQQQ', 'PSQ', 'SMH', 'XLK', 'XLC', 'XLY']) all.add(sym);
+  try { for (const sym of await loadMag7(supa)) all.add(sym); }
+  catch (e) { console.error('[price-scan]', String(e).slice(0, 120)); }   // the rest of the scan still runs
+  const { data: etfs, error: etfError } = await supa.from('nextday_etf').select('long_etf, inverse_etf');
+  if (etfError) console.error('[price-scan] nextday_etf read failed:', etfError.message);   // the rest of the scan still runs
+  for (const row of etfs || []) {
+    for (const raw of [row.long_etf, row.inverse_etf]) {
+      const sym = String(raw ?? '').trim().toUpperCase();
+      if (SYMBOL_RE.test(sym)) all.add(sym);
+    }
+  }
   return [...all].sort();
 }
 
@@ -96,7 +111,7 @@ function quoteToRow(q: any, symbol: string, nowIso: string): any | null {
   };
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   const startedAt = Date.now();
@@ -168,4 +183,4 @@ Deno.serve(async (req: Request) => {
     console.error('[price-scan]', String(e).slice(0, 200));
     return json({ error: String(e) }, 500);
   }
-});
+}));

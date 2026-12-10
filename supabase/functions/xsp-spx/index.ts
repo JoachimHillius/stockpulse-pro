@@ -14,6 +14,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
 import { alertText, eventOn, eventResult, quarterText, riskLight, riskResult, slotAt, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
 import { yahooSession, YAHOO_UA } from '../_shared/yahoo.ts';
+import { guard } from '../_shared/guard.ts';
 
 const TABLE = 'xsp_spx_days';
 const QUARTER_TABLE = 'xsp_spx_15min';
@@ -209,7 +210,7 @@ async function readHistory(supa: any, from: string) {
   return map;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}));
     const url = Deno.env.get('SUPABASE_URL')!, key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -333,4 +334,4 @@ Deno.serve(async (req: Request) => {
     console.error('[xsp-spx]', String(e).slice(0, 200));
     return Response.json({ status: 'error', error: String(e).slice(0, 160) }, { status: 500 });
   }
-});
+}));

@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { guard } from '../_shared/guard.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -340,7 +341,7 @@ async function processItems(
   return { inserted, updated };
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guard(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -381,7 +382,7 @@ Deno.serve(async (req: Request) => {
     console.error('[news-poll]', String(e).slice(0, 200));
     return json({ error: String(e) }, 500);
   }
-});
+}));
 
 async function loadRecentHeadlineNorms(supa: any): Promise<Set<string>> {
   const since = new Date(Date.now() - DEDUPE_WINDOW_MS).toISOString();

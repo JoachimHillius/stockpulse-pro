@@ -11,7 +11,8 @@ export const NOT_TICKERS = ['STOP', 'WATCH', 'NEW', 'NEWS', 'TEST', 'CHECK', 'NE
 
 // the ticker a line is about: its first word after any emoji, numbering, HTML tags and "WATCH"; null when it has none
 export function lineSymbol(line) {
-  const plain = String(line).replace(/<[^>]*>/g, '').replace(/^[^A-Za-z$]*(WATCH\s+)?/, '');
+  const plain = String(line).replace(/<[^>]*>/g, '').replace(/^\s*🌅 PRE \d{1,2}:\d{2} — /u, '')   // STEP 177: the premarket prefix is not a ticker
+    .replace(/^[^A-Za-z$]*(WATCH\s+)?/, '');
   const match = plain.match(/^\$?([A-Z]{1,5}(?:\.[A-Z])?)(?=$|[\s—:+·,\-–])/);
   return match && !NOT_TICKERS.includes(match[1]) ? match[1] : null;
 }
