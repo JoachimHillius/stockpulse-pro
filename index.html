@@ -4237,6 +4237,11 @@ async function fetchAndRenderTrend(sym){
     if(e5||e10)throw e5||e10;
     const r5=Array.isArray(d5)?d5[0]:d5;
     const r10=Array.isArray(d10)?d10[0]:d10;
+    const into=document.getElementById('spd-trend-'+sym), gauge=document.getElementById('spd-'+sym);
+    if(r5&&r5.net_pct!=null){
+      if(into)into.innerHTML=`5-day price <b style="color:var(--${r5.net_pct>0?'green':'red'});">${r5.net_pct>0?'+':''}${Number(r5.net_pct).toFixed(1)}%</b>`;
+      if(gauge){gauge.dataset.trend=r5.net_pct;convDraw(sym);}
+    }else if(into)into.textContent='5-day price: no data';
     if(!r5||!r10){el.innerHTML='';return;}
     const n5=r5.net_pct??0,n10=r10.net_pct??0;
     const c5=n5>0?'var(--green)':'var(--red)';
@@ -4248,6 +4253,8 @@ async function fetchAndRenderTrend(sym){
       </div>`;
   }catch(e){
     if(el)el.innerHTML='<span style="color:#506070;font-size:10px;">Trend unavailable</span>';
+    const into=document.getElementById('spd-trend-'+sym);
+    if(into)into.textContent='5-day price: unavailable';
   }
 }
 
@@ -4260,10 +4267,7 @@ function showTickerDetail(sym){
   content.innerHTML=html;
   fetchAndRenderTrend(sym);
   // Draw speedometer after DOM is set
-  setTimeout(()=>{
-    const canvas=document.getElementById('spd-'+sym);
-    if(canvas) drawSpeedometer(canvas, convScore);
-  }, 0);
+  setTimeout(()=>convDraw(sym), 0);
   // Fetch earnings + options chain async if key available
   if(finnhubKey){
     fetchEarnings(sym).then(data=>{
@@ -4301,7 +4305,7 @@ function getTickerFlowTrend(sym){
   return{days,totalDays,bullDays,bearDays:totalDays-bullDays,trend};
 }
 // Draw a semi-circle speedometer gauge on a canvas element
-function drawSpeedometer(canvas, pct){
+function drawSpeedometer(canvas, pct, label){
   if(!canvas)return;
   const W=canvas.width, H=canvas.height;
   const ctx=canvas.getContext('2d');
@@ -4333,12 +4337,33 @@ function drawSpeedometer(canvas, pct){
   ctx.textAlign='center';ctx.textBaseline='middle';
   ctx.fillText(Math.round(pct)+'%',cx,cy-r*0.38);
   // Label
-  const lbl=pct>=60?'BULLISH':pct<=40?'BEARISH':'NEUTRAL';
-  const lblClr=pct>=60?'#00e5b0':pct<=40?'#ff3d5a':'#ffb020';
+  const lbl=label||(pct>=60?'BULLISH':pct<=40?'BEARISH':'NEUTRAL');
+  const lblClr=lbl==='MIXED'?'#ff8c32':pct>=60?'#00e5b0':pct<=40?'#ff3d5a':'#ffb020';
   ctx.font='bold 9px JetBrains Mono,monospace';ctx.fillStyle=lblClr;
   ctx.fillText(lbl,cx,cy-r*0.10);
 }
 
+// Conviction = the call share of the option dollars on the last 5 flow days. Held within 5–95%: flow is never certain.
+function flowConviction(rows, money){
+  const seen=new Set();   // the same trade can be in both the OMEN and the smart-money file
+  const unique=rows.filter(r=>{const k=[r.trading_date,r.time,r.strike,r.expiry,r.cp,r.premium,r.size].join('|');if(seen.has(k))return false;seen.add(k);return true;});
+  const dates=[...new Set(unique.map(r=>r.trading_date).filter(Boolean))].sort().slice(-5);
+  let calls=0,puts=0;
+  unique.filter(r=>!dates.length||dates.includes(r.trading_date)).forEach(r=>{if(r.cp.toLowerCase().includes('call'))calls+=money(r.premium);else puts+=money(r.premium);});
+  const pct=calls+puts>0?Math.min(95,Math.max(5,Math.round(calls/(calls+puts)*100))):50;
+  return{pct,calls,puts,days:dates.length};
+}
+// Flow says one thing and the price did the other over 5 days → MIXED (orange), not bullish or bearish.
+function convDraw(sym){
+  const canvas=document.getElementById('spd-'+sym);
+  if(!canvas)return;
+  const pct=Number(canvas.dataset.pct), trend=canvas.dataset.trend===undefined?null:Number(canvas.dataset.trend);
+  const mixed=trend!==null&&((pct>=60&&trend<0)||(pct<=40&&trend>0));
+  canvas.dataset.label=mixed?'MIXED':pct>=60?'BULLISH':pct<=40?'BEARISH':'NEUTRAL';
+  const box=document.getElementById('spd-box-'+sym);
+  if(box&&mixed)box.style.color='var(--orange)';
+  drawSpeedometer(canvas,pct,mixed?'MIXED':null);
+}
 function buildTickerPopup(sym){
   const q=getQ(sym);
   const isUp=q.dp>=0;
@@ -4376,7 +4401,7 @@ function buildTickerPopup(sym){
   const trendHtml=`<div id="trend-${sym}" style="background:#0d1a2a;border-radius:6px;padding:10px 12px;margin:8px 0;font-size:11px;color:#8090a0;">Loading trend…</div>`;
   // Bull/bear conviction from current flowData
   const myFlows=flowData.filter(r=>r.symbol===sym);
-  let convScore=50;
+  let convScore=50, flow5=null;
   const _parsePremNum=s=>{if(!s)return 0;const n=parseFloat((s||'0').replace(/[$,]/g,''));const lo=(s||'').toLowerCase();return lo.includes('m')?n*1e6:lo.includes('k')?n*1e3:n;};
   let flowStatsHtml='';
   if(myFlows.length){
@@ -4385,24 +4410,8 @@ function buildTickerPopup(sym){
     const callCount=callFlows.length;
     const putCount=putFlows.length;
     const sweepCount=myFlows.filter(r=>(r.flag||'').toUpperCase().includes('S')).length;
-    const ataskCount=myFlows.filter(r=>(r.spread||'').toLowerCase().includes('ask')).length;
-    // Premium in $M units so it scales reasonably alongside count weights
-    const callPremM=callFlows.reduce((a,r)=>a+_parsePremNum(r.premium),0)/1e6;
-    const putPremM=putFlows.reduce((a,r)=>a+_parsePremNum(r.premium),0)/1e6;
-    // User formula: bullScore = (calls * callPrem + sweeps*2 + atask*1.5) / total * 100
-    // bear mirror:  bearScore  = (puts  * putPrem)
-    const bullNum=callCount*(callPremM||1)+sweepCount*2+ataskCount*1.5;
-    const bearNum=putCount*(putPremM||1);
-    const totalNum=bullNum+bearNum||1;
-    convScore=Math.min(100,Math.max(0,Math.round((bullNum/totalNum)*100)));
-    // News sentiment nudge ±10 pts
-    const myNews=newsData.filter(a=>a.sym===sym);
-    if(myNews.length){
-      const bullNews=myNews.filter(a=>a.sentiment?.label==='bull').length;
-      const bearNews=myNews.filter(a=>a.sentiment?.label==='bear').length;
-      const newsBias=Math.round(((bullNews-bearNews)/myNews.length)*10);
-      convScore=Math.min(100,Math.max(0,convScore+newsBias));
-    }
+    flow5=flowConviction(myFlows,_parsePremNum);
+    convScore=flow5.pct;
     const signals=myFlows.map(getFlowSignal);
     const strongBull=signals.filter(s=>s.lbl==='STRONG BULL').length;
     const bull=signals.filter(s=>s.lbl==='BULL').length;
@@ -4412,7 +4421,7 @@ function buildTickerPopup(sym){
       <div style="background:var(--bg3);border-radius:4px;padding:6px 8px;"><div style="color:#e0e0e0;">Calls</div><div style="color:var(--green);font-weight:700;">${callCount}</div></div>
       <div style="background:var(--bg3);border-radius:4px;padding:6px 8px;"><div style="color:#e0e0e0;">Puts</div><div style="color:var(--red);font-weight:700;">${putCount}</div></div>
       <div style="background:var(--bg3);border-radius:4px;padding:6px 8px;"><div style="color:#e0e0e0;">Sweeps</div><div style="color:var(--amber);font-weight:700;">${sweepCount}</div></div>
-      <div style="background:var(--bg3);border-radius:4px;padding:6px 8px;"><div style="color:#e0e0e0;">Conviction</div><div style="font-weight:700;color:${convScore>=60?'var(--green)':convScore<=40?'var(--red)':'var(--amber)'};">${convScore}%</div></div>
+      <div style="background:var(--bg3);border-radius:4px;padding:6px 8px;"><div style="color:#e0e0e0;">Conviction</div><div id="spd-box-${sym}" style="font-weight:700;color:${convScore>=60?'var(--green)':convScore<=40?'var(--red)':'var(--amber)'};">${convScore}%</div></div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:10px;">
       ${strongBull?`<span class="signal-strong-bull">${strongBull}× STRONG BULL</span>`:''}
@@ -4422,7 +4431,8 @@ function buildTickerPopup(sym){
     </div>`;
   }
   // Gauge canvas always rendered — 50% neutral grey when no flow data
-  const convHtml=`<div style="display:flex;justify-content:center;margin:8px 0 4px;"><canvas id="spd-${sym}" width="200" height="110" style="display:block;"></canvas></div>
+  const convHtml=`<div style="display:flex;justify-content:center;margin:8px 0 4px;"><canvas id="spd-${sym}" data-pct="${convScore}" width="200" height="110" style="display:block;"></canvas></div>
+    ${flow5?`<div id="spd-inputs-${sym}" style="font-size:10.5px;color:#c0c8d4;text-align:center;">Calls <b style="color:var(--green);">$${_spFmtVol(flow5.calls)}</b> · Puts <b style="color:var(--red);">$${_spFmtVol(flow5.puts)}</b> · <span id="spd-trend-${sym}">5-day price: loading…</span><div style="font-size:9px;color:#8090a0;">option dollars, last ${flow5.days||5} flow day${flow5.days===1?'':'s'}</div></div>`:''}
     ${flowStatsHtml}
     ${!myFlows.length?`<div style="font-size:9px;color:#e0e0e0;text-align:center;margin-bottom:6px;">No flow data uploaded — showing neutral</div>`:''}`;
   if(!myFlows.length) convScore=50;
@@ -7227,7 +7237,7 @@ function showHoverPopup(sym, triggerEl){
       const popup = document.getElementById('hover-popup');
       if(!popup || popup.style.display === 'none') return;
       if(popup.contains(ev.target)) return;
-      const opener = ev.target.closest('[onclick*="showHoverPopup"],[onclick*="spPopup"]');   // Single Pattern rows open it via spPopup
+      const opener = ev.target.closest('[onclick*="showHoverPopup"],[onclick*="spPopup"],[onclick*="openSymPattern"]');   // Single Pattern rows open it via spPopup
       if(opener) return;
       hideHoverPopup();
     });
@@ -7263,10 +7273,7 @@ function showHoverPopup(sym, triggerEl){
   popup.style.zIndex    = '9999';
 
   // Draw speedometer after DOM is painted
-  setTimeout(()=>{
-    const canvas = document.getElementById('spd-' + sym);
-    if(canvas) drawSpeedometer(canvas, convScore);
-  }, 0);
+  setTimeout(()=>convDraw(sym), 0);
 
   // Async load earnings if Finnhub key present
   if(finnhubKey){
@@ -17391,37 +17398,98 @@ async function openSymNews(sym) {
   }
   body.innerHTML = heads || tagged ? heads + tagged : '<span style="color:#8090a0;">No recent news</span>';
 }
-async function openSymPattern(sym) {
+// Opens at once; each part of the Single Pattern box fills in when its own data arrives (it used to wait for the whole
+// Single Pattern page to load first). Only this one stock is asked for.
+const _spPopBusy = {};   // symbol → the parts still loading
+function openSymPattern(sym) {
   sym = String(sym || '').toUpperCase(); if (!sym) return;
   closeSymNews();
-  // load what the Single Pattern page loads, if it hasn't been opened yet (nothing switches tabs)
-  if (_spRows === null && !_spLoading) initSinglePattern();
-  if (_spCmp === null && !_spCmpLoading) _spLoadCompare();
-  for (let i = 0; i < 100 && (_spRows === null || _spLoading || _spCmp === null || _spCmpLoading); i++) await new Promise(r => setTimeout(r, 100));
-  await _spLoadNews();
-  // the pop-up's box reads the rows the page has drawn; a listed symbol that isn't drawn (filtered out, other tab) is filled in here
+  // a listed symbol the page has already loaded but not drawn (filtered out, other tab) is filled in here
   if (!_spPopRows[sym]) {
     const hit = (_spRows || []).find(r => r.symbol === sym), mine = (_spCmp || []).find(r => r.symbol === sym);
     if (hit) _spPopRows[sym] = hit; else if (mine) _spPopRows[sym] = Object.assign({}, mine, { close: mine.signal_date ? mine.entry : mine.close });
   }
+  _spPopBusy[sym] = new Set([...(_spPopRows[sym] ? [] : ['trade']), ...(_spSpr[sym] ? [] : ['spread'])]);
   spPopup(sym);
   // above Market Map and the other pop-ups (z 10000); a row click's showHoverPopup puts the normal level back
   document.getElementById('hover-popup')?.style.setProperty('z-index', '10040', 'important');
+  _spPopLoadTrade(sym); _spPopLoadSpread(sym); _spPopLoadNews(sym);
 }
+async function _spPopLoadTrade(sym) {
+  if (!_spPopRows[sym]) {
+    try {
+      const supa = await getSupabaseAsync(); if (!supa) throw new Error('no Supabase client');
+      const one = await supa.from('single_pattern').select('*').eq('symbol', sym).order('signal_date', { ascending: false }).limit(1);
+      if (one.error) throw one.error;
+      let row = (one.data || []).find(r => r.symbol === sym);
+      if (!row) {   // no signal: your ★ stocks come from the (slower) compare list
+        let list = _spCmp;
+        if (!list) { const c = await supa.rpc('sp_compare_rows'); if (c.error) throw c.error; list = c.data || []; }
+        const mine = list.find(r => r.symbol === sym);
+        if (mine) row = Object.assign({}, mine, { close: mine.signal_date ? mine.entry : mine.close });
+      }
+      if (row) _spPopRows[sym] = row;
+    } catch (e) { console.warn('[pop-up trade]', e.message); }
+  }
+  _spPopDone(sym, 'trade');
+}
+async function _spPopLoadSpread(sym) {
+  try {
+    const supa = await getSupabaseAsync(); if (!supa) throw new Error('no Supabase client');
+    const { data, error } = await supa.from('sp_opt_spread').select('*').eq('symbol', sym).limit(1);
+    if (error) throw error;
+    if (data && data[0]) _spSpr[sym] = data[0];
+  } catch (e) { console.warn('[pop-up spread]', e.message); }
+  _spPopDone(sym, 'spread');
+}
+async function _spPopLoadNews(sym) {
+  try {
+    const supa = await getSupabaseAsync(); if (!supa) throw new Error('no Supabase client');
+    const { data, error } = await supa.from('sp_news').select('symbol,verdict,n_articles,n_good,n_bad,items,checked_at').eq('symbol', sym).limit(1);
+    if (error) throw error;
+    if (data && data[0]) _spNews[sym] = data[0];
+  } catch (e) { console.warn('[pop-up news]', e.message); }
+  _spPopDone(sym, 'news');
+}
+function _spPopDone(sym, part) {
+  _spPopBusy[sym]?.delete(part);
+  const fill = (id, html) => { const el = document.getElementById(id); if (el && el.dataset.sym === sym) el.innerHTML = html; };
+  if (part === 'trade') { fill('sp-pop-trade', _spPopTradeHtml(sym)); fill('sp-pop-rsi', _spPopRsiHtml(sym)); }
+  if (part === 'spread') fill('sp-pop-spread', _spPopSpreadHtml(sym));
+  if (part !== 'spread') {   // the "unusual" chips at the top use the RSI and the news
+    const r = _spPopRows[sym] || {};
+    if (!JR_MAG.includes(sym)) fill('hp-nextday', _ndUncovered(sym, r));
+    else if (ND.cache[sym]) { ND.cache[sym].r = r; _ndRender(sym); }
+  }
+}
+const _spPopLoading = '<span style="font-size:11px;color:#8090a0;">loading…</span>';
+const _spPopBox = (label, val, c, sub) => `<div style="flex:1;min-width:92px;background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:6px;padding:6px 8px;">
+      <div style="font-size:9px;letter-spacing:1px;color:#8090a0;">${label}</div><div style="font-size:14px;font-weight:700;color:${c || 'var(--text)'};">${val}</div>${sub ? `<div style="font-size:9.5px;color:#8090a0;">${sub}</div>` : ''}</div>`;
 function _spPopPanel(sym) {
   const mine = _spPopNext === sym; _spPopNext = null;
   if (!mine) return '';
   const r = _spPopRows[sym] || {};
-  const box = (label, val, c, sub) => `<div style="flex:1;min-width:92px;background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:6px;padding:6px 8px;">
-      <div style="font-size:9px;letter-spacing:1px;color:#8090a0;">${label}</div><div style="font-size:14px;font-weight:700;color:${c || 'var(--text)'};">${val}</div>${sub ? `<div style="font-size:9.5px;color:#8090a0;">${sub}</div>` : ''}</div>`;
-  const trade = r.signal_date
+  const part = (id, html, style = '') => `<div id="${id}" data-sym="${_spEsc(sym)}"${style}>${html}</div>`;
+  return _ndPanel(sym, r) + `<div style="padding:10px 12px;border-bottom:1px solid var(--border2);">
+      <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin-bottom:6px;">SINGLE PATTERN · TRADE</div>${part('sp-pop-trade', _spPopTradeHtml(sym))}
+      <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">RSI · LAST 10 DAYS</div>${part('sp-pop-rsi', _spPopRsiHtml(sym), ' style="font-size:10.5px;"')}
+      <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">OPTIONS SPREAD</div>${part('sp-pop-spread', _spPopSpreadHtml(sym))}</div>`;
+}
+function _spPopRsiHtml(sym) { return _spPopBusy[sym]?.has('trade') ? _spPopLoading : _spRsi10(_spPopRows[sym] || {}); }
+function _spPopTradeHtml(sym) {
+  if (_spPopBusy[sym]?.has('trade')) return _spPopLoading;
+  const r = _spPopRows[sym] || {}, box = _spPopBox;
+  return r.signal_date
     ? `<div style="font-size:10.5px;color:#c0c8d4;margin-bottom:6px;">Signal ${_spDate(r.signal_date, true)} · ${_spStatus(r)}</div>
        <div style="display:flex;gap:6px;flex-wrap:wrap;">${box('ENTRY', _spMoney(r.close), '', 'signal close')}${box('STOP', _spMoney(r.stop), 'var(--red)', 'close below')}${box('TARGET', _spMoney(r.target), 'var(--green)', '2× ATR(10)')}</div>`
     : r.lvl_entry != null   // your added ★ stocks: same formula from the latest close
     ? `<div style="font-size:10.5px;color:var(--amber);margin-bottom:6px;">No signal yet · levels from the ${_spDate(r.lvl_date, true)} close (same formula as a signal)</div>
        <div style="display:flex;gap:6px;flex-wrap:wrap;">${box('ENTRY', _spMoney(r.lvl_entry), '', 'latest close')}${box('STOP', _spMoney(r.lvl_stop), 'var(--red)', 'close below that day\'s low')}${box('TARGET', _spMoney(r.lvl_target), 'var(--green)', '2× ATR(10)')}</div>`
     : '<div style="font-size:11px;color:#8090a0;">No signal in the last 10 trading days — no entry / stop / target yet.</div>';
-  const x = _spSpr[sym];
+}
+function _spPopSpreadHtml(sym) {
+  const x = _spSpr[sym], box = _spPopBox;
+  if (!x && _spPopBusy[sym]?.has('spread')) return _spPopLoading;
   let spr;
   if (!x) spr = '<span style="color:#8090a0;">Spread not checked yet — fills in every 15 minutes during market hours.</span>';
   else if (x.status === 'none') spr = '<span style="color:#8090a0;">No listed options.</span>';
@@ -17432,10 +17500,7 @@ function _spPopPanel(sym) {
     spr = `<div style="display:flex;gap:6px;flex-wrap:wrap;">${box('SPREAD', `${pct.toFixed(1)}%`, c, pct <= 10 ? 'tight' : pct <= 20 ? 'OK' : 'too wide')}${box('BID / ASK', `${Number(x.bid).toFixed(2)} / ${Number(x.ask).toFixed(2)}`, '', `$${Number(x.spread).toFixed(2)} wide`)}${box('CONTRACT', `${m}/${d} $${Number.isInteger(k) ? k : k.toFixed(2)}C`, '', `vol ${Number(x.vol || 0).toLocaleString()} · OI ${Number(x.oi || 0).toLocaleString()}`)}</div>
       <div style="font-size:9.5px;color:#8090a0;margin-top:4px;">At-the-money call, first expiry 5+ days out · checked ${_spWhen(x.checked_at)} ET · green ≤10%, yellow 10–20%, red >20%</div>`;
   }
-  return _ndPanel(sym, r) + `<div style="padding:10px 12px;border-bottom:1px solid var(--border2);">
-      <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin-bottom:6px;">SINGLE PATTERN · TRADE</div>${trade}
-      <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">RSI · LAST 10 DAYS</div><div style="font-size:10.5px;">${_spRsi10(r)}</div>
-      <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">OPTIONS SPREAD</div>${spr}</div>`;
+  return spr;
 }
 // ══ STEP 168: "Next day" at the top of the Single Pattern pop-up — the 14 JR_MAG stocks (others: "not covered yet").
 // The server (supabase/functions/next-day) works out one pooled outlook per stock at 4:20 PM ET and after each OMEN upload; this only draws it.
@@ -17463,9 +17528,10 @@ function _ndFlagsHtml(sym, r, o) {
   const html = f.green.map(t => chip(t, 'green')).join('') + f.red.map(t => chip(t, 'red')).join('');
   return html ? `<div id="nd-unusual" style="margin-top:4px;"><span style="font-size:9px;letter-spacing:1px;color:#e0e0e0;">UNUSUAL</span> ${html}</div>` : '';
 }
+const _ndUncovered = (sym, r) => `<div style="font-size:11px;color:#8090a0;">Next day: not covered yet</div>${_ndFlagsHtml(sym, r, null)}`;
 function _ndPanel(sym, r) {
   const wrap = body => `<div id="hp-nextday" data-sym="${_spEsc(sym)}" style="padding:10px 12px;border-bottom:1px solid var(--border2);">${body}</div>`;
-  if (!JR_MAG.includes(sym)) return wrap(`<div style="font-size:11px;color:#8090a0;">Next day: not covered yet</div>${_ndFlagsHtml(sym, r, null)}`);
+  if (!JR_MAG.includes(sym)) return wrap(_ndUncovered(sym, r));
   setTimeout(() => _ndLoad(sym, r), 0);
   return wrap('<div style="font-size:11px;color:#8090a0;">NEXT DAY · loading…</div>');
 }
@@ -17482,8 +17548,8 @@ async function _ndLoad(sym, r) {
     ]);
     const names = etf.error || !etf.data ? [] : [etf.data.long_etf, etf.data.inverse_etf].filter(Boolean);
     const live = names.length ? await supa.from('price_live').select('symbol,price,ext_price,ext_change_pct,market_state').in('symbol', names) : { data: [] };
-    ND.cache[sym] = { quotes: Object.fromEntries((live.error ? [] : live.data || []).map(q => [q.symbol, q])), m: m35.error ? null : (m35.data || [])[0] || null, o: o.error ? null : (o.data || [])[0] || null, etf: etf.error ? null : etf.data, model: model.error ? null : model.data, upload: up.error ? null : (up.data || [])[0] || null, r };
-  } catch (e) { console.warn('[next day]', e); ND.cache[sym] = { m: null, o: null, etf: null, model: null, upload: null, r }; }
+    ND.cache[sym] = { quotes: Object.fromEntries((live.error ? [] : live.data || []).map(q => [q.symbol, q])), m: m35.error ? null : (m35.data || [])[0] || null, o: o.error ? null : (o.data || [])[0] || null, etf: etf.error ? null : etf.data, model: model.error ? null : model.data, upload: up.error ? null : (up.data || [])[0] || null, r: _spPopRows[sym] || r };
+  } catch (e) { console.warn('[next day]', e); ND.cache[sym] = { m: null, o: null, etf: null, model: null, upload: null, r: _spPopRows[sym] || r }; }
   _ndRender(sym);
 }
 function _ndUploadLine(u) {
@@ -19025,6 +19091,8 @@ function jrCss() {
 .jr-btn.r{border-color:var(--red);color:var(--red);background:rgba(255,61,90,.08);}
 .jr-btn.del{border-color:var(--cyan);color:var(--cyan);background:rgba(0,212,255,.08);font-weight:700;}   /* delete ✕ on cards: blue, red is kept for "out of line" */
 .jr-btn.sm{font-size:10px;padding:3px 9px;}
+.cf-flash{color:var(--green);animation:cfPulse 1s ease-in-out infinite;}
+@keyframes cfPulse{50%{opacity:.2;}}
 .jr-sp{margin-left:auto;}
 .jr-card{background:var(--bg2);border:1px solid var(--border2);border-radius:8px;padding:10px 12px;}
 .jr-card h3{margin:0 0 8px;font-size:11px;font-weight:700;letter-spacing:.8px;color:var(--cyan);text-transform:uppercase;display:flex;align-items:center;gap:8px;}
@@ -21520,6 +21588,51 @@ function mtOpen(sym) {
 }
 function mtEsc(e) { if (e.key === 'Escape') { e.stopPropagation(); mtClose(); } }   // Esc closes this table, not the Scan window under it
 function mtClose() { window.removeEventListener('keydown', mtEsc, true); document.getElementById('mt-pop')?.remove(); }
+// "High call flow" (MAG 7+ and Large caps): unusually heavy short-dated call buying on the last upload day, from jr_call_flow()
+// (admin only). Each row says itself until when it is valid — 10:00 AM of the next trading day.
+const CF = { rows: [], at: 0, busy: false, timer: 0, shown: '' };
+const cfLive = () => JR.eod && JR.eod.date ? [] : CF.rows.filter(r => Date.parse(r.valid_until) > Date.now());   // a picked past date has no flags
+const cfRows = grp => cfLive().filter(r => r.grp === grp);
+const cfSig = () => cfLive().map(r => r.symbol).sort().join();
+async function cfLoad() {
+  if (CF.busy || (CF.at && Date.now() - CF.at < 2 * 60000)) return;
+  CF.busy = true;
+  try {
+    const supa = await getSupabaseAsync();
+    const { data, error } = await supa.rpc('jr_call_flow');
+    if (error) throw error;
+    CF.rows = Array.isArray(data) ? data : [];
+  } catch (e) { console.warn('High call flow not loaded:', e.message); }
+  CF.busy = false; CF.at = Date.now();
+  if (!CF.timer) CF.timer = setInterval(cfTick, 60000);
+  if (cfSig() !== CF.shown) jrEodRender();
+}
+function cfTick() {   // picks up a new upload, and clears the list at 10:00
+  if (!document.getElementById('jr-eod')) return;
+  cfLoad();
+  if (cfSig() !== CF.shown) jrEodRender();
+}
+// A tab with YES flashes until it has been opened once for that upload day (remembered in this browser).
+const cfSeen = () => { try { return JSON.parse(localStorage.getItem('jr_cf_seen') || '{}'); } catch (_) { return {}; } };
+function cfMarkSeen(grp) {
+  const first = cfRows(grp)[0], seen = cfSeen();
+  if (!first || seen[grp] === first.d) return;
+  try { localStorage.setItem('jr_cf_seen', JSON.stringify({ ...seen, [grp]: first.d })); } catch (_) {}
+}
+function cfTabLabel(t, label, current) {
+  const rows = t === 'small' ? [] : cfRows(t);
+  if (!rows.length) return label;
+  return `<span class="cf-tab${t !== current && cfSeen()[t] !== rows[0].d ? ' cf-flash' : ''}">${label} · ${rows.length} YES</span>`;
+}
+function cfCell(sym, flags) {
+  const r = flags.get(sym);
+  if (!r) return '<td></td>';
+  const money = v => '$' + _spFmtVol(v || 0), ratio = r.puts > 0 ? (r.calls / r.puts).toFixed(1) + '×' : 'no puts at all';
+  const past = r.days ? `${Math.round(r.hits / r.days * 100)}% of ${r.days} earlier ${r.grp === 'mag' ? 'MAG 7+' : 'large-cap'} YES days` : 'no earlier YES days yet';
+  const tip = [`Short-dated calls (expiry within 7 days), 2:30–4 PM on ${jrShowMD(r.d)}: ${money(r.calls)} vs puts ${money(r.puts)}`,
+    `Calls ÷ puts: ${ratio}`, `Next day's high reached +2% above the open on ${past}`].join('&#10;');
+  return `<td class="cf-yes" style="color:var(--green);" title="${tip}">YES</td>`;
+}
 function jrEodRowHtml(r, i, opt) {
   const E = JR.eod, next = jrNextTD(), live = opt.live, px = v => v == null ? '—' : '$' + (v < 1 ? (+v).toFixed(4) : (+v).toFixed(2));
   const lk = opt.one ? (r.close >= 10 ? 'large' : 'penny') : jrEodLk();
@@ -21529,7 +21642,7 @@ function jrEodRowHtml(r, i, opt) {
   const pick = opt.one
     ? `<button class="jr-btn g sm" ${onList || room <= 0 ? 'disabled' : ''} onclick="jrWatchAdd('${lk}',['${r.symbol}'],false,'${next}').then(ok=>ok&&jrEodRender())" title="${onList ? 'Already on the list for ' + jrShowMD(next) : room <= 0 ? 'The ' + lk + ' list is full' : 'Add to the ' + lk + ' list for ' + jrShowMD(next)}">${onList ? '✓ on list' : '+ Add'}</button>`
     : `<input type="checkbox" ${on || onList ? 'checked' : ''} ${dis ? 'disabled' : ''} title="${onList ? 'Already on the list for ' + jrShowMD(next) : dis ? 'The list is full' : 'Add to the list for ' + jrShowMD(next)}" onchange="jrEodTog('${r.symbol}')">`;
-  if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${_wlSymBtns(r.symbol)}</td><td colspan="6" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>${opt.best ? mtCell(r.symbol) : ''}
+  if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${_wlSymBtns(r.symbol)}</td><td colspan="6" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}
     <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart">📈 Chart</button></td></tr>`;
   if (opt.mag) {   // MAG 7+ live: the Telegram meter — 1 square = the stock's step, color = volume pace (strong ≥ 1×)
     const lv = r.level || 0, n = Math.min(Math.abs(lv), 6), strong = (r.rv || 0) >= 1;
@@ -21541,15 +21654,15 @@ function jrEodRowHtml(r, i, opt) {
     <td title="Volume today ÷ (20-day average × the share of a normal day done by now)">${r.rv == null ? '—' : r.rv + '×'}${r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
     <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
     <td title="Odds of one more square, by volume pace (12 months of MAG 7+)">${r.odds == null ? '—' : '<b>' + r.odds + '%</b>'}${r.sess && r.sess !== 'regular' ? `<div style="font-size:9.5px;color:var(--text3);">${r.sess}</div>` : ''}</td>
-    ${opt.best ? mtCell(r.symbol) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
+    ${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
   }
   return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
     <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${wmMarks(r.symbol)}${_wlSymBtns(r.symbol)}</td><td>${px(r.close)}</td>
     <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
     <td title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">${r.rv == null ? '—' : r.rv + '×'}${live && r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
     <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
-    <td style="white-space:normal;max-width:420px;">${jrEodWhy(r, live)}</td><td><b>${Math.round(r.score)}</b></td>
-    ${opt.best ? mtCell(r.symbol) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
+    <td style="white-space:normal;max-width:420px;">${r._flow ? '<span style="color:var(--text3);">Not in this scan — listed for its call flow (price and change: that day\'s close)</span>' : jrEodWhy(r, live)}</td><td><b>${r._flow ? '—' : Math.round(r.score)}</b></td>
+    ${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
 }
 const jrEodWhen = ms => new Date(ms).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(',', '') + ' ET';
 function jrEodRender() {
@@ -21564,11 +21677,21 @@ function jrEodRender() {
   const keep = document.getElementById('jr-eod-sym')?.value || '';
   const headMag = `<tr><th></th><th>#</th><th>Ticker</th><th>Price</th><th>Change</th><th title="The Telegram strength meter">Meter</th><th title="Volume today ÷ (20-day average × share of a normal day done by now)">Vol. pace</th><th>$ traded</th><th title="Odds of one more square">Odds</th><th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>`;
   const head = `<tr><th></th><th>#</th><th>Ticker</th><th>${live ? 'Price' : 'Close'}</th><th>Change</th><th title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">Rel. vol</th><th>$ traded</th><th>Why</th><th title="Higher = more signals lined up">Score</th><th></th></tr>`;
-  const mainHead = tab !== 'mag' ? head : mag ? headMag : head.replace('<th></th></tr>', '<th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>');
+  const baseHead = tab !== 'mag' ? head : mag ? headMag : head.replace('<th></th></tr>', '<th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>');
+  const mainHead = tab === 'small' ? baseHead : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
   if (tab === 'mag') mtLoad();
+  cfLoad(); CF.shown = cfSig(); cfMarkSeen(tab);
   wmEnsure();
   const typingQ = document.activeElement && document.activeElement.id === 'jr-eod-q';
   const qText = WM.q.scan, shown = tab === 'mag' ? rows.filter(r => (!qText || r.symbol.includes(qText)) && wmPass('scan', r.symbol)) : rows;   // STEP 301: MAG 7+ search + alert chips
+  // YES stocks go on top; on Large caps a YES stock the scan did not list is added, so the tab shows what it counts
+  const flags = tab === 'small' ? null : new Map(cfLive().map(r => [r.symbol, r]));
+  let list = shown;
+  if (flags && flags.size) {
+    const have = new Set(list.map(r => r.symbol));
+    if (tab === 'large') list = list.concat(cfRows('large').filter(r => !have.has(r.symbol)).map(r => ({ symbol: r.symbol, close: r.close, chg: r.chg, dollars: r.dollars, rv: null, d: r.d, _flow: true })));
+    list = [...list.filter(r => flags.has(r.symbol)), ...list.filter(r => !flags.has(r.symbol))];
+  }
   const SC = E.scanned || [];
   const one = SC.length ? `<div style="border:1px solid var(--cyan);border-radius:8px;padding:8px 10px;margin-bottom:10px;">
       <div style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:.5px;margin-bottom:4px;">SCANNED · ${SC.length} ticker${SC.length > 1 ? 's' : ''}
@@ -21583,7 +21706,7 @@ function jrEodRender() {
       }).join('')}</table></div>` : '';
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;width:100%;height:100%;box-sizing:border-box;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.55);display:flex;flex-direction:column;padding:16px 18px;">
     <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${[['small', 'Small stocks', '$0.10–$20'], ['large', 'Large caps', '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks']].map(([t, l, sub]) =>
-      `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${l} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
+      `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
     <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + (D.d && D.d !== jrToday() ? ' · ' + jrShowMD(D.d) : '') : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(live ? D.d || jrToday() : D.d || rows.find(r => r.d)?.d ? jrDayAfter(D.d || rows.find(r => r.d).d) : next)}
       <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') : ''}</span></h3>
     ${D.rebuilt ? `<div id="jr-eod-rebuilt" style="font-size:11px;color:var(--amber);margin-bottom:4px;">Rebuilt from price history — after-hours, float rotation and phase line not available.</div>` : ''}
@@ -21608,8 +21731,8 @@ function jrEodRender() {
         ${qText ? `<button type="button" onclick="WM.q.scan='';jrEodRender()" title="Clear (Esc)" style="position:absolute;right:3px;top:50%;transform:translateY(-50%);background:rgba(255,80,80,0.15);border:1px solid var(--red);border-radius:3px;color:var(--red);cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:1px 6px;">✕</button>` : ''}</span>${wmChipsHtml('scan')}</div>` : ''}
     ${live && tab !== 'mag' ? jrLiveFBar() : ''}
     <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}
-      ${shown.length ? shown.map((r, i) => jrEodRowHtml(r, i, { live, mag, best: tab === 'mag' })).join('')
-        : `<tr><td colspan="${tab === 'mag' ? 11 : 10}" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
+      ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { live, mag, best: tab === 'mag', flow: flags })).join('')
+        : `<tr><td colspan="${tab === 'mag' ? 12 : tab === 'large' ? 11 : 10}" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
       <button class="jr-btn" onclick="jrEodClose()">Close</button>
       <button class="jr-btn g" ${E.sel.size ? '' : 'disabled'} onclick="jrEodAdd()">Add ${E.sel.size || ''} to the ${lk} list for ${jrShowMD(next)}</button></div></div>${jrEodPhone() ? '' : '<div class="eod-rs" title="Drag to resize" style="position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 55%,var(--green) 55%,var(--green) 63%,transparent 63%,transparent 75%,var(--green) 75%,var(--green) 83%,transparent 83%);border-bottom-right-radius:10px;"></div>'}`;
@@ -23649,8 +23772,20 @@ function jcL2T(H, l) {
   if (l >= n - 1) return ts[n - 1] + (l - n + 1) * (ts[n - 1] - ts[n - 2]);
   const i = Math.floor(l); return ts[i] + (l - i) * (ts[i + 1] - ts[i]);
 }
-function jcXY(H, pt) { const x = H.ch.timeScale().logicalToCoordinate(jcT2L(H, pt.t)), y = H.cs.priceToCoordinate(pt.p); return x == null || y == null ? null : { x, y }; }
-function jcPt(H, x, y) { const l = H.ch.timeScale().coordinateToLogical(x), p = H.cs.coordinateToPrice(y); return l == null || p == null ? null : { t: Math.round(jcL2T(H, l)), p: +p.toFixed(p < 1 ? 5 : 3) }; }
+// The chart library only answers whole candle slots, which turns a diagonal into stairs — this gives the exact position.
+function jcAxis(H) { const ts = H.ch.timeScale(), a = ts.logicalToCoordinate(0), b = ts.logicalToCoordinate(100); return a == null || b == null || a === b ? null : { x0: a, w: (b - a) / 100 }; }
+function jcXY(H, pt) { const ax = jcAxis(H), y = H.cs.priceToCoordinate(pt.p); return !ax || y == null ? null : { x: ax.x0 + jcT2L(H, pt.t) * ax.w, y }; }
+function jcPt(H, x, y, exact) {   // exact = keep the mouse position (freehand); otherwise the point sits on a candle slot
+  const ax = exact ? jcAxis(H) : null, l = exact ? ax && (x - ax.x0) / ax.w : H.ch.timeScale().coordinateToLogical(x), p = H.cs.coordinateToPrice(y);
+  if (l == null || p == null) return null;
+  return exact ? { t: +jcL2T(H, l).toFixed(3), p: +p.toFixed(p < 1 ? 6 : 4) } : { t: Math.round(jcL2T(H, l)), p: +p.toFixed(p < 1 ? 5 : 3) };
+}
+function jcPenMove(H, e, pos) {
+  const pen = H.pen, add = (x, y) => { const q = jcPt(H, x, y, true); if (q) { pen.d.pts.push(q); pen.last = [x, y]; } };
+  if (e.shiftKey) { pen.d.pts.length = 1; add(...pos(e)); return; }   // Shift: one straight line from the start
+  const fine = e.getCoalescedEvents ? e.getCoalescedEvents() : [];    // every mouse position, not just one per frame
+  (fine.length ? fine : [e]).forEach(ev => { const [x, y] = pos(ev); if (Math.hypot(x - pen.last[0], y - pen.last[1]) >= 1) add(x, y); });
+}
 function jcDrawInit(H) {
   H.times = H.rows.map(r => jcSec(r.time));
   const cv = document.createElement('canvas'); cv.className = 'jc-draw';
@@ -23659,14 +23794,14 @@ function jcDrawInit(H) {
   const loop = () => { if (!H.alive) return; jcPaint(H); requestAnimationFrame(loop); }; requestAnimationFrame(loop);
   const pos = e => { const b = cv.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
   cv.addEventListener('pointermove', e => { const [x, y] = pos(e); H.mouse = jcPt(H, x, y); if (H.zb) { H.zb.x1 = x; H.zb.y1 = y; }
-    if (H.pen) { const l = H.pen.last; if (Math.hypot(x - l[0], y - l[1]) >= 3) { const q = jcPt(H, x, y); if (q) { H.pen.d.pts.push(q); H.pen.last = [x, y]; } } } });
+    if (H.pen) jcPenMove(H, e, pos); });
   cv.addEventListener('pointerdown', e => {
     if (!JC.tool) return; e.preventDefault();
     if (JC.tool === 'zoom') { const [x, y] = pos(e); H.zb = { x0: x, y0: y, x1: x, y1: y }; cv.setPointerCapture(e.pointerId); return; }
     const [x, y] = pos(e), pt = jcPt(H, x, y); if (!pt) return;
     const items = JC.draw[H.sym] || (JC.draw[H.sym] = []);
     const cc = JC.color ? { c: JC.color } : {};
-    if (JC.tool === 'pen') { H.pen = { d: { type: 'pen', pts: [pt], ...cc }, last: [x, y] }; cv.setPointerCapture(e.pointerId); return; }
+    if (JC.tool === 'pen') { H.pen = { d: { type: 'pen', pts: [jcPt(H, x, y, true) || pt], ...cc }, last: [x, y] }; cv.setPointerCapture(e.pointerId); return; }
     if (JC.tool === 'erase') { const i = jcHit(H, items, x, y); if (i >= 0) { items.splice(i, 1); jcDrawSave(H.sym); } return; }
     if (JC.tool === 'paint') { const i = jcHit(H, items, x, y); if (i >= 0) { if (JC.color) items[i].c = JC.color; else delete items[i].c; jcDrawSave(H.sym); } return; }
     if (JC.tool === 'hline') { items.push({ type: 'hline', p: pt.p, ...cc }); jcDrawSave(H.sym); return; }
@@ -23674,7 +23809,8 @@ function jcDrawInit(H) {
     if (!H.first) { H.first = pt; return; }
     items.push({ type: JC.tool, a: H.first, b: pt, ...cc }); H.first = null; jcDrawSave(H.sym);
   });
-  cv.addEventListener('pointerup', () => {
+  cv.addEventListener('pointerup', e => {
+    if (H.pen && e.shiftKey) jcPenMove(H, e, pos);
     if (H.pen) { const d = H.pen.d; H.pen = null; if (d.pts.length >= 2) { (JC.draw[H.sym] ||= []).push(d); jcDrawSave(H.sym); } return; }
     const z = H.zb; if (!z) return; H.zb = null;
     if (Math.abs(z.x1 - z.x0) < 8 || Math.abs(z.y1 - z.y0) < 8) return;   // too small: ignore (a plain click)
@@ -23752,7 +23888,9 @@ function jcPaint(H) {
       ctx.font = 'bold 11px sans-serif'; const s = d.p < 1 ? d.p.toFixed(4) : d.p.toFixed(2), tw = ctx.measureText(s).width;
       ctx.fillStyle = col; ctx.fillRect(plotW - tw - 10, y - 9, tw + 8, 18); ctx.fillStyle = jcInk(col); ctx.fillText(s, plotW - tw - 6, y + 4); return; }
     if (d.type === 'pen') { const ps = (d.pts || []).map(q => jcXY(H, q)).filter(Boolean); if (ps.length < 2) return;
-      ctx.strokeStyle = d.c || '#00d4ff'; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(ps[0].x, ps[0].y); ps.slice(1).forEach(q => ctx.lineTo(q.x, q.y)); ctx.stroke(); return; }
+      ctx.strokeStyle = d.c || '#00d4ff'; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(ps[0].x, ps[0].y);
+      for (let k = 1; k < ps.length - 1; k++) ctx.quadraticCurveTo(ps[k].x, ps[k].y, (ps[k].x + ps[k + 1].x) / 2, (ps[k].y + ps[k + 1].y) / 2);   // smooth through the points
+      ctx.lineTo(ps[ps.length - 1].x, ps[ps.length - 1].y); ctx.stroke(); return; }
     const a = jcXY(H, d.a); if (!a) return;
     if (d.type === 'trend' || d.type === 'zone') { const b = jcXY(H, d.b); if (!b) return;
       if (d.type === 'trend') { const col = d.c || '#00d4ff'; ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
