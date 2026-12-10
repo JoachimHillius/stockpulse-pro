@@ -1,13 +1,13 @@
 -- MAG 7+ / runner meter colours: weak up is blue (was yellow), flat is one yellow square (was a white one / nothing).
 -- Runs after 20261218_lockdown.sql: "create or replace" keeps each function's existing access rules, and nothing is granted here.
 
--- The one source of the squares on Telegram.
+-- The one source of the squares on Telegram. Already live: this is the same text, kept here so the repo matches the database.
 create or replace function public.sp_meter_sq(p_n integer, p_strong boolean, p_up boolean)
 returns text language sql immutable as $function$
   select case when p_n >= 6 then '🟪🟪🟪🟪🟪'
-              when p_n = 0 then '🟨'
+              when p_n <= 0 then '🟨'
               else repeat(case when p_up then case when p_strong then '🟩' else '🟦' end
-                               else case when p_strong then '🟥' else '🟧' end end, greatest(p_n, 0)) end
+                               else case when p_strong then '🟥' else '🟧' end end, p_n) end
 $function$;
 
 -- The flat message wrote its own square. Patched in place so the rest of the live function stays exactly as it is.
