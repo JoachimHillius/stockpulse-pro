@@ -1,4 +1,4 @@
--- STEP 177. NOT APPLIED — Joachim applies it (SQL Editor), after the new outlook35 / price-scan functions are deployed.
+-- STEP 177. NOT APPLIED — Joachim applies it (SQL Editor) BEFORE the new outlook35 is deployed: the old colour constraint would reject blue / yellow rows.
 -- 1) verified bull / bear ETF names  2) five meter colours  3) tier square on the premarket message  4) the 4:05 AM schedule.
 
 -- 1) ETF names (source: Direxion's single-stock ETF page; bull 2x / bear 1x). UPDATE only, no new rows.
