@@ -235,21 +235,42 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
     ok(v.at > 0 && v.cells.NVDA?.[0] === '9:30–10:00 · 0.5% ↑55%' && v.cells.AAPL?.[0] === '4:00–4:30 PM · 0.3% →50%' && v.cells.TSLA?.[0] === '12:00–12:30 · 1.1% ↓45%' && v.cells.MSFT?.[0] === '—', `${tag} MAG 7+ ${mode}: Best time column (${v.cells.NVDA?.[0]} | ${v.cells.AAPL?.[0]})`);
     ok(v.cells.TSLA?.[1] === true && v.cells.NVDA?.[1] === false && v.widths === String(v.heads), `${tag} MAG 7+ ${mode}: only the window running now is highlighted; columns line up (${v.widths}/${v.heads})`);
   }
+  const look = await page.evaluate(() => {
+    const table = document.getElementById('jr-eod-tbl'), at = [...table.querySelectorAll('th')].findIndex((t) => t.textContent === '$ traded');
+    const font = (el) => { const c = getComputedStyle(el); return `${c.fontSize} ${c.fontWeight}`; };
+    const buttons = [...table.querySelectorAll('.mt-best')], traded = buttons[0].closest('tr').cells[at];
+    return { traded: font(traded), best: [...new Set(buttons.map(font))].join(), now: buttons.some((b) => b.classList.contains('mt-now')),
+      white: buttons.every((b) => getComputedStyle(b).color === 'rgb(255, 255, 255)'),
+      oneLine: buttons.every((b) => b.offsetHeight < 2 * parseFloat(getComputedStyle(b).fontSize) + 8 && b.scrollWidth <= b.clientWidth + 1) };
+  });
+  ok(look.best === look.traded && look.white && look.now, `${tag} Best time text is white, same size and weight as $ traded (${look.best} / ${look.traded}), also in the running window`);
+  ok(look.oneLine, `${tag} Best time stays on one line`);
   await page.click('#jr-eod .mt-best >> text=9:30–10:00');
+  const inPop = await page.evaluate(() => [...document.querySelectorAll('#mt-pop tr')].slice(1).flatMap((r) => [r.cells[1], r.cells[2]].map((c) => {
+    const s = getComputedStyle(c); return `${s.fontSize} ${s.fontWeight} ${s.color}${c.querySelector('b') ? ' bold' : ''}${c.offsetHeight < 34 ? '' : ' wraps ' + c.offsetHeight}`;
+  })));
+  ok(inPop.length === 10 && inPop.every((v) => v === `${look.traded} rgb(255, 255, 255)`), `${tag} click table: window and typical move are white, same size as $ traded, one line (${[...new Set(inPop)].join(' | ')})`);
   const pop = await page.evaluate(() => { const m = document.getElementById('mt-pop'); return m && { rows: [...m.querySelectorAll('tr')].slice(1).map((r) => [...r.cells].map((c) => c.textContent).join('|')), text: m.textContent }; });
   ok(pop?.rows[0] === '1|9:30–10:00|0.52% ↑55%|0.62%|8.4%|60' && pop.rows[1] === '2|4:00–4:30 AM|0.40% ↓45%|0.50%|—|44' && pop.rows.length === 5 && /Typical.*Average/.test(pop.text) && /NVDA/.test(pop.text) && /Updated 12\/8\/2026/.test(pop.text), `${tag} click: top times table with update date (${pop?.rows.join(' / ')})`);
   const arrows = await page.evaluate(() => {
     const paint = (name) => { const probe = document.body.appendChild(document.createElement('i')); probe.style.color = `var(${name})`; const c = getComputedStyle(probe).color; probe.remove(); return c; };
-    const names = { [paint('--green')]: 'green', [paint('--red')]: 'red', [paint('--text3')]: 'grey' };
+    const names = { [paint('--green')]: 'green', [paint('--red')]: 'red', [paint('--text')]: 'white' };
     return [...document.querySelectorAll('#mt-pop .mt-up')].map((a) => [a.textContent, names[getComputedStyle(a).color], a.title]);
   });
-  ok(arrows.map((a) => a.slice(0, 2).join(' ')).join() === '↑55% green,↓45% red,→54% grey,→46% grey,↑57% green', `${tag} arrow and colour at the 55 / 45 edges, on all 5 rows (${arrows.map((a) => a[0]).join(' ')})`);
+  ok(arrows.map((a) => a.slice(0, 2).join(' ')).join() === '↑55% green,↓45% red,→54% white,→46% white,↑57% green', `${tag} arrow and colour at the 55 / 45 edges, on all 5 rows (${arrows.map((a) => a[0]).join(' ')})`);
   ok(arrows[4]?.[2] === 'up on 57% of the last 60 days in this window' && arrows[1]?.[2] === 'up on 45% of the last 44 days in this window', `${tag} arrow tooltip says how often and over how many days`);
   await page.keyboard.press('Escape');
   ok(await page.evaluate(() => !document.getElementById('mt-pop') && !!document.getElementById('jr-eod')), `${tag} Esc closes the small table, the Scan window stays`);
   await page.evaluate(() => jrEodScan('small', 'close'));
   await page.waitForTimeout(500);
   ok(await page.evaluate(() => ![...document.querySelectorAll('#jr-eod-tbl th')].some((t) => t.textContent === 'Best time')), `${tag} other tabs have no Best time column`);
+  // the pop-out never visits the Journal: it needs the same styles, or the white text sits on a pale default button
+  await page.goto(`http://localhost:${srv.address().port}/?view=scan`);
+  await page.waitForSelector('#jr-eod', { timeout: 20000 });
+  await page.evaluate(() => jrEodScan('mag', 'live'));
+  await page.waitForSelector('#jr-eod .mt-best');
+  const out = await page.evaluate(() => { const b = document.querySelector('#jr-eod .mt-best:not(.mt-now)'), c = getComputedStyle(b); return { color: c.color, back: c.backgroundColor, size: c.fontSize }; });
+  ok(out.color === 'rgb(255, 255, 255)' && out.back === 'rgba(0, 212, 255, 0.1)' && out.size === '11.5px', `${tag} pop-out window: white text on the dark button, same size (${out.size} on ${out.back})`);
   ok(!errs.length, `${tag} no page errors ${errs.join('; ')}`);
   await browser.close();
 }

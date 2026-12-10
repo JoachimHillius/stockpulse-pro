@@ -21318,6 +21318,7 @@ function jrEodAutoOpen() {
 function jrEodAutoLeave() { const m = document.getElementById('jr-eod'); if (m && m.dataset.auto && jrEodPhone() && !jrEodS().min) m.remove(); }
 async function jrEodScan(tab, mode, run) {
   if (!POP.is && popScanOpen()) { if (popOpen('scan')) return; }   // the pop-out is open: focus it instead of opening a second copy
+  jrCss();   // the pop-out never visits the Journal page, so it would have no table or button styles
   const E = jrEodState();
   if (tab === 'live' || tab === 'penny') { mode = tab === 'live' ? 'live' : 'close'; tab = 'small'; }   // old callers
   if (tab && tab !== E.tab) { E.tab = tab; E.sel = new Set(); E.scrollTop = 0; jrEodS().tab = tab; jrEodSave(); }
@@ -21484,22 +21485,23 @@ function mtIsNow(start, end) {
   const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })), m = et.getHours() * 60 + et.getMinutes();
   return et.getDay() >= 1 && et.getDay() <= 5 && m >= start && m < end;
 }
-const mtStyle = on => on ? 'background:rgba(250,204,21,.18);border-color:#facc15;color:#facc15;font-weight:700;' : '';
+// Same size and weight as the other cells; the window running now is marked by the yellow box.
+const mtStyle = on => 'white-space:nowrap;font-size:inherit;font-weight:inherit;color:var(--text);' + (on ? 'background:rgba(250,204,21,.18);border-color:#facc15;' : '');
 function mtTick() {
-  document.querySelectorAll('.mt-best').forEach(el => { const on = mtIsNow(+el.dataset.s, +el.dataset.e); el.classList.toggle('mt-now', on); el.style.cssText = 'white-space:nowrap;' + mtStyle(on); });
+  document.querySelectorAll('.mt-best').forEach(el => { const on = mtIsNow(+el.dataset.s, +el.dataset.e); el.classList.toggle('mt-now', on); el.style.cssText = mtStyle(on); });
 }
 // How often the window ended up: 55% or more ↑, 45% or less ↓, otherwise →.
 function mtArrow(w) {
   const up = Number(w.up_pct);
   const [arrow, color, shown] = up >= 55 ? ['↑', 'var(--green)', Math.round(up)] : up <= 45 ? ['↓', 'var(--red)', Math.round(up)]
-    : ['→', 'var(--text3)', Math.min(54, Math.max(46, Math.round(up)))];   // 54.7 must not read "→55%"
+    : ['→', 'var(--text)', Math.min(54, Math.max(46, Math.round(up)))];   // 54.7 must not read "→55%"
   return `<span class="mt-up" style="color:${color};" title="up on ${shown}% of the last ${w.days} days in this window">${arrow}${shown}%</span>`;
 }
 function mtCell(sym) {
   const w = (MT.map.get(sym) || [])[0];
   if (!w) return '<td style="color:var(--text3);" title="Not worked out yet">—</td>';
   const s = mtMin(w.window_start), e = mtMin(w.window_end), on = mtIsNow(s, e);
-  return `<td><button type="button" class="jr-btn sm mt-best${on ? ' mt-now' : ''}" data-s="${s}" data-e="${e}" style="white-space:nowrap;${mtStyle(on)}" onclick="mtOpen('${sym}')" title="${on ? 'Now inside this window. ' : ''}Click for the top 5 times (New York time)">${mtLabel(w)} · ${Number(w.median_move_pct).toFixed(1)}% ${mtArrow(w)}</button></td>`;
+  return `<td><button type="button" class="jr-btn sm mt-best${on ? ' mt-now' : ''}" data-s="${s}" data-e="${e}" style="${mtStyle(on)}" onclick="mtOpen('${sym}')" title="${on ? 'Now inside this window. ' : ''}Click for the top 5 times (New York time)">${mtLabel(w)} · ${Number(w.median_move_pct).toFixed(1)}% ${mtArrow(w)}</button></td>`;
 }
 function mtOpen(sym) {
   mtClose();
@@ -21511,7 +21513,7 @@ function mtOpen(sym) {
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;padding:14px 16px;max-width:100%;max-height:100%;overflow:auto;">
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;"><b style="color:var(--green);">${jrEsc(sym)} · best times (New York)</b><button type="button" class="jr-btn sm" style="margin-left:auto;" onclick="mtClose()" aria-label="Close">✕</button></div>
     <table class="jr-tbl"><tr><th>#</th><th>Window</th><th title="The middle day: half of the days moved more, half less. High to low in the window, as % of the previous close. The list is ranked by this. The arrow is how often the window ended higher than it started.">Typical</th><th title="Average move — a few big days, like earnings, pull it up">Average</th><th title="Share of the day's volume">Volume</th><th>Days</th></tr>
-    ${list.map(w => `<tr><td>${w.rank}</td><td style="white-space:nowrap;">${mtLabel(w)}</td><td style="white-space:nowrap;"><b>${Number(w.median_move_pct).toFixed(2)}%</b> ${mtArrow(w)}</td><td>${Number(w.avg_move_pct).toFixed(2)}%</td><td>${w.vol_share == null ? '—' : Number(w.vol_share).toFixed(1) + '%'}</td><td>${w.days}</td></tr>`).join('')}</table>
+    ${list.map(w => `<tr><td>${w.rank}</td><td style="white-space:nowrap;color:var(--text);">${mtLabel(w)}</td><td style="white-space:nowrap;color:var(--text);">${Number(w.median_move_pct).toFixed(2)}% ${mtArrow(w)}</td><td>${Number(w.avg_move_pct).toFixed(2)}%</td><td>${w.vol_share == null ? '—' : Number(w.vol_share).toFixed(1) + '%'}</td><td>${w.days}</td></tr>`).join('')}</table>
     <div style="font-size:11px;color:var(--text3);margin-top:8px;">Last 60 trading days · ranked by the typical (median) day · arrow = how often it ended up · Updated ${updated}</div></div>`;
   document.body.appendChild(m);
   window.addEventListener('keydown', mtEsc, true);
