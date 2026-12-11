@@ -58,7 +58,7 @@ ok([0, 24, 25, 59, 60, 74, 75, 100].map(riskLight).join() === 'red,red,orange,or
 
 const row = (d, x, s, extra = {}) => ({ d, spx_1400: 7500, spx_1555: s[0], spx_1600: s[1], xsp_1400: 750.6, xsp_1555: x[0], xsp_1600: x[1], spy_1400: 748.9, spy_1555: 749, spy_1600: 749.1, xsp_long: 745, xsp_short: 746, spx_long: 7470, spx_short: 7475, xsp_entry: null, spx_entry: null, xsp_sp_1400_bid: null, risk_score: null, risk_light: null, risk_reason: null, strikes_edited: false, note: null, source: 'backfill', ...extra });
 const QUARTER = d => ['14:15', '14:30', '14:45', '15:00', '15:15', '15:30', '15:45'].map((t, i) => ({ d, t, spx: 7480 + i * 10, xsp: 748 + i, spy: 747.5, spx_dist: i * 5 - 5, xsp_dist: 2 - i, xsp_mark: i ? 1 : null, spx_mark: 4.85 }));
-const FIX = () => [row('2026-12-08', [747, 745.4], [7485, 7472], { risk_score: 48, risk_light: 'orange', risk_reason: 'choppy 1.8× normal, VIX +6%', xsp_entry: 0.8, spx_entry: 4, xsp_sp_1400_bid: 4.2, xsp_sp_1400_ask: 5.2, xsp_sp_1400_mark: 4.7, spx_sp_1555_bid: 1, spx_sp_1555_ask: 1.5, spx_sp_1555_mark: 1.25 }), row('2026-12-07', [744, 746], [7465, 7475])];
+const FIX = () => [row('2026-12-08', [747, 745.4], [7485, 7472], { risk_score: 48, risk_light: 'orange', risk_reason: 'choppy 1.8× normal, VIX +6%', risk_light_1400: 'orange', light_1400_xsp: 'orange', cushion_1400_xsp_em: 1.9, reason_1400_xsp: 'choppy 1.8× normal, VIX +6%', light_1400_spx: 'red', cushion_1400_spx_em: 0.9, reason_1400_spx: 'skip: cushion only 0.9× expected move', light_1400_source: 'live', xsp_entry: 0.8, spx_entry: 4, xsp_sp_1400_bid: 4.2, xsp_sp_1400_ask: 5.2, xsp_sp_1400_mark: 4.7, spx_sp_1555_bid: 1, spx_sp_1555_ask: 1.5, spx_sp_1555_mark: 1.25 }), row('2026-12-07', [744, 746], [7465, 7475])];
 
 for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const [w, h, label] of [[1400, 900, 'desktop'], [390, 844, 'iPhone']]) {
   const tag = `${bn} ${label}`, browser = await bt.launch(), ctx = await browser.newContext({ viewport: { width: w, height: h } }), errs = [], writes = [];
@@ -82,19 +82,19 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   ok(JSON.stringify(math) === JSON.stringify(['FULL 1 20', 'PARTIAL 0.4 -40', 'WORTHLESS 0 -80', 'FULL 5 100', 'FULL 1 null']), `${tag}: status and P&L math ${JSON.stringify(math)}`);
   const text = sel => page.locator(sel).innerText().then(t => t.replace(/\s+/g, ' '));
   const heads = await page.locator('#xsp-table th').count(), first = await page.locator('#xsp-table tbody tr').first().getAttribute('data-d');
-  ok(heads === 24 && first === '2026-12-08', `${tag}: 24 columns, newest first (${heads}, ${first})`);
+  ok(heads === 24 && first === '2026-12-08', `${tag}: 24 columns (the 2:00 PM light replaces Risk 2 PM), newest first (${heads}, ${first})`);
   ok(await text('#xsp-table tbody tr[data-d="2026-12-08"]').then(t => t.includes('4.20 / 5.20 / 4.70') && t.includes('1.00 / 1.50 / 1.25')) && (await page.locator('#xsp-table tbody tr[data-d="2026-12-07"] td[title^="Yahoo"]').first().innerText()) === '—', `${tag}: spread quotes shown, empty when none`);
   ok((await page.locator('#xsp-table th', { hasText: 'spread 3:55' }).count()) === 2 && (await page.locator('#xsp-table th', { hasText: 'Yahoo, may be ~15 min delayed' }).count()) === 4, `${tag}: quote columns say Yahoo may be delayed`);
   const colors = await page.evaluate(() => [[744.99, 745, 'xsp'], [745, 745, 'xsp'], [745.01, 745, 'xsp'], [746, 745, 'xsp'], [746.01, 745, 'xsp'], [7474, 7475, 'spx'], [7475, 7475, 'spx'], [7479.5, 7475, 'spx'], [7480, 7475, 'spx'], [7480.01, 7475, 'spx'], [null, 7475, 'spx']].map(a => xspColor(...a)));
   ok(JSON.stringify(colors) === JSON.stringify(['var(--red)', '', '#ff9f43', '#ff9f43', 'var(--green)', 'var(--red)', '', '#ff9f43', '#ff9f43', 'var(--green)', '']), `${tag}: colours red / none / orange (up to 1 strike) / green, XSP and SPX ${JSON.stringify(colors)}`);
   const priceColor = (d, n) => page.locator(`#xsp-table tbody tr[data-d="${d}"] td`).nth(n).evaluate(el => el.style.color);
   ok((await Promise.all([4, 5, 7, 8].map(n => priceColor('2026-12-08', n)))).join() === 'var(--green),var(--red),rgb(255, 159, 67),var(--red)' && (await Promise.all([3, 6, 9, 10, 11].map(n => priceColor('2026-12-08', n)))).join('') === '', `${tag}: SPX / XSP 3:55 and 4:00 coloured (green, red, orange, red), 2:00 and SPY not`);
-  // STEP 155: 2→4 PM move in index points — sits right after Risk 2 PM; up / down / zero / missing (made-up prices)
+  // STEP 155: 2→4 PM move in index points — sits right after the 2:00 PM light; up / down / zero / missing (made-up prices)
   const moveHeads = await page.locator('#xsp-table thead th').allTextContents();
-  ok(moveHeads[1].startsWith('Risk 2 PM') && moveHeads[2] === '2→4 PM', `${tag}: "2→4 PM" column right after Risk 2 PM`);
+  ok(moveHeads[1].startsWith('2:00 PM light') && moveHeads[2] === '2→4 PM' && !moveHeads.some(t => t.includes('Risk 2 PM')), `${tag}: "2:00 PM light" is the only light column, then "2→4 PM"`);
   const moveCell = d => page.locator(`#xsp-table tbody tr[data-d="${d}"] td.xsp-2to4`);
   const moveText = async d => (await moveCell(d).innerText()).replace(/\s+/g, ' ');
-  ok(await page.locator('#xsp-table tbody tr[data-d="2026-12-08"] td').nth(2).getAttribute('class') === 'xsp-2to4', `${tag}: the move cell is the cell right after the risk cell`);
+  ok(await page.locator('#xsp-table tbody tr[data-d="2026-12-08"] td').nth(2).getAttribute('class') === 'xsp-2to4', `${tag}: the move cell is the cell right after the 2:00 PM light cell`);
   ok(await moveText('2026-12-08') === 'SPX −28.00 XSP −5.20' && await moveText('2026-12-07') === 'SPX −25.00 XSP −4.60', `${tag}: down days show the minus sign and 2 decimals`);
   await page.evaluate(() => {
     window.__xspRows = XSP.rows;
@@ -108,8 +108,8 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   ok(await moveText('2026-11-25') === 'SPX 0.00 XSP 0.00', `${tag}: a move that rounds to 0.00 has no sign`);
   await page.evaluate(() => { XSP.rows = window.__xspRows; xspRender(); });
   ok((await moveColors('2026-12-08')).join() === 'jr-neg,jr-neg', `${tag}: red when down`);
-  const riskCell = d => page.locator(`#xsp-table tbody tr[data-d="${d}"] td.xsp-risk`);
-  ok((await riskCell('2026-12-08').innerText()) === '🟠 48' && (await riskCell('2026-12-08').getAttribute('title')) === '🟠 48 — choppy 1.8× normal, VIX +6%' && (await riskCell('2026-12-07').innerText()) === '—', `${tag}: Risk 2 PM shows light and score, hover gives the reason, empty when none`);
+  const lightCell = d => page.locator(`#xsp-table tbody tr[data-d="${d}"] td.xsp-light1400`);
+  ok((await lightCell('2026-12-08').innerText()).replace(/\s+/g, ' ') === 'XSP 🟠 1.9× SPX 🔴 0.9×' && (await lightCell('2026-12-08').locator('div').first().getAttribute('title')).includes('choppy 1.8× normal, VIX +6%') && (await lightCell('2026-12-07').innerText()) === '—' && (await page.locator('#xsp-table td.xsp-risk').count()) === 0, `${tag}: 2:00 PM light shows XSP and SPX with cushion, hover gives the reason, empty when none; no old Risk column`);
   ok(!(await page.locator('#xsp-legend').isVisible()), `${tag}: legend hidden at first`);
   await page.locator('#xsp-legend-btn').click();
   const legend = await text('#xsp-legend');
@@ -117,10 +117,12 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   await page.locator('#xsp-legend-btn').click();
   // STEP 151: banner on the event day itself (the test clock says Wed 2026-12-09, the Fed decision) and the note on an event row
   ok((await text('#xsp-event-banner')) === '⚠ Fed decision today 2:00 PM — light set to red', `${tag}: banner above the table on the day itself`);
-  await page.evaluate(() => { XSP.rows.push({ d: '2026-09-16', risk_score: 82, risk_light: 'red', risk_reason: 'Fed decision today 2:00 PM — 🔴 (score 82)' }, { d: '2026-09-17', risk_score: 82, risk_light: 'green', risk_reason: 'calm and steady' }, { d: '2026-09-11', risk_score: 81, risk_light: 'orange', risk_reason: 'CPI today 8:30 AM — 🟠 (score 81)' }, { d: '2026-11-10', risk_score: 10, risk_light: 'red', risk_reason: 'CPI today 8:30 AM — 🔴 (score 10)' }); xspRender(); });
-  const evCell = d => page.locator(`#xsp-table tbody tr[data-d="${d}"] td.xsp-risk`);
-  ok((await evCell('2026-09-16').innerText()).replace(/\s+/g, ' ') === '🔴 82 ⚠ Fed decision' && (await evCell('2026-09-16').getAttribute('title')) === '⚠ Fed decision today 2:00 PM — light set to red' && (await evCell('2026-09-17').innerText()) === '🟢 82' && (await evCell('2026-09-17').getAttribute('title')) === '🟢 82 — calm and steady', `${tag}: event row shows the red light, its score and the note; a normal row is unchanged`);
-  ok((await evCell('2026-09-11').innerText()).replace(/\s+/g, ' ') === '🟠 81 ⚠ CPI' && (await evCell('2026-09-11').getAttribute('title')) === '⚠ CPI today 8:30 AM — light set to orange' && (await evCell('2026-11-10').getAttribute('title')) === '⚠ CPI today 8:30 AM — light set to red', `${tag}: CPI day shows orange with its note; a calculated red stays red`);
+  await page.evaluate(() => { const L = (d, light, reason) => ({ d, risk_light_1400: light, light_1400_xsp: light, light_1400_spx: light, reason_1400_xsp: reason, reason_1400_spx: reason, cushion_1400_xsp_em: 2, cushion_1400_spx_em: 2, light_1400_source: 'live' });
+    XSP.rows.push(L('2026-09-16', 'red', 'Fed decision today 2:00 PM — 🔴 (score 82)'), L('2026-09-17', 'green', 'calm and steady'), L('2026-09-11', 'orange', 'CPI today 8:30 AM — 🟠 (score 81)'), L('2026-11-10', 'red', 'CPI today 8:30 AM — 🔴 (score 10)')); xspRender(); });
+  const evCell = d => page.locator(`#xsp-table tbody tr[data-d="${d}"] td.xsp-light1400`);
+  const evText = async d => (await evCell(d).innerText()).replace(/\s+/g, ' ');
+  ok(await evText('2026-09-16') === 'XSP 🔴 2.0× SPX 🔴 2.0× ⚠ Fed decision' && (await evCell('2026-09-16').locator('.xsp-event-note').getAttribute('title')) === '⚠ Fed decision today 2:00 PM — light set to red' && await evText('2026-09-17') === 'XSP 🟢 2.0× SPX 🟢 2.0×' && (await evCell('2026-09-17').locator('.xsp-event-note').count()) === 0, `${tag}: event row shows the red lights and the note; a normal row is unchanged`);
+  ok(await evText('2026-09-11') === 'XSP 🟠 2.0× SPX 🟠 2.0× ⚠ CPI' && (await evCell('2026-09-11').locator('.xsp-event-note').getAttribute('title')) === '⚠ CPI today 8:30 AM — light set to orange' && (await evCell('2026-11-10').locator('.xsp-event-note').getAttribute('title')) === '⚠ CPI today 8:30 AM — light set to red', `${tag}: CPI day shows orange with its note; a calculated red stays red`);
   await page.evaluate(() => { XSP.rows = XSP.rows.filter(r => r.d >= '2026-12-01'); xspRender(); });
   // STEP 145: "▸ 15 min" opens that day's 7 snapshots under its row
   const quarter = page.locator('tr.xsp-q[data-q="2026-12-08"]');

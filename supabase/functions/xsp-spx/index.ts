@@ -9,10 +9,13 @@
 //  mode "quarter" (STEP 145): the 15-minute snapshots 2:15 … 3:45 PM into xsp_spx_15min + one Telegram message each.
 //  mode "event_lights" (STEP 151): sets the stored light of past event days to red.
 //  mode "risk": fills the risk score of stored days that have none.
+//  The fixed 2:00 PM light: worked out once from the same 10:00–2:00 bars, stored in its own columns (risk_*_1400 …), never overwritten (the database also locks it).
+//    New rule: a product whose cushion (2:00 price − long strike) is under 1.5× the expected move is red. It goes into the 2:00 PM Telegram message.
+//  mode "light1400": fills the 2:00 PM light of stored days that have none, from the stored values (no Yahoo).
 // Strikes, entries and notes the user typed are never overwritten.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { etToday, isUsTradingDay } from '../_shared/market-days.ts';
-import { alertText, eventOn, eventResult, quarterText, riskLight, riskResult, slotAt, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
+import { alertText, eventOn, eventResult, light1400Columns, quarterText, riskLight, riskResult, slotAt, spreadQuote, spxStrikes, xspStrikes } from './rules.js';
 import { yahooSession, YAHOO_UA } from '../_shared/yahoo.ts';
 import { guard } from '../_shared/guard.ts';
 
@@ -66,20 +69,32 @@ async function loadVix(range: string) {
 
 // The 2 PM risk columns for day d from the 10:00–14:00 bars (nothing after 2 PM is used). Null when a bar is missing; no VIX bars still scores.
 // `strikes` = the row's own short strikes and 2:00 XSP price, so a strike you edited is what the cushion is measured against.
-function riskColumns(s: Series, vix: Record<string, Record<string, Bar>>, d: string,
+function riskResultFor(s: Series, vix: Record<string, Record<string, Bar>>, d: string,
   strikes: { spx_short: number | null; xsp_short: number | null; xsp_1400: number | null }) {
   const day = s.spx.bars[d];
   const bars = [10, 11, 12, 13].flatMap(h => [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55].map(m => day?.[`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`]));
   if (!day?.['14:00']?.o || bars.some(b => !b || b.o == null || b.h == null || b.l == null || b.c == null)) return null;
-  const result = riskResult({ bars: bars.map(b => ({ o: b!.o, h: b!.h, l: b!.l, c: b!.c })), price14: day['14:00'].o,
+  return riskResult({ bars: bars.map(b => ({ o: b!.o, h: b!.h, l: b!.l, c: b!.c })), price14: day['14:00'].o,
     vix10: vix[d]?.['10:00']?.o ?? null, vix14: vix[d]?.['14:00']?.o ?? null,
     spxShort: strikes.spx_short, xspShort: strikes.xsp_short, xspPrice14: strikes.xsp_1400 }, d);
+}
+function riskColumns(s: Series, vix: Record<string, Record<string, Bar>>, d: string,
+  strikes: { spx_short: number | null; xsp_short: number | null; xsp_1400: number | null }) {
+  const result = riskResultFor(s, vix, d, strikes);
   if (!result) return null;
   const i = result.inputs, n = (v: number | null) => (v == null ? null : Math.round(v * 10000) / 10000);
   return { risk_trend_pct: n(i.trend_pct), risk_up_share: n(i.up_share), risk_r2: n(i.r2), risk_chop_ratio: n(i.chop_ratio), risk_wick_pct: n(i.wick_pct),
     risk_drop_pts: n(i.drop_pts), risk_range_pos: n(i.range_pos), risk_vix_chg_pct: n(i.vix_chg_pct), risk_expected_move: n(i.expected_move),
     risk_cushion_spx_em: n(i.cushion_spx_em), risk_cushion_xsp_em: n(i.cushion_xsp_em),
     risk_score: result.score, risk_light: result.light, risk_reason: result.reason };
+}
+
+// the 2:00 PM light of one day, from the risk result and the row's own prices and strikes (a null price counts as missing, not 0)
+const num = (v: unknown) => (v == null ? NaN : Number(v));
+// deno-lint-ignore no-explicit-any
+function light1400From(result: any, row: Record<string, unknown>, source: string) {
+  return light1400Columns({ score: result.score, light: result.light, reason: result.reason, expectedMove: Math.round(result.inputs.expected_move * 10000) / 10000,
+    spx1400: num(row.spx_1400), spxLong: num(row.spx_long), xsp1400: num(row.xsp_1400), xspLong: num(row.xsp_long), source, at: new Date().toISOString() });
 }
 
 // 14:00 = open of the 14:00 bar; 15:55 = close of the 15:50 bar. XSP falls back to SPX ÷ 10 and says so.
@@ -240,6 +255,31 @@ Deno.serve(guard(async (req: Request) => {
       return true;
     };
 
+    // The 2:00 PM light is written only while risk_at_1400 is empty: stored once, never overwritten (the database trigger agrees).
+    const storeLight = async (d: unknown, columns: Record<string, unknown> | null) => {
+      if (!columns) return false;
+      const { data, error } = await supa.from(TABLE).update(columns).eq('user_id', owner).eq('d', d).is('risk_at_1400', null).select('d');
+      if (error) throw new Error(error.message);
+      return (data || []).length > 0;
+    };
+    const fillLight = async (s: Series, vix: Record<string, Record<string, Bar>>, row: Record<string, unknown>, source: string) => {
+      if (row.risk_at_1400 != null) return false;
+      const result = riskResultFor(s, vix, String(row.d), { spx_short: num(row.spx_short), xsp_short: num(row.xsp_short), xsp_1400: num(row.xsp_1400) });
+      return result ? await storeLight(row.d, light1400From(result, row, source)) : false;
+    };
+
+    if (body.mode === 'light1400') {   // one-off: past days, from the stored score, expected move, prices and strikes
+      const { data: stored, error } = await supa.from(TABLE).select('*').eq('user_id', owner).is('risk_at_1400', null).limit(1000);
+      if (error) throw new Error(error.message);
+      let filled = 0;
+      for (const row of (stored || []).filter(r => r.risk_score != null)) {
+        const columns = light1400Columns({ score: num(row.risk_score), light: row.risk_light, reason: row.risk_reason, expectedMove: num(row.risk_expected_move),
+          spx1400: num(row.spx_1400), spxLong: num(row.spx_long), xsp1400: num(row.xsp_1400), xspLong: num(row.xsp_long), source: 'backfill', at: new Date().toISOString() });
+        if (await storeLight(row.d, columns)) filled++;
+      }
+      return Response.json({ status: 'ok', checked: (stored || []).length, filled });
+    }
+
     if (body.mode === 'backfill') {
       const [s, vix] = await Promise.all([loadAll('60d'), loadVix('60d')]);
       const days = Object.keys(s.spx.bars).filter(d => isUsTradingDay(d) && (d < today || (d === today && hour >= 16))).sort();
@@ -300,14 +340,27 @@ Deno.serve(guard(async (req: Request) => {
           return stored ? ((await fillRisk(s, vix, stored)) ? 'risk_saved' : 'no_risk') : 'no_row';
         } catch (e) { console.error('[xsp-spx] risk', String(e).slice(0, 120)); return 'risk_error'; }
       };
-      if (!added.length) return Response.json({ status: 'already_recorded', risk: await riskNow(), quotes: await recordQuotes(supa, owner, today, '1400') });   // so the alert goes out once
-      const text = alertText({ xsp: prices.xsp_1400!, spx: prices.spx_1400, spy: prices.spy_1400!, xspFromSpx: calculated, event: eventOn(today) });
+      // the 2:00 PM light: a failure here must not stop the alert (it then goes out without the light line) or the quotes
+      const lightNow = async (known: Record<string, unknown> | null) => {
+        try {
+          if (known) return (await storeLight(today, known)) ? 'light_saved' : 'light_kept';
+          const { data: stored } = await supa.from(TABLE).select('*').eq('user_id', owner).eq('d', today).maybeSingle();
+          return stored ? ((await fillLight(s, vix, stored, 'live')) ? 'light_saved' : 'no_light') : 'no_row';
+        } catch (e) { console.error('[xsp-spx] light', String(e).slice(0, 120)); return 'light_error'; }
+      };
+      if (!added.length) return Response.json({ status: 'already_recorded', risk: await riskNow(), light: await lightNow(null), quotes: await recordQuotes(supa, owner, today, '1400') });   // so the alert goes out once
+      let light1400: Record<string, unknown> | null = null;
+      try {
+        const result = riskResultFor(s, vix, today, { ...strikes(prices), xsp_1400: prices.xsp_1400 });
+        if (result) light1400 = light1400From(result, { spx_1400: prices.spx_1400, xsp_1400: prices.xsp_1400, ...strikes(prices) }, 'live');
+      } catch (e) { console.error('[xsp-spx] light calc', String(e).slice(0, 120)); }
+      const text = alertText({ xsp: prices.xsp_1400!, spx: prices.spx_1400, spy: prices.spy_1400!, xspFromSpx: calculated, event: eventOn(today), light1400 });
       const { error } = await supa.from('telegram_outbox').insert({ text });
       if (error) throw new Error('outbox: ' + error.message);
       const sent = await fetch(url + '/functions/v1/telegram-outbox', { method: 'POST',
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(30000) });
       await sent.body?.cancel();
-      return Response.json({ status: 'recorded_2pm', risk: await riskNow(), quotes: await recordQuotes(supa, owner, today, '1400') });   // after the alert, so a slow Yahoo can't delay it
+      return Response.json({ status: 'recorded_2pm', risk: await riskNow(), light: await lightNow(light1400), quotes: await recordQuotes(supa, owner, today, '1400') });   // after the alert, so a slow Yahoo can't delay it
     }
 
     // 4 PM hour. price_history can still hold a part-day candle for today, so today uses Yahoo's close;
@@ -315,6 +368,10 @@ Deno.serve(guard(async (req: Request) => {
     const close = closePrices(s, today, {});
     const row = newRow(s, today, 'live', close, vix);   // covers a missed 2 PM run (no late alert)
     if (row) await insert([row]);
+    try {   // a missed 2 PM run: the light is worked out now from the same 2:00 PM bars and marked "late"
+      const { data: stored } = await supa.from(TABLE).select('*').eq('user_id', owner).eq('d', today).maybeSingle();
+      if (stored) await fillLight(s, vix, stored, 'late');
+    } catch (e) { console.error('[xsp-spx] late light', String(e).slice(0, 120)); }
     const { prices } = dayPrices(s, today);
     const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
     for (const [k, v] of Object.entries({ ...prices, ...close })) if (v != null && !k.endsWith('_1400')) update[k] = v;

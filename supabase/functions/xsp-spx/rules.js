@@ -48,9 +48,9 @@ const eventWarning = event => (event ? `⚠ ${eventNote(event)} — ${eventLevel
 
 const price2 = v => (v == null ? '—' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
-export function alertText({ xsp, spx, spy, xspFromSpx, event }) {
-  const a = xspStrikes(xsp), b = spxStrikes(spx);
-  return `${eventWarning(event)}XSP/SPX 2:00 PM — XSP ${price2(xsp)} → ${a.long} / ${a.short} · SPX ${price2(spx)} → ${b.long} / ${b.short} · SPY ${price2(spy)}${xspFromSpx ? ' (XSP calculated from SPX)' : ''}`;
+export function alertText({ xsp, spx, spy, xspFromSpx, event, light1400 }) {
+  const a = xspStrikes(xsp), b = spxStrikes(spx), light = light1400 ? lightText(light1400) : '';
+  return `${eventWarning(event)}XSP/SPX 2:00 PM — XSP ${price2(xsp)} → ${a.long} / ${a.short} · SPX ${price2(spx)} → ${b.long} / ${b.short} · SPY ${price2(spy)}${xspFromSpx ? ' (XSP calculated from SPX)' : ''}${light ? `\n2:00 PM light: ${light}` : ''}`;
 }
 
 const round2 = v => Math.round(v * 100) / 100;
@@ -164,6 +164,43 @@ export function riskResult(inputs, date) {
   const event = date ? eventOn(date) : null;
   const calculated = riskLight(score), forced = event ? eventResult(event, score, calculated) : null;
   return { inputs: i, score, light: forced ? forced.light : calculated, reason: forced ? forced.reason : riskReason(i, parts) };
+}
+
+// ===== The fixed 2:00 PM light =====
+// The score and light above are worked out once from the 10:00–2:00 bars. The 2:00 PM light is stored apart from them and never changed later.
+// New rule, per product: cushion = (2:00 PM price − LONG strike) ÷ the expected move for the rest of the day. Under 1.5× → red "skip".
+// All other rules are the ones above (score cut-offs, event days). XSP's expected move is SPX's ÷ 10.
+export const MIN_CUSHION_EM = 1.5;
+const round4 = v => Math.round(v * 10000) / 10000;
+// one decimal, cut down (1.46 must not read "1.5× … skip")
+const oneDecimal = v => (Math.floor(v * 10 + 1e-9) / 10).toFixed(1);
+
+export function longCushion(price, longStrike, expectedMovePoints) {
+  return Number.isFinite(price) && Number.isFinite(longStrike) && expectedMovePoints > 0 ? round4((price - longStrike) / expectedMovePoints) : null;
+}
+
+// the light of one product: the base light, unless its own cushion is under 1.5× (then red, with the reason first)
+export function productLight(base, cushion) {
+  if (cushion == null || !(cushion < MIN_CUSHION_EM)) return { light: base.light, reason: base.reason };
+  const skip = `skip: cushion only ${oneDecimal(cushion)}× expected move`;
+  return { light: 'red', reason: base.light === 'red' && base.reason ? `${skip} · ${base.reason}` : skip };
+}
+
+// every 2:00 PM column for one day, from values that are stored anyway (so a past day gives the same answer as the live run)
+export function light1400Columns({ score, light, reason, expectedMove, spx1400, spxLong, xsp1400, xspLong, source, at }) {
+  if (!Number.isFinite(score) || !light) return null;
+  const base = { light, reason: reason || '' };
+  const cushionSpx = longCushion(spx1400, spxLong, expectedMove), cushionXsp = longCushion(xsp1400, xspLong, expectedMove / 10);
+  const x = productLight(base, cushionXsp), s = productLight(base, cushionSpx);
+  return { risk_light_1400: light, risk_score_1400: score, risk_reason_1400: base.reason, cushion_1400_xsp_em: cushionXsp, cushion_1400_spx_em: cushionSpx,
+    light_1400_xsp: x.light, reason_1400_xsp: x.reason, light_1400_spx: s.light, reason_1400_spx: s.reason, light_1400_source: source, risk_at_1400: at };
+}
+
+// "XSP 🟢 · SPX 🔴 skip: cushion 0.9× expected move" — a reason is added for the cushion skip only
+export function lightText(cols) {
+  if (!cols || !cols.light_1400_xsp || !cols.light_1400_spx) return '';
+  const part = (name, light, cushion) => `${name} ${RISK_ICON[light]}${cushion != null && cushion < MIN_CUSHION_EM ? ` skip: cushion ${oneDecimal(cushion)}× expected move` : ''}`;
+  return `${part('XSP', cols.light_1400_xsp, cols.cushion_1400_xsp_em)} · ${part('SPX', cols.light_1400_spx, cols.cushion_1400_spx_em)}`;
 }
 
 // ===== STEP 145: 15-minute updates between 2:00 and 4:00 PM ET =====
