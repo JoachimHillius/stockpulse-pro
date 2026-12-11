@@ -19092,6 +19092,7 @@ function jrCss() {
 .jr-btn.del{border-color:var(--cyan);color:var(--cyan);background:rgba(0,212,255,.08);font-weight:700;}   /* delete ✕ on cards: blue, red is kept for "out of line" */
 .jr-btn.sm{font-size:10px;padding:3px 9px;}
 .cf-flash{color:var(--green);animation:cfPulse 1s ease-in-out infinite;}
+.jr-both{display:inline-block;margin-left:5px;padding:0 6px;border:1px solid var(--cyan);border-radius:8px;color:var(--cyan);font-size:9px;font-weight:700;letter-spacing:.5px;vertical-align:middle;cursor:help;}
 @keyframes cfPulse{50%{opacity:.2;}}
 .jr-sp{margin-left:auto;}
 .jr-card{background:var(--bg2);border:1px solid var(--border2);border-radius:8px;padding:10px 12px;}
@@ -21244,14 +21245,18 @@ function jrNextTD() {   // before 9:30 AM on a weekday → today; else the next 
   return d.toLocaleDateString('en-CA');
 }
 // Live-scan filters (STEP 94) — per tab (STEP 101): Small stocks · Large caps; kept on this computer
-const JR_LIVEF0 = { min: 0.10, max: 20, mode: 'up', chg: 5, dol: 500000 };
-const JR_LIVEF0_L = { min: 10, max: 0, mode: 'both', chg: 2, dol: 5000000 };   // max 0 = no limit
+const JR_LIVEF0 = { mode: 'up', chg: 5, dol: 500000 };   // what is small / large is decided by the size rule in the database (sp_size_tier), not by a price band
+const JR_LIVEF0_L = { mode: 'both', chg: 2, dol: 5000000 };
 const jrLfKey = tab => tab === 'large' ? 'sp_live_filters_large' : 'sp_live_filters';
 const jrLf0 = tab => tab === 'large' ? JR_LIVEF0_L : JR_LIVEF0;
-function jrLiveF(tab) { tab = tab || (JR.eod && JR.eod.tab) || 'small'; let f = null; try { f = JSON.parse(localStorage.getItem(jrLfKey(tab)) || 'null'); } catch (_) { /**/ } return { ...jrLf0(tab), ...(f || {}) }; }
+function jrLiveF(tab) {
+  tab = tab || (JR.eod && JR.eod.tab) || 'small'; let f = null; try { f = JSON.parse(localStorage.getItem(jrLfKey(tab)) || 'null'); } catch (_) { /**/ }
+  const F0 = jrLf0(tab), saved = f || {};
+  return Object.fromEntries(Object.keys(F0).map(k => [k, saved[k] ?? F0[k]]));   // an old saved price min / max is ignored
+}
 function jrLiveFSet(key, val) {
   const tab = JR.eod.tab, f = jrLiveF(tab), F0 = jrLf0(tab);
-  if (key === 'min' || key === 'max' || key === 'chg') { const n = parseFloat(val); f[key] = isFinite(n) && n >= 0 ? n : F0[key]; }
+  if (key === 'chg') { const n = parseFloat(val); f[key] = isFinite(n) && n >= 0 ? n : F0[key]; }
   else if (key === 'dol') f.dol = Number(val) || 0; else if (key === 'mode') f.mode = val; else if (key === 'reset') Object.assign(f, F0);
   try { localStorage.setItem(jrLfKey(tab), JSON.stringify(f)); } catch (_) { /**/ }
   jrEodScan(null, null, true);
@@ -21261,14 +21266,14 @@ function jrLiveFBar() {
   const seg = (opts, cur, key) => `<div class="jr-seg">${opts.map(([v, l, t]) => `<button class="${String(cur) === String(v) ? 'on' : ''}" title="${t || ''}" onclick="jrLiveFSet('${key}','${v}')">${l}</button>`).join('')}</div>`;
   const dflt = JSON.stringify(f) === JSON.stringify(F0), L = tab === 'large';
   return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--text2);margin-bottom:8px;padding:6px 8px;border:1px dashed var(--border);border-radius:6px;">
-    <span><b>Price</b> $${inp('min', 64, 'Lowest price')} – $${inp('max', 64, L ? 'Highest price (0 = no limit)' : 'Highest price')}</span>
     <span><b>Change</b> ${seg([['up', 'Up', 'Up at least the % on the right'], ['down', 'Down', 'Down at least the %'], ['both', 'Both ±', 'Up or down at least the %'], ['any', 'Any', 'No % limit — every measured stock']], f.mode, 'mode')}
       ${f.mode === 'any' ? '' : inp('chg', 50, 'Minimum move in %') + '%'}</span>
     <span><b>$ traded</b> ${seg(L ? [[0, 'Off'], [1000000, '$1M'], [5000000, '$5M'], [25000000, '$25M']] : [[0, 'Off'], [200000, '$200K'], [500000, '$500K'], [1000000, '$1M']], f.dol, 'dol')}</span>
-    ${dflt ? '' : `<button class="jr-btn sm" onclick="jrLiveFSet('reset')" title="${L ? 'Back to $10+ · ±2% · $5M' : 'Back to $0.10–$20 · Up 5% · $500K'}">Reset</button>`}
+    ${dflt ? '' : `<button class="jr-btn sm" onclick="jrLiveFSet('reset')" title="${L ? 'Back to ±2% · $5M' : 'Back to Up 5% · $500K'}">Reset</button>`}
   </div>`;
 }
-// 🔎 Scan window (STEP 101): 3 tabs — Small stocks ($0.10–$20) · Large caps ($10+) · MAG 7+ — each 🌅 Live or Last close.
+// 🔎 Scan window (STEP 101): 3 tabs — Small stocks · Large caps · MAG 7+ — each 🌅 Live or Last close. Live small / large = the size rule (sp_size_tier);
+//  Last close still splits by price ($0.10–$20 / $10+) — it is the same list the Telegram digest uses.
 //  STEP 119: every scan run is saved (jr_eod_snaps). Opening, switching tab / mode, reload and pop-out show the newest saved row;
 //  a scan runs only on ↻ Rescan, a live-filter change, or when nothing is saved yet. The date box shows saved or rebuilt past days.
 const JR_MAG = ['TSLA', 'META', 'MSFT', 'AMZN', 'AAPL', 'GOOGL', 'NVDA', 'MU', 'AMD', 'AVGO', 'SNDK', 'TSM', 'SPCX', 'ANT'];
@@ -21461,8 +21466,8 @@ const JR_LIVE_N = 500;
 async function jrEodRun(k, tab, pastDate) {
   const supa = await getSupabaseAsync(), F = jrLiveF(tab), when = pastDate ? { p_d: pastDate } : {};
   const live = k === 'live' || k === 'llive' || k === 'mlive';
-  const q = k === 'live' ? supa.rpc('jr_live_scan', { p_n: JR_LIVE_N, p_min_px: F.min, p_max_px: F.max, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
-    : k === 'llive' ? supa.rpc('jr_big_live_scan', { p_list: 'large', p_n: JR_LIVE_N, p_min_px: F.min, p_max_px: F.max > 0 ? F.max : null, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
+  const q = k === 'live' ? supa.rpc('jr_live_scan', { p_n: JR_LIVE_N, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
+    : k === 'llive' ? supa.rpc('jr_big_live_scan', { p_list: 'large', p_n: JR_LIVE_N, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
     : k === 'mlive' ? supa.rpc('jr_big_live_scan', { p_list: 'mag', p_n: 20 })
     : k === 'mclose' ? supa.rpc('jr_eod_scan', { p_kind: 'large', p_n: JR_MAG.length, p_syms: JR_MAG, ...when })
     : supa.rpc('jr_eod_scan', { p_kind: k, p_n: 20, ...when });
@@ -21633,6 +21638,26 @@ function cfCell(sym, flags) {
     `Calls ÷ puts: ${ratio}`, `Next day's high reached +2% above the open on ${past}`].join('&#10;');
   return `<td class="cf-yes" style="color:var(--green);" title="${tip}">YES</td>`;
 }
+// "BOTH" chip: the stock is in the Small AND the Large list. sp_size_tiers() says so and why — the rule is not copied here.
+const TIERS = { map: new Map(), busy: false };
+async function tierLoad(rows) {
+  const need = [...new Set(rows.map(r => r.symbol))].filter(s => !TIERS.map.has(s) || Date.now() - TIERS.map.get(s).at > 5 * 60000);
+  if (TIERS.busy || !need.length) return;
+  TIERS.busy = true;
+  try {
+    const supa = await getSupabaseAsync();
+    for (let i = 0; i < need.length; i += 500) {
+      const part = need.slice(i, i + 500), { data, error } = await supa.rpc('sp_size_tiers', { p_syms: part });
+      if (error) throw error;
+      const got = new Set();
+      (Array.isArray(data) ? data : []).forEach(t => { got.add(t.symbol); TIERS.map.set(t.symbol, { tier: t.tier, why: t.why, at: Date.now() }); });
+      part.filter(s => !got.has(s)).forEach(s => TIERS.map.set(s, { tier: null, why: '', at: Date.now() }));
+    }
+    TIERS.busy = false; jrEodRender(); return;
+  } catch (e) { console.warn('Size tier not loaded:', e.message); need.forEach(s => TIERS.map.set(s, { tier: null, why: '', at: Date.now() })); }
+  TIERS.busy = false;
+}
+const tierChip = sym => { const t = TIERS.map.get(sym); return t && t.tier === 'both' ? ` <span class="jr-both" title="${jrEsc('In both lists: ' + t.why)}">BOTH</span>` : ''; };
 function jrEodRowHtml(r, i, opt) {
   const E = JR.eod, next = jrNextTD(), live = opt.live, px = v => v == null ? '—' : '$' + (v < 1 ? (+v).toFixed(4) : (+v).toFixed(2));
   const lk = opt.one ? (r.close >= 10 ? 'large' : 'penny') : jrEodLk();
@@ -21657,7 +21682,7 @@ function jrEodRowHtml(r, i, opt) {
     ${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
   }
   return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
-    <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${wmMarks(r.symbol)}${_wlSymBtns(r.symbol)}</td><td>${px(r.close)}</td>
+    <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${opt.tiers ? tierChip(r.symbol) : ''}${wmMarks(r.symbol)}${_wlSymBtns(r.symbol)}</td><td>${px(r.close)}</td>
     <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
     <td title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">${r.rv == null ? '—' : r.rv + '×'}${live && r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
     <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
@@ -21681,6 +21706,7 @@ function jrEodRender() {
   const mainHead = tab === 'small' ? baseHead : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
   if (tab === 'mag') mtLoad();
   cfLoad(); CF.shown = cfSig(); cfMarkSeen(tab);
+  if (live && tab !== 'mag') tierLoad(rows);
   wmEnsure();
   const typingQ = document.activeElement && document.activeElement.id === 'jr-eod-q';
   const qText = WM.q.scan, shown = tab === 'mag' ? rows.filter(r => (!qText || r.symbol.includes(qText)) && wmPass('scan', r.symbol)) : rows;   // STEP 301: MAG 7+ search + alert chips
@@ -21705,7 +21731,7 @@ function jrEodRender() {
           + (it.rows.some(r => r._mode === 'live') ? '' : `<tr><td></td><td colspan="9" style="font-size:10.5px;color:var(--text3);padding-top:0;">${it.sym}: no live row — no live quote or volume for it today yet.</td></tr>`);
       }).join('')}</table></div>` : '';
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;width:100%;height:100%;box-sizing:border-box;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.55);display:flex;flex-direction:column;padding:16px 18px;">
-    <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${[['small', 'Small stocks', '$0.10–$20'], ['large', 'Large caps', '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks']].map(([t, l, sub]) =>
+    <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${[['small', 'Small stocks', E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20'], ['large', 'Large caps', E.mode.large === 'live' ? '$10+ and $100M+' : '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks']].map(([t, l, sub]) =>
       `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
     <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + (D.d && D.d !== jrToday() ? ' · ' + jrShowMD(D.d) : '') : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(live ? D.d || jrToday() : D.d || rows.find(r => r.d)?.d ? jrDayAfter(D.d || rows.find(r => r.d).d) : next)}
       <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') : ''}</span></h3>
@@ -21731,7 +21757,7 @@ function jrEodRender() {
         ${qText ? `<button type="button" onclick="WM.q.scan='';jrEodRender()" title="Clear (Esc)" style="position:absolute;right:3px;top:50%;transform:translateY(-50%);background:rgba(255,80,80,0.15);border:1px solid var(--red);border-radius:3px;color:var(--red);cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:1px 6px;">✕</button>` : ''}</span>${wmChipsHtml('scan')}</div>` : ''}
     ${live && tab !== 'mag' ? jrLiveFBar() : ''}
     <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}
-      ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { live, mag, best: tab === 'mag', flow: flags })).join('')
+      ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { live, mag, best: tab === 'mag', flow: flags, tiers: live && tab !== 'mag' })).join('')
         : `<tr><td colspan="${tab === 'mag' ? 12 : tab === 'large' ? 11 : 10}" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
       <button class="jr-btn" onclick="jrEodClose()">Close</button>

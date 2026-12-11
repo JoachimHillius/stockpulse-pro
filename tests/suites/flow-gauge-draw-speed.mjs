@@ -132,7 +132,7 @@ for (const [type, name] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (co
 
   // ---- High call flow ----
   const view = () => page.evaluate(() => {
-    const tabs = Object.fromEntries([...document.querySelectorAll('#jr-eod [data-eod-drag] > button')].map((b) => [b.textContent.trim().split(/ \$| \d+ stocks/)[0], !!b.querySelector('.cf-flash')]));
+    const tabs = Object.fromEntries([...document.querySelectorAll('#jr-eod [data-eod-drag] > button')].map((b) => [b.textContent.trim().split(/ \$| under | \d+ stocks/)[0], !!b.querySelector('.cf-flash')]));
     const table = document.getElementById('jr-eod-tbl'), heads = [...table.querySelectorAll('th')].map((t) => t.textContent), at = heads.indexOf('High call flow');
     const rows = [...table.querySelectorAll('tr')].slice(1).map((r) => {
       let column = 0, cell = null;
