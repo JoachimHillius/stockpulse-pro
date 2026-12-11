@@ -1,4 +1,4 @@
-// The XSP tab: the stored 2:00 PM light next to the existing "Risk 2 PM" light, each with its own time label. Made-up rows.
+// The XSP tab: the stored 2:00 PM light is the only light column (the old "Risk 2 PM" column is gone). Made-up rows.
 import { chromium, webkit, APP_FILE } from '../lib/harness.mjs';
 import http from 'node:http'; import fs from 'node:fs';
 const html = fs.readFileSync(APP_FILE);
@@ -30,20 +30,22 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   await page.goto(BASE + '/'); await page.waitForFunction(() => typeof xspInit === 'function' && !document.getElementById('spa-gate'), null, { timeout: 20000 });
   await page.evaluate(() => goPage('xsp', null)); await page.waitForSelector('#xsp-table tbody tr', { timeout: 20000 });
   const heads = await page.locator('#xsp-table thead th').allTextContents();
-  ok(heads[1].startsWith('Risk 2 PM') && heads[2] === '2:00 PM light' && heads[3] === '2→4 PM', `${tag}: the two labels side by side — "${heads[1].replace(/\s*ⓘ$/, '')}" and "${heads[2]}"`);
+  ok(heads[1].startsWith('2:00 PM light') && heads[2] === '2→4 PM' && !heads.some(t => t.includes('Risk')), `${tag}: one light column, labelled with the time — "${heads[1].replace(/\s*ⓘ$/, '')}"; no "Risk 2 PM"`);
   ok((await page.locator('#xsp-table th.xsp-light1400-head').getAttribute('title')).includes('never changed') && (await page.locator('#xsp-table th.xsp-light1400-head').getAttribute('title')).includes('1.5 times the expected move'), `${tag}: the heading explains it is fixed at 2:00 PM and what red means`);
   const cell = d => page.locator(`#xsp-table tbody tr[data-d="${d}"] td.xsp-light1400`);
   ok((await cell('2026-12-08').innerText()).replace(/\s+/g, ' ') === 'XSP 🟢 2.2× SPX 🔴 0.9×', `${tag}: XSP and SPX each get their own light and cushion ("${(await cell('2026-12-08').innerText()).replace(/\s+/g, ' ')}")`);
   ok((await cell('2026-12-08').locator('div').nth(1).getAttribute('title')).includes('skip: cushion only 0.9× expected move') && !(await cell('2026-12-08').locator('div').nth(0).getAttribute('title')).includes('worked out'), `${tag}: hover gives the reason; a live day has no "worked out afterwards" note`);
   ok((await cell('2026-12-07').innerText()).replace(/\s+/g, ' ') === 'XSP 🟡 1.6× SPX 🟢' && (await cell('2026-12-07').locator('div').first().getAttribute('title')).includes('past day, worked out afterwards'), `${tag}: no cushion → just the light; a backfilled day says so on hover`);
   ok((await cell('2026-12-04').innerText()) === '—', `${tag}: a day without the light shows —`);
-  const risk = d => page.locator(`#xsp-table tbody tr[data-d="${d}"] td.xsp-risk`);
-  ok((await risk('2026-12-08').innerText()) === '🟢 84' && (await risk('2026-12-08').getAttribute('title')) === '🟢 84 — calm and steady', `${tag}: the existing light is unchanged next to it`);
-  const order = await page.locator('#xsp-table tbody tr[data-d="2026-12-08"] td').evaluateAll(tds => tds.slice(1, 4).map(td => td.className.trim()));
-  ok(order.join() === 'xsp-risk,xsp-light1400,xsp-2to4', `${tag}: cell order Risk 2 PM → 2:00 PM light → 2→4 PM (${order})`);
+  ok((await page.locator('#xsp-table td.xsp-risk').count()) === 0, `${tag}: the old Risk cells are gone from every row`);
+  const order = await page.locator('#xsp-table tbody tr[data-d="2026-12-08"] td').evaluateAll(tds => tds.slice(1, 3).map(td => td.className.trim()));
+  ok(order.join() === 'xsp-light1400,xsp-2to4', `${tag}: cell order 2:00 PM light → 2→4 PM (${order})`);
+  ok(await page.locator('#xsp-legend-btn').count() === 1 && (await page.locator('#xsp-table th.xsp-light1400-head #xsp-legend-btn').count()) === 1, `${tag}: the ⓘ legend button now sits in the 2:00 PM light heading`);
+  await page.locator('#xsp-legend-btn').click();
+  ok(await page.locator('#xsp-legend').isVisible() && (await page.locator('#xsp-legend').innerText()).includes('🔴 big drops'), `${tag}: ⓘ still opens the legend`);
   // the 15-minute list under a row still spans the whole table
   await page.locator('#xsp-table tbody tr[data-d="2026-12-08"] .xsp-qbtn').click();
-  ok(await page.locator('tr.xsp-q td').first().getAttribute('colspan') === '25', `${tag}: the 15-minute rows span all 25 columns`);
+  ok(await page.locator('tr.xsp-q td').first().getAttribute('colspan') === '24', `${tag}: the 15-minute rows span all 24 columns`);
   ok(!errs.length, `${tag}: no page errors ${errs.join('; ')}`);
   await browser.close();
 }
