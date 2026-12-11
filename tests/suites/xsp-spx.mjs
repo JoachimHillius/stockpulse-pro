@@ -82,19 +82,19 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   ok(JSON.stringify(math) === JSON.stringify(['FULL 1 20', 'PARTIAL 0.4 -40', 'WORTHLESS 0 -80', 'FULL 5 100', 'FULL 1 null']), `${tag}: status and P&L math ${JSON.stringify(math)}`);
   const text = sel => page.locator(sel).innerText().then(t => t.replace(/\s+/g, ' '));
   const heads = await page.locator('#xsp-table th').count(), first = await page.locator('#xsp-table tbody tr').first().getAttribute('data-d');
-  ok(heads === 24 && first === '2026-12-08', `${tag}: 24 columns, newest first (${heads}, ${first})`);
+  ok(heads === 25 && first === '2026-12-08', `${tag}: 25 columns (24 + the 2:00 PM light), newest first (${heads}, ${first})`);
   ok(await text('#xsp-table tbody tr[data-d="2026-12-08"]').then(t => t.includes('4.20 / 5.20 / 4.70') && t.includes('1.00 / 1.50 / 1.25')) && (await page.locator('#xsp-table tbody tr[data-d="2026-12-07"] td[title^="Yahoo"]').first().innerText()) === '—', `${tag}: spread quotes shown, empty when none`);
   ok((await page.locator('#xsp-table th', { hasText: 'spread 3:55' }).count()) === 2 && (await page.locator('#xsp-table th', { hasText: 'Yahoo, may be ~15 min delayed' }).count()) === 4, `${tag}: quote columns say Yahoo may be delayed`);
   const colors = await page.evaluate(() => [[744.99, 745, 'xsp'], [745, 745, 'xsp'], [745.01, 745, 'xsp'], [746, 745, 'xsp'], [746.01, 745, 'xsp'], [7474, 7475, 'spx'], [7475, 7475, 'spx'], [7479.5, 7475, 'spx'], [7480, 7475, 'spx'], [7480.01, 7475, 'spx'], [null, 7475, 'spx']].map(a => xspColor(...a)));
   ok(JSON.stringify(colors) === JSON.stringify(['var(--red)', '', '#ff9f43', '#ff9f43', 'var(--green)', 'var(--red)', '', '#ff9f43', '#ff9f43', 'var(--green)', '']), `${tag}: colours red / none / orange (up to 1 strike) / green, XSP and SPX ${JSON.stringify(colors)}`);
   const priceColor = (d, n) => page.locator(`#xsp-table tbody tr[data-d="${d}"] td`).nth(n).evaluate(el => el.style.color);
-  ok((await Promise.all([4, 5, 7, 8].map(n => priceColor('2026-12-08', n)))).join() === 'var(--green),var(--red),rgb(255, 159, 67),var(--red)' && (await Promise.all([3, 6, 9, 10, 11].map(n => priceColor('2026-12-08', n)))).join('') === '', `${tag}: SPX / XSP 3:55 and 4:00 coloured (green, red, orange, red), 2:00 and SPY not`);
+  ok((await Promise.all([5, 6, 8, 9].map(n => priceColor('2026-12-08', n)))).join() === 'var(--green),var(--red),rgb(255, 159, 67),var(--red)' && (await Promise.all([4, 7, 10, 11, 12].map(n => priceColor('2026-12-08', n)))).join('') === '', `${tag}: SPX / XSP 3:55 and 4:00 coloured (green, red, orange, red), 2:00 and SPY not`);
   // STEP 155: 2→4 PM move in index points — sits right after Risk 2 PM; up / down / zero / missing (made-up prices)
   const moveHeads = await page.locator('#xsp-table thead th').allTextContents();
-  ok(moveHeads[1].startsWith('Risk 2 PM') && moveHeads[2] === '2→4 PM', `${tag}: "2→4 PM" column right after Risk 2 PM`);
+  ok(moveHeads[1].startsWith('Risk 2 PM') && moveHeads[2] === '2:00 PM light' && moveHeads[3] === '2→4 PM', `${tag}: "2:00 PM light" right after Risk 2 PM, then "2→4 PM"`);
   const moveCell = d => page.locator(`#xsp-table tbody tr[data-d="${d}"] td.xsp-2to4`);
   const moveText = async d => (await moveCell(d).innerText()).replace(/\s+/g, ' ');
-  ok(await page.locator('#xsp-table tbody tr[data-d="2026-12-08"] td').nth(2).getAttribute('class') === 'xsp-2to4', `${tag}: the move cell is the cell right after the risk cell`);
+  ok(await page.locator('#xsp-table tbody tr[data-d="2026-12-08"] td').nth(3).getAttribute('class') === 'xsp-2to4', `${tag}: the move cell is the cell right after the 2:00 PM light cell`);
   ok(await moveText('2026-12-08') === 'SPX −28.00 XSP −5.20' && await moveText('2026-12-07') === 'SPX −25.00 XSP −4.60', `${tag}: down days show the minus sign and 2 decimals`);
   await page.evaluate(() => {
     window.__xspRows = XSP.rows;
@@ -139,7 +139,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   const edit = async (d, f, v) => { await field(d, f).fill(v); await field(d, f).dispatchEvent('change'); await page.waitForTimeout(300); };
   await edit('2026-12-08', 'xsp_long', '746');
   ok((await field('2026-12-08', 'xsp_short').inputValue()) === '747' && writes.at(-1)?.body.strikes_edited === true && writes.at(-1)?.d === 'eq.2026-12-08', `${tag}: editing a strike moves the other one and is saved`);
-  ok((await priceColor('2026-12-08', 7)) === 'inherit' && (await priceColor('2026-12-08', 8)) === 'var(--red)', `${tag}: XSP 3:55 (747) turns from orange to no colour when the short strike becomes 747`);
+  ok((await priceColor('2026-12-08', 8)) === 'inherit' && (await priceColor('2026-12-08', 9)) === 'var(--red)', `${tag}: XSP 3:55 (747) turns from orange to no colour when the short strike becomes 747`);
   let line = await text('#xsp-table tbody tr[data-d="2026-12-08"]');
   ok(line.includes('FULL / WORTHLESS') && line.includes('+$20.00 / −$80.00'), `${tag}: strike edit recalculates status and P&L: ${line}`);
   await edit('2026-12-07', 'spx_entry', '3');
