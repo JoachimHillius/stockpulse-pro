@@ -190,6 +190,11 @@ body.light-mode .wl-dense-row:hover{background:rgba(0,0,0,0.04);}
 .wl-sym-cell{font-size:12px;font-weight:700;color:var(--text);white-space:nowrap;}
 .wl-symbtns{display:inline-block;white-space:nowrap;vertical-align:middle;font-weight:400;letter-spacing:0;}
 .wl-sym-cell .wl-symbtns{float:right;}
+/* market cap and float beside the icons: same line, so no row gets taller; empty (nothing shown) until the numbers are known */
+.wl-mcf{font-size:9px;line-height:1;font-weight:400;letter-spacing:0;white-space:nowrap;margin-left:5px;vertical-align:middle;color:#b4bfd0;}
+.wl-mcf:empty{display:none;}
+body.light-mode .wl-mcf{color:#4b5563;}
+#wl-print .wl-mcf{display:none;}
 /* in tables the icons sit on their own line under the ticker, so no column gets wider */
 td .wl-symbtns{display:block;line-height:1.1;text-align:left;margin:0 -4px;}   /* borrows the cell padding so the framed icons do not widen the column */
 /* News / Single Pattern buttons: one solid dark-blue style for list rows and chart headers, identical in dark and light mode */
@@ -3834,8 +3839,53 @@ const _symOk = v => { const t = String(v ?? '').trim().toUpperCase(); return /^[
 const _symBtn = (icon, call, tip, extra = '') => `<button type="button" class="wl-symbtn" ${extra} onclick="event.stopPropagation();${call}" title="${tip}" aria-label="${tip}">${icon}</button>`;
 function _wlSymBtns(sym, noPattern) {
   const t = _symOk(sym); if (!t) return '';
-  return `<span class="wl-symbtns">${_symBtn(SYM_ICO.news, `openSymNews('${t}')`, 'News')}${noPattern ? '' : _symBtn(SYM_ICO.pattern, `openSymPattern('${t}')`, 'Single Pattern')}</span>`;
+  return `<span class="wl-symbtns">${_symBtn(SYM_ICO.news, `openSymNews('${t}')`, 'News')}${noPattern ? '' : _symBtn(SYM_ICO.pattern, `openSymPattern('${t}')`, 'Single Pattern')}<span class="wl-mcf" data-mcf="${t}"></span></span>`;
 }
+// "MC $730M · Float 215M" after the icons. Sizes: 999M stays 999M, 1,000M becomes 1.0B; under 10 of a unit keeps one decimal.
+function mcfFmt(value, dollar) {
+  const n = Number(value); if (!(n > 0)) return '';
+  const units = [['B', 1e9], ['M', 1e6], ['K', 1e3]];
+  let u = units.findIndex(([, size]) => n >= size); if (u < 0) u = units.length - 1;
+  const show = k => { const scaled = n / units[k][1], one = scaled.toFixed(1); return +one < 10 ? one : String(Math.round(scaled)); };
+  let text = show(u);
+  if (+text >= 1000 && u > 0) { u--; text = show(u); }   // 999.6M rounds to 1000: shown as 1.0B instead
+  return (dollar ? '$' : '') + text + units[u][0];
+}
+// one request per batch of lists drawn: every ticker on the page is collected, asked once, and painted from the answer
+const MCF = { map: new Map(), busy: false, timer: 0, paintQueued: false };
+function mcfText(sym) {
+  const m = MCF.map.get(sym); if (!m) return null;
+  const cap = mcfFmt(m.mcap, true), fl = mcfFmt(m.float_shares, false);
+  return [cap && 'MC ' + cap, fl && 'Float ' + fl].filter(Boolean).join(' · ');
+}
+function mcfPaint() {
+  MCF.paintQueued = false;
+  const missing = new Set();
+  document.querySelectorAll('.wl-mcf:empty').forEach(el => {
+    const text = mcfText(el.dataset.mcf);
+    if (text === null) missing.add(el.dataset.mcf); else if (text) el.textContent = text;
+    // a number older than 10 minutes is shown, and asked for again
+    if (text !== null && Date.now() - MCF.map.get(el.dataset.mcf).at > 600000) missing.add(el.dataset.mcf);
+  });
+  if (missing.size && !MCF.busy) { clearTimeout(MCF.timer); MCF.timer = setTimeout(() => mcfLoad([...missing]), 200); }
+}
+async function mcfLoad(syms) {
+  const need = syms.filter(s => !MCF.map.has(s) || Date.now() - MCF.map.get(s).at > 600000); if (!need.length || MCF.busy) return;
+  MCF.busy = true;
+  try {
+    const supa = await getSupabaseAsync();
+    const { data, error } = await supa.rpc('sp_mcap_float', { p_syms: need });
+    if (error) throw error;
+    (Array.isArray(data) ? data : []).forEach(r => MCF.map.set(r.symbol, { ...r, at: Date.now() }));
+  } catch (e) { console.warn('Market cap not loaded:', e.message); }
+  // whatever did not come back counts as "no data" so it is not asked again on every redraw
+  need.forEach(s => { if (!MCF.map.has(s) || Date.now() - MCF.map.get(s).at > 600000) MCF.map.set(s, { ...MCF.map.get(s), at: Date.now() }); });
+  MCF.busy = false; mcfPaint();
+}
+new MutationObserver(muts => {
+  if (MCF.paintQueued || muts.every(m => m.target.closest && m.target.closest('.wl-mcf'))) return;
+  MCF.paintQueued = true; requestAnimationFrame(mcfPaint);
+}).observe(document.body, { childList: true, subtree: true });
 // next to an editable symbol box (Journal cards and plans): reads what is in the box at the click, and shows only while the box is filled
 function _symBoxBtns(selector, sym) {
   const keep = 'onmousedown="event.preventDefault()"';   // stay in the box: leaving it redraws the table and the click would be lost

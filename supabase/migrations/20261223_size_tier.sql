@@ -20,13 +20,20 @@ returns text language sql immutable as $fn$
               else '$' || round(p_cap / 1e3) || 'K' end
 $fn$;
 
+-- Market cap = price × shares outstanding. The ONLY place this is worked out: the size rule, the BOTH chip text and the
+-- market cap shown beside tickers (sp_mcap_float) all call it.
+create or replace function public.sp_mcap(p_px numeric, p_shares numeric)
+returns numeric language sql immutable as $fn$
+  select case when p_px > 0 and p_shares > 0 then p_px * p_shares end
+$fn$;
+
 -- The rule itself, on plain numbers. p_prior = the daily closes before today, oldest first.
 create or replace function public.sp_size_tier_calc(p_px numeric, p_shares numeric, p_prior numeric[])
 returns table(tier text, why text) language sql immutable as $fn$
   with s as (select coalesce(p_prior, '{}'::numeric[]) || p_px as a),
   n as (select a, cardinality(a) as n from s),
   f as (
-    select a, n, p_px * p_shares as cap,
+    select a, n, sp_mcap(p_px, p_shares) as cap,
       -- of the last 5 closes on file (today included): how many are $10 or more, and how many are under $10
       (select count(*) from generate_series(greatest(1, n - 4), n) k where a[k] >= 10)::integer as over5,
       (select count(*) from generate_series(greatest(1, n - 4), n) k where a[k] < 10)::integer as under5,
@@ -96,9 +103,26 @@ language sql stable security definer set search_path = public as $fn$
            else (select h.close from price_history h where h.symbol = u.symbol and h.trading_date = p_asof) end as px
     from (select distinct x as symbol from unnest(p_syms) x
           union select q.symbol from (select symbol from price_live union select symbol from market_live) q where p_syms is null) u)
-  select s.symbol, t.tier, t.why, s.px, s.px * (select f.shares_out from symbol_float f where f.symbol = s.symbol)
+  select s.symbol, t.tier, t.why, s.px, sp_mcap(s.px, (select f.shares_out from symbol_float f where f.symbol = s.symbol))
   from s, sp_size_tier_at(s.symbol, s.px, p_asof) t
 $fn$;
+
+-- Market cap and float for a list of tickers, for the small grey line beside the News / Pattern icons. One call per list.
+-- Price = newest quote, else the last stored close. A value that is not known comes back null (the page then shows nothing).
+create or replace function public.sp_mcap_float(p_syms text[])
+returns table(symbol text, mcap numeric, float_shares numeric)
+language sql stable security definer set search_path = public as $fn$
+  select u.symbol,
+    sp_mcap(coalesce(sp_live_px(u.symbol), (select h.close from price_history h where h.symbol = u.symbol and h.close > 0 order by h.trading_date desc limit 1)),
+            f.shares_out),
+    case when f.float_shares > 0 then f.float_shares end
+  from (select distinct x as symbol from unnest(p_syms) x) u
+  left join symbol_float f on f.symbol = u.symbol
+$fn$;
+
+revoke all on function public.sp_mcap(numeric, numeric), public.sp_mcap_float(text[]) from public, anon;
+grant execute on function public.sp_mcap_float(text[]) to authenticated, service_role;
+grant execute on function public.sp_mcap(numeric, numeric) to service_role;
 
 revoke all on function public.sp_fmt_cap(numeric), public.sp_size_tier_calc(numeric, numeric, numeric[]), public.sp_live_px(text),
   public.sp_size_tier_at(text, numeric, date), public.sp_size_tier(text), public.sp_size_tiers(text[], date) from public, anon;

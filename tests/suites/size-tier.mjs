@@ -102,6 +102,7 @@ else {
   ok(await run('WKND') === 'both', 'weekend: Friday counts once (a $5 close on Monday is still among the last 5) → both');
   await at('2026-12-09T17:00:00Z');
 
+  const as = async (role, sql) => { await db.exec('set role ' + role); try { return { rows: (await db.query(sql)).rows }; } catch (e) { return { error: e.message }; } finally { await db.exec('reset role'); } };
   // ---- the text the chip shows ----
   const why = async (s) => (await db.query('select tier, why from sp_size_tiers($1)', [[s]])).rows[0];
   ok((await why('LAES')).why === '$730M market cap, under $10', `why a): "${(await why('LAES')).why}"`);
@@ -114,6 +115,16 @@ else {
   for (const d of days.slice(0, 8)) await db.query("insert into price_history values ('ASOF', $1, 3, 1)", [d]);
   await db.query("insert into symbol_float values ('ASOF', null, 20e6)");
   ok((await db.query("select tier from sp_size_tiers(array['ASOF'], $1::date)", [days[8]])).rows[0].tier === 'both', 'as of a past day: that day\'s close counts as the price');
+
+  // ---- market cap and float beside the tickers: same price × shares as the size rule ----
+  await db.query("insert into symbol_float values ('FLT', 215000000, 400000000)");
+  await db.query("insert into price_live values ('FLT', 2, 0, 2, 1, 'REGULAR', null, null, test.now() - interval '1 minute', '2026-12-09')");
+  await db.query("insert into price_history values ('OLDONLY', '2026-12-08', 4, 1)"); await db.query("insert into symbol_float values ('OLDONLY', null, 1000000)");
+  const mf = Object.fromEntries((await db.query("select * from sp_mcap_float(array['FLT','LAES','OLDONLY','NOSUCH'])")).rows.map((r) => [r.symbol, r]));
+  ok(+mf.FLT.mcap === 800000000 && +mf.FLT.float_shares === 215000000, 'market cap and float: price × shares_out, and float_shares');
+  ok(+mf.LAES.mcap === +(await db.query("select mcap from sp_size_tiers(array['LAES'])")).rows[0].mcap && mf.LAES.float_shares === null, 'same market cap as the size rule uses; no float on file → null');
+  ok(+mf.OLDONLY.mcap === 4000000 && mf.NOSUCH.mcap === null && mf.NOSUCH.float_shares === null, 'no live quote → last stored close; unknown stock → nulls (the page shows nothing)');
+  ok((await as('anon', "select * from sp_mcap_float(array['FLT'])")).error && (await as('authenticated', "select * from sp_mcap_float(array['FLT'])")).rows?.length === 1, 'only signed-in users can ask for market cap and float');
 
   // ---- the two Live scans ----
   await db.exec('delete from price_live; delete from price_history; delete from symbol_float');
@@ -132,7 +143,6 @@ else {
   ok((await db.query("select count(*)::int n from sp_size_tiers()")).rows[0].n === 7, 'no list given = every stock with a quote');
 
   // ---- who may call what ----
-  const as = async (role, sql) => { await db.exec('set role ' + role); try { return { rows: (await db.query(sql)).rows }; } catch (e) { return { error: e.message }; } finally { await db.exec('reset role'); } };
   ok((await as('authenticated', "select * from sp_size_tiers(array['LAES'])")).rows?.length === 1 && (await as('authenticated', "select sp_size_tier('LAES')")).rows?.length === 1, 'signed-in users can ask for the tier');
   ok((await as('anon', "select * from sp_size_tiers(array['LAES'])")).error && (await as('anon', "select sp_size_tier('LAES')")).error, 'a visitor who is not signed in cannot');
   ok((await as('authenticated', "select * from sp_size_tier_calc(5, 1, null)")).error && (await as('authenticated', "select sp_live_px('LAES')")).error, 'the inner helpers are not open to the page');
