@@ -10,7 +10,7 @@
 //  mode "event_lights" (STEP 151): sets the stored light of past event days to red.
 //  mode "risk": fills the risk score of stored days that have none.
 //  The fixed 2:00 PM light: worked out once from the same 10:00–2:00 bars, stored in its own columns (risk_*_1400 …), never overwritten (the database also locks it).
-//    New rule: a product whose cushion (2:00 price − long strike) is under 1.5× the expected move is red. It goes into the 2:00 PM Telegram message.
+//    The light is LEARNED per product from every finished past day (logistic regression, rules.js): win chance → 🟢 85+ 🟡 75–84 🟠 60–74 🔴 <60. It goes into the 2:00 PM Telegram message.
 //  mode "light1400": fills the 2:00 PM light of stored days that have none, from the stored values (no Yahoo).
 // Strikes, entries and notes the user typed are never overwritten.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -92,9 +92,18 @@ function riskColumns(s: Series, vix: Record<string, Record<string, Bar>>, d: str
 // the 2:00 PM light of one day, from the risk result and the row's own prices and strikes (a null price counts as missing, not 0)
 const num = (v: unknown) => (v == null ? NaN : Number(v));
 // deno-lint-ignore no-explicit-any
-function light1400From(result: any, row: Record<string, unknown>, source: string) {
-  return light1400Columns({ score: result.score, light: result.light, reason: result.reason, expectedMove: Math.round(result.inputs.expected_move * 10000) / 10000,
-    spx1400: num(row.spx_1400), spxLong: num(row.spx_long), xsp1400: num(row.xsp_1400), xspLong: num(row.xsp_long), source, at: new Date().toISOString() });
+function light1400From(result: any, row: Record<string, unknown>, past: Record<string, unknown>[], source: string) {
+  const i = result.inputs, n = (v: number | null) => (v == null ? null : Math.round(v * 10000) / 10000);   // rounded like the stored columns, so a later backfill sees the same numbers
+  const today = { d: row.d, spx_1400: row.spx_1400, spx_long: row.spx_long, xsp_1400: row.xsp_1400, xsp_long: row.xsp_long,
+    risk_expected_move: n(i.expected_move), risk_trend_pct: n(i.trend_pct), risk_up_share: n(i.up_share), risk_r2: n(i.r2), risk_wick_pct: n(i.wick_pct),
+    risk_range_pos: n(i.range_pos), risk_drop_pts: n(i.drop_pts), risk_vix_chg_pct: n(i.vix_chg_pct) };
+  return light1400Columns({ score: result.score, light: result.light, reason: result.reason, today, past, source, at: new Date().toISOString() });
+}
+// every finished day before `d` (the 4 PM price is stored): what the 2:00 PM light learns from
+async function pastDays(supa: any, owner: string, d: string) {
+  const { data, error } = await supa.from(TABLE).select('*').eq('user_id', owner).lt('d', d).limit(2000);
+  if (error) throw new Error(error.message);
+  return (data || []).filter((r: Record<string, unknown>) => r.spx_1600 != null);
 }
 
 // 14:00 = open of the 14:00 bar; 15:55 = close of the 15:50 bar. XSP falls back to SPX ÷ 10 and says so.
@@ -265,19 +274,20 @@ Deno.serve(guard(async (req: Request) => {
     const fillLight = async (s: Series, vix: Record<string, Record<string, Bar>>, row: Record<string, unknown>, source: string) => {
       if (row.risk_at_1400 != null) return false;
       const result = riskResultFor(s, vix, String(row.d), { spx_short: num(row.spx_short), xsp_short: num(row.xsp_short), xsp_1400: num(row.xsp_1400) });
-      return result ? await storeLight(row.d, light1400From(result, row, source)) : false;
+      return result ? await storeLight(row.d, light1400From(result, row, await pastDays(supa, owner, String(row.d)), source)) : false;
     };
 
-    if (body.mode === 'light1400') {   // one-off: past days, from the stored score, expected move, prices and strikes
-      const { data: stored, error } = await supa.from(TABLE).select('*').eq('user_id', owner).is('risk_at_1400', null).limit(1000);
+    if (body.mode === 'light1400') {   // one-off: past days, each learned ONLY from the days before it (no look-ahead), from the stored numbers
+      const { data: stored, error } = await supa.from(TABLE).select('*').eq('user_id', owner).limit(2000);
       if (error) throw new Error(error.message);
+      const all = (stored || []).sort((a, b) => String(a.d).localeCompare(String(b.d)));
       let filled = 0;
-      for (const row of (stored || []).filter(r => r.risk_score != null)) {
-        const columns = light1400Columns({ score: num(row.risk_score), light: row.risk_light, reason: row.risk_reason, expectedMove: num(row.risk_expected_move),
-          spx1400: num(row.spx_1400), spxLong: num(row.spx_long), xsp1400: num(row.xsp_1400), xspLong: num(row.xsp_long), source: 'backfill', at: new Date().toISOString() });
+      for (const row of all.filter(r => r.risk_at_1400 == null && r.risk_score != null)) {
+        const before = all.filter(r => String(r.d) < String(row.d) && r.spx_1600 != null);
+        const columns = light1400Columns({ score: num(row.risk_score), light: row.risk_light, reason: row.risk_reason, today: row, past: before, source: 'backfill', at: new Date().toISOString() });
         if (await storeLight(row.d, columns)) filled++;
       }
-      return Response.json({ status: 'ok', checked: (stored || []).length, filled });
+      return Response.json({ status: 'ok', checked: all.length, filled });
     }
 
     if (body.mode === 'backfill') {
@@ -352,7 +362,7 @@ Deno.serve(guard(async (req: Request) => {
       let light1400: Record<string, unknown> | null = null;
       try {
         const result = riskResultFor(s, vix, today, { ...strikes(prices), xsp_1400: prices.xsp_1400 });
-        if (result) light1400 = light1400From(result, { spx_1400: prices.spx_1400, xsp_1400: prices.xsp_1400, ...strikes(prices) }, 'live');
+        if (result) light1400 = light1400From(result, { d: today, spx_1400: prices.spx_1400, xsp_1400: prices.xsp_1400, ...strikes(prices) }, await pastDays(supa, owner, today), 'live');
       } catch (e) { console.error('[xsp-spx] light calc', String(e).slice(0, 120)); }
       const text = alertText({ xsp: prices.xsp_1400!, spx: prices.spx_1400, spy: prices.spy_1400!, xspFromSpx: calculated, event: eventOn(today), light1400 });
       const { error } = await supa.from('telegram_outbox').insert({ text });

@@ -23162,7 +23162,7 @@ const XSP_EVENTS = [['2026-09-11', '8:30 AM', 'CPI'],
   ['2027-06-09', '2:00 PM', 'Fed decision'],
   ['2027-06-10', '8:30 AM', 'CPI']];
 // Fed decision → red, CPI / FOMC minutes → at least orange (a calculated red stays red); `light` = the stored light, if the day has one
-const xspEvent = (d, light) => { const e = XSP_EVENTS.find(x => x[0] === d); if (!e) return null; const set = e[2] === 'Fed decision' || light === 'red' ? 'red' : 'orange'; return { time: e[1], name: e[2], note: `⚠ ${e[2]} today ${e[1]} — light set to ${set}` }; };
+const xspEvent = (d, light) => { const e = XSP_EVENTS.find(x => x[0] === d); if (!e) return null; const set = e[2] === 'Fed decision' || light === 'red' ? 'red' : 'orange'; return { time: e[1], name: e[2], note: `⚠ ${e[2]} today ${e[1]} — the 2:00 PM light is at most orange` }; };
 const XSP_SLOTS = ['14:15', '14:30', '14:45', '15:00', '15:15', '15:30', '15:45'];   // STEP 145: 15-minute snapshots
 const XSP_ICON = { green: '🟢', yellow: '🟡', orange: '🟠', red: '🔴' };   // STEP 142: 2 PM risk light
 const XSP_WIDTH = { xsp: 1, spx: 5 };
@@ -23229,11 +23229,11 @@ function xspRender() {
     return `<td style="border-left:2px solid var(--border2);">${input(r, kind + '_long', name + ' long strike', w)} / ${input(r, kind + '_short', name + ' short strike', w)}</td>`
       + quote(r, kind, '1400') + quote(r, kind, '1555') + `<td>${tag(a.status)} / ${tag(b.status)}</td><td>${input(r, kind + '_entry', name + ' entry', 56)}</td><td>${money(a.pnl)} / ${money(b.pnl)}</td>`;
   };
-  // The fixed 2:00 PM light, one per product, stored by the xsp-spx function and never changed afterwards. The rule (red when the cushion is under
-  // 1.5× the expected move) is applied there; this only shows what was stored, with the cushion as "2.8×".
+  // The fixed 2:00 PM light, one per product, stored by the xsp-spx function and never changed afterwards. The light is learned there from all past days;
+  // this only shows what was stored: the light, its win chance and the cushion as "2.8×"; hover for the reason with the biggest factors.
   const light1400 = r => {
     const one = (name, kind) => { const light = r[`light_1400_${kind}`], icon = XSP_ICON[light], cushion = jrNum(r[`cushion_1400_${kind}_em`]);
-      return icon ? `<div title="${jrEsc(`2:00 PM light, ${name}: ${r[`reason_1400_${kind}`] || ''}${r.light_1400_source && r.light_1400_source !== 'live' ? ` (${r.light_1400_source === 'late' ? 'worked out late' : 'past day, worked out afterwards'})` : ''}`)}">${name} ${icon}${cushion == null ? '' : ` <span class="xsp-cushion" style="font-size:10px;color:var(--text3);">${cushion.toFixed(1)}×</span>`}</div>` : ''; };
+      return icon ? `<div title="${jrEsc(`2:00 PM light, ${name}: ${r[`reason_1400_${kind}`] || ''}${r.light_1400_source && r.light_1400_source !== 'live' ? ` (${r.light_1400_source === 'late' ? 'worked out late' : 'past day, worked out afterwards'})` : ''}`)}">${name} ${icon}${jrNum(r[`win_prob_1400_${kind}`]) == null ? '' : ` <span class="xsp-winprob" style="font-size:10px;">${Math.round(jrNum(r[`win_prob_1400_${kind}`]) * 100)}%</span>`}${cushion == null ? '' : ` <span class="xsp-cushion" style="font-size:10px;color:var(--text3);">${cushion.toFixed(1)}×</span>`}</div>` : ''; };
     const cells = one('XSP', 'xsp') + one('SPX', 'spx');
     // STEP 151: an event day (Fed decision, CPI, minutes) keeps its note under the lights
     const event = cells ? xspEvent(r.d, r.risk_light_1400) : null;
@@ -23261,10 +23261,11 @@ function xspRender() {
   page.innerHTML = `${XSP.error ? `<div class="jr-neg" style="margin-bottom:10px;">${jrEsc(XSP.error)}</div>` : ''}
     ${todayEvent ? `<div id="xsp-event-banner" style="font-size:13px;font-weight:600;color:${/set to red/.test(todayEvent.note) ? 'var(--red)' : '#ff9f43'};border:1px solid currentColor;border-radius:8px;padding:8px 12px;margin-bottom:10px;">${jrEsc(todayEvent.note)}</div>` : ''}
     <div id="xsp-legend" style="display:${XSP.legend ? 'block' : 'none'};font-size:12px;line-height:1.8;background:var(--bg3);border:1px solid var(--border2);border-radius:8px;padding:8px 12px;margin-bottom:10px;">
-      <div>🟢 steady or rising, spreads almost always finished full</div><div>🟡 mostly calm, likely holds</div><div>🟠 choppy or VIX rising — trade smaller or skip</div><div>🔴 big drops, VIX jumping — too risky today</div>
+      <div>🟢 win chance 85% or more</div><div>🟡 75–84%</div><div>🟠 60–74% — trade with caution</div><div>🔴 under 60% — skip</div>
+      <div style="color:var(--text3);">The win chance is learned from every finished past day of that product (win = the 4 PM price at or above the short strike) and gets better as days are added. Event days (Fed, CPI …) are at most 🟠.</div>
       <div style="margin-top:4px;"><b>Do not pay more than $4.25 (SPX) or $0.86 (XSP).</b></div></div>
     <div id="xsp-totals" style="font-size:12px;line-height:1.9;margin-bottom:10px;"><div><b>${rows.length}</b> days</div>${total('xsp')}${total('spx')}</div>
-    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;"><table class="jr-tbl" id="xsp-table"><thead><tr><th>Date</th><th class="xsp-light1400-head" title="Fixed at 2:00 PM and never changed. Red = skip: the cushion (2:00 price minus the long strike) is under 1.5 times the expected move for the rest of the day. XSP and SPX are judged separately.">2:00 PM light <button type="button" id="xsp-legend-btn" class="jr-btn sm" aria-label="What the lights mean" aria-expanded="${XSP.legend}" onclick="xspLegend()" style="padding:0 5px;">ⓘ</button></th><th>2→4 PM</th>${group('SPX')}${group('XSP')}${group('SPY')}${cols('XSP')}${cols('SPX')}</tr></thead><tbody>${body}</tbody></table></div>
+    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;"><table class="jr-tbl" id="xsp-table"><thead><tr><th>Date</th><th class="xsp-light1400-head" title="Fixed at 2:00 PM and never changed. The win chance is learned from all finished past days (win = the 4 PM price at or above the short strike). Green 85% or more, yellow 75–84%, orange 60–74% (trade with caution), red under 60% (skip). XSP and SPX are judged separately. Hover a light for the biggest factors.">2:00 PM light <button type="button" id="xsp-legend-btn" class="jr-btn sm" aria-label="What the lights mean" aria-expanded="${XSP.legend}" onclick="xspLegend()" style="padding:0 5px;">ⓘ</button></th><th>2→4 PM</th>${group('SPX')}${group('XSP')}${group('SPY')}${cols('XSP')}${cols('SPX')}</tr></thead><tbody>${body}</tbody></table></div>
     ${rows.some(r => /calculated/.test(r.note || '')) ? '<div style="font-size:11px;color:var(--text3);margin-top:6px;">* XSP calculated from SPX ÷ 10</div>' : ''}`;
 }
 function xspQuarter(d) { XSP.open[d] = !XSP.open[d]; xspRender(); }
