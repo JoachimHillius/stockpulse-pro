@@ -113,16 +113,16 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   ok(!(await page.locator('#xsp-legend').isVisible()), `${tag}: legend hidden at first`);
   await page.locator('#xsp-legend-btn').click();
   const legend = await text('#xsp-legend');
-  ok(await page.locator('#xsp-legend').isVisible() && ['🟢 steady or rising, spreads almost always finished full', '🟡 mostly calm, likely holds', '🟠 choppy or VIX rising — trade smaller or skip', '🔴 big drops, VIX jumping — too risky today', 'Do not pay more than $4.25 (SPX) or $0.86 (XSP).'].every(l => legend.includes(l)), `${tag}: ⓘ legend shows the four lights and the price limits`);
+  ok(await page.locator('#xsp-legend').isVisible() && ['🟢 win chance 85% or more', '🟡 75–84%', '🟠 60–74% — trade with caution', '🔴 under 60% — skip', 'Do not pay more than $4.25 (SPX) or $0.86 (XSP).'].every(l => legend.includes(l)), `${tag}: ⓘ legend shows the four lights and the price limits`);
   await page.locator('#xsp-legend-btn').click();
   // STEP 151: banner on the event day itself (the test clock says Wed 2026-12-09, the Fed decision) and the note on an event row
-  ok((await text('#xsp-event-banner')) === '⚠ Fed decision today 2:00 PM — light set to red', `${tag}: banner above the table on the day itself`);
+  ok((await text('#xsp-event-banner')) === '⚠ Fed decision today 2:00 PM — the 2:00 PM light is at most orange', `${tag}: banner above the table on the day itself`);
   await page.evaluate(() => { const L = (d, light, reason) => ({ d, risk_light_1400: light, light_1400_xsp: light, light_1400_spx: light, reason_1400_xsp: reason, reason_1400_spx: reason, cushion_1400_xsp_em: 2, cushion_1400_spx_em: 2, light_1400_source: 'live' });
     XSP.rows.push(L('2026-09-16', 'red', 'Fed decision today 2:00 PM — 🔴 (score 82)'), L('2026-09-17', 'green', 'calm and steady'), L('2026-09-11', 'orange', 'CPI today 8:30 AM — 🟠 (score 81)'), L('2026-11-10', 'red', 'CPI today 8:30 AM — 🔴 (score 10)')); xspRender(); });
   const evCell = d => page.locator(`#xsp-table tbody tr[data-d="${d}"] td.xsp-light1400`);
   const evText = async d => (await evCell(d).innerText()).replace(/\s+/g, ' ');
-  ok(await evText('2026-09-16') === 'XSP 🔴 2.0× SPX 🔴 2.0× ⚠ Fed decision' && (await evCell('2026-09-16').locator('.xsp-event-note').getAttribute('title')) === '⚠ Fed decision today 2:00 PM — light set to red' && await evText('2026-09-17') === 'XSP 🟢 2.0× SPX 🟢 2.0×' && (await evCell('2026-09-17').locator('.xsp-event-note').count()) === 0, `${tag}: event row shows the red lights and the note; a normal row is unchanged`);
-  ok(await evText('2026-09-11') === 'XSP 🟠 2.0× SPX 🟠 2.0× ⚠ CPI' && (await evCell('2026-09-11').locator('.xsp-event-note').getAttribute('title')) === '⚠ CPI today 8:30 AM — light set to orange' && (await evCell('2026-11-10').locator('.xsp-event-note').getAttribute('title')) === '⚠ CPI today 8:30 AM — light set to red', `${tag}: CPI day shows orange with its note; a calculated red stays red`);
+  ok(await evText('2026-09-16') === 'XSP 🔴 2.0× SPX 🔴 2.0× ⚠ Fed decision' && (await evCell('2026-09-16').locator('.xsp-event-note').getAttribute('title')) === '⚠ Fed decision today 2:00 PM — the 2:00 PM light is at most orange' && await evText('2026-09-17') === 'XSP 🟢 2.0× SPX 🟢 2.0×' && (await evCell('2026-09-17').locator('.xsp-event-note').count()) === 0, `${tag}: event row shows the lights and the note; a normal row is unchanged`);
+  ok(await evText('2026-09-11') === 'XSP 🟠 2.0× SPX 🟠 2.0× ⚠ CPI' && (await evCell('2026-09-11').locator('.xsp-event-note').getAttribute('title')) === '⚠ CPI today 8:30 AM — the 2:00 PM light is at most orange' && (await evCell('2026-11-10').locator('.xsp-event-note').getAttribute('title')) === '⚠ CPI today 8:30 AM — the 2:00 PM light is at most orange', `${tag}: CPI day shows orange with its note; a calculated red stays red`);
   await page.evaluate(() => { XSP.rows = XSP.rows.filter(r => r.d >= '2026-12-01'); xspRender(); });
   // STEP 145: "▸ 15 min" opens that day's 7 snapshots under its row
   const quarter = page.locator('tr.xsp-q[data-q="2026-12-08"]');

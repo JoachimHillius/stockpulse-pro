@@ -166,41 +166,144 @@ export function riskResult(inputs, date) {
   return { inputs: i, score, light: forced ? forced.light : calculated, reason: forced ? forced.reason : riskReason(i, parts) };
 }
 
-// ===== The fixed 2:00 PM light =====
+// ===== The learned 2:00 PM light =====
 // The score and light above are worked out once from the 10:00–2:00 bars. The 2:00 PM light is stored apart from them and never changed later.
-// New rule, per product: cushion = (2:00 PM price − LONG strike) ÷ the expected move for the rest of the day. Under 1.5× → red "skip".
-// All other rules are the ones above (score cut-offs, event days). XSP's expected move is SPX's ÷ 10.
-export const MIN_CUSHION_EM = 1.5;
+// It is LEARNED, per product (XSP and SPX apart), from every finished past day in the table: win = the 4 PM price closed at or above the short strike.
+// A small regularized logistic regression (L2, standardized inputs) is refit each time on all days BEFORE the day being lit (no look-ahead).
+// No fixed thresholds on the inputs. With fewer than LEARN_MIN_DAYS past days the answer is just the plain win rate of those days.
+export const LEARN_MIN_DAYS = 20;
+export const LEARN_LAMBDA = 10;                                   // L2 strength on the standardized inputs (the intercept is hardly penalized)
+export const LIGHT_BANDS = { green: 85, yellow: 75, orange: 60 }; // win chance in whole percent: ≥85 green, 75–84 yellow, 60–74 orange, below 60 red
 const round4 = v => Math.round(v * 10000) / 10000;
-// one decimal, cut down (1.46 must not read "1.5× … skip")
+// one decimal, cut down (1.46 must not read "1.5×")
 const oneDecimal = v => (Math.floor(v * 10 + 1e-9) / 10).toFixed(1);
 
 export function longCushion(price, longStrike, expectedMovePoints) {
   return Number.isFinite(price) && Number.isFinite(longStrike) && expectedMovePoints > 0 ? round4((price - longStrike) / expectedMovePoints) : null;
 }
 
-// the light of one product: the base light, unless its own cushion is under 1.5× (then red, with the reason first)
-export function productLight(base, cushion) {
-  if (cushion == null || !(cushion < MIN_CUSHION_EM)) return { light: base.light, reason: base.reason };
-  const skip = `skip: cushion only ${oneDecimal(cushion)}× expected move`;
-  return { light: 'red', reason: base.light === 'red' && base.reason ? `${skip} · ${base.reason}` : skip };
+const numOrNaN = v => (v == null || v === '' ? NaN : Number(v));
+// the 9 inputs of one day for one product ('xsp' | 'spx'), all stored at 2 PM. A missing one is null (VIX can be missing); no cushion → no day.
+export const LEARN_INPUTS = [
+  ['cushion', v => `cushion ${oneDecimal(v)}×`],
+  ['trend', v => `trend ${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}% since 10:00`],
+  ['up_share', v => `${Math.round(v * 100)}% up bars`],
+  ['r2', v => `trend fit R² ${v.toFixed(2)}`],
+  ['wick', v => `bar range ${v.toFixed(2)}%`],
+  ['range_pos', v => `${Math.round(v * 100)}% up the day's range`],
+  ['drop', v => `drop ${v.toFixed(2)}× expected move`],
+  ['vix', v => `VIX ${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(0)}% since 10:00`],
+  ['event', () => 'event day'],
+];
+export function dayInputs(day, product) {
+  const em = numOrNaN(day.risk_expected_move), emProduct = product === 'xsp' ? em / 10 : em;
+  const cushion = longCushion(numOrNaN(day[`${product}_1400`]), numOrNaN(day[`${product}_long`]), emProduct);
+  if (cushion == null || !(em > 0)) return null;
+  const pick = v => { const n = numOrNaN(v); return Number.isFinite(n) ? n : null; };
+  const trend = pick(day.risk_trend_pct), upShare = pick(day.risk_up_share), r2 = pick(day.risk_r2), wick = pick(day.risk_wick_pct), rangePos = pick(day.risk_range_pos), drop = pick(day.risk_drop_pts);
+  if ([trend, upShare, r2, wick, rangePos, drop].some(v => v == null)) return null;
+  return [cushion, trend, upShare, r2, wick, rangePos, drop / em, pick(day.risk_vix_chg_pct), eventOn(String(day.d).slice(0, 10)) ? 1 : 0];
+}
+// 1 = the 4 PM price closed at or above the short strike, 0 = below, null = not finished
+export function dayOutcome(day, product) {
+  const close = numOrNaN(day[`${product}_1600`]), short = numOrNaN(day[`${product}_short`]);
+  return Number.isFinite(close) && Number.isFinite(short) ? (close >= short ? 1 : 0) : null;
 }
 
-// every 2:00 PM column for one day, from values that are stored anyway (so a past day gives the same answer as the live run)
-export function light1400Columns({ score, light, reason, expectedMove, spx1400, spxLong, xsp1400, xspLong, source, at }) {
+const sigmoid = z => 1 / (1 + Math.exp(-z));
+function solve(matrix, vector) {   // Gaussian elimination with partial pivoting (the matrix is small: 10 × 10)
+  const n = vector.length, a = matrix.map((row, i) => [...row, vector[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r;
+    [a[c], a[p]] = [a[p], a[c]];
+    for (let r = c + 1; r < n; r++) { const f = a[r][c] / a[c][c]; for (let k = c; k <= n; k++) a[r][k] -= f * a[c][k]; }
+  }
+  const x = new Array(n).fill(0);
+  for (let r = n - 1; r >= 0; r--) { let s = a[r][n]; for (let k = r + 1; k < n; k++) s -= a[r][k] * x[k]; x[r] = s / a[r][r]; }
+  return x;
+}
+
+// fit on rows of { x: [9 inputs], y: 0|1 }; returns the standardizing numbers and the weights (a missing input counts as the average day)
+export function fitLogistic(rows, lambda = LEARN_LAMBDA) {
+  const k = LEARN_INPUTS.length, mean = [], sd = [];
+  for (let j = 0; j < k; j++) {
+    const v = rows.map(r => r.x[j]).filter(z => z != null);
+    const m = v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0, s = Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (v.length || 1));
+    mean.push(m); sd.push(s > 1e-9 ? s : 1);
+  }
+  const Z = rows.map(r => [1, ...r.x.map((z, j) => ((z == null ? mean[j] : z) - mean[j]) / sd[j])]);
+  const pen = [0.05, ...new Array(k).fill(lambda)];   // the intercept is barely penalized, so a long winning streak cannot push it to infinity
+  let w = new Array(k + 1).fill(0);
+  for (let step = 0; step < 50; step++) {
+    const grad = pen.map((l, j) => l * w[j]), hess = pen.map((l, j) => pen.map((_, m) => (j === m ? l : 0)));
+    Z.forEach((z, i) => {
+      const p = sigmoid(z.reduce((s, v, j) => s + v * w[j], 0)), g = p - rows[i].y, h = p * (1 - p);
+      for (let j = 0; j <= k; j++) { grad[j] += g * z[j]; for (let m = 0; m <= k; m++) hess[j][m] += h * z[j] * z[m]; }
+    });
+    const delta = solve(hess, grad);
+    w = w.map((v, j) => v - delta[j]);
+    if (Math.max(...delta.map(Math.abs)) < 1e-9) break;
+  }
+  return { mean, sd, w };
+}
+export function predictLogistic(model, x) {
+  const z = x.map((v, j) => ((v == null ? model.mean[j] : v) - model.mean[j]) / model.sd[j]);
+  const contributions = z.map((v, j) => model.w[j + 1] * v);   // log-odds pushed up (+) or down (−) versus an average day
+  return { p: sigmoid(model.w[0] + contributions.reduce((a, b) => a + b, 0)), contributions };
+}
+
+export const lightFromPct = pct => (pct >= LIGHT_BANDS.green ? 'green' : pct >= LIGHT_BANDS.yellow ? 'yellow' : pct >= LIGHT_BANDS.orange ? 'orange' : 'red');
+const ADVICE = { orange: 'trade with caution', red: 'skip' };
+
+// today's win chance for one product, learned from `past` (finished days BEFORE today, any order). null when there is no past day at all.
+export function learnedLight(past, today, product, lambda = LEARN_LAMBDA) {
+  const rows = [];
+  for (const day of past) {
+    const y = dayOutcome(day, product), x = dayInputs(day, product);
+    if (y != null && x) rows.push({ x, y });
+  }
+  const x = dayInputs(today, product);
+  if (!rows.length) return null;
+  const wins = rows.filter(r => r.y === 1).length;
+  let p, factors = [], method;
+  if (rows.length < LEARN_MIN_DAYS || !x) { p = wins / rows.length; method = 'rate'; }
+  else {
+    const prediction = predictLogistic(fitLogistic(rows, lambda), x);
+    p = prediction.p; method = 'model';
+    // the two biggest pushes (the cushion itself is already named in the line)
+    factors = LEARN_INPUTS.map(([, say], j) => ({ say: say(x[j] ?? 0), c: prediction.contributions[j], skip: j === 0 || x[j] == null || (j === 8 && x[j] === 0) }))
+      .filter(f => !f.skip).sort((a, b) => Math.abs(b.c) - Math.abs(a.c)).slice(0, 2);
+  }
+  const pct = Math.round(p * 100), event = eventOn(String(today.d).slice(0, 10));
+  let light = lightFromPct(pct);
+  const capped = !!event && (light === 'green' || light === 'yellow');
+  if (capped) light = 'orange';   // an event day (Fed, CPI …) is at most orange, never forced red
+  const cushion = x ? x[0] : null;
+  const forFactors = factors.filter(f => f.c > 0).map(f => f.say), against = factors.filter(f => f.c < 0).map(f => f.say);
+  const reason = `${pct}% win chance · ${method === 'model' ? `learned from ${rows.length} days` : `plain win rate of ${rows.length} day${rows.length === 1 ? '' : 's'} (under ${LEARN_MIN_DAYS})`}${cushion != null ? ` · cushion ${oneDecimal(cushion)}×` : ''}`
+    + (forFactors.length ? ` · for: ${forFactors.join(', ')}` : '') + (against.length ? ` · against: ${against.join(', ')}` : '')
+    + (event ? ` · ${eventNote(event)}${capped ? ' — at most orange' : ''}` : '');
+  return { p, pct, light, reason, n: rows.length, method, cushion };
+}
+
+// every 2:00 PM column for one day. `today` = the day's stored values (prices, strikes, risk inputs); `past` = the finished days before it.
+export function light1400Columns({ score, light, reason, today, past, source, at }) {
   if (!Number.isFinite(score) || !light) return null;
-  const base = { light, reason: reason || '' };
-  const cushionSpx = longCushion(spx1400, spxLong, expectedMove), cushionXsp = longCushion(xsp1400, xspLong, expectedMove / 10);
-  const x = productLight(base, cushionXsp), s = productLight(base, cushionSpx);
-  return { risk_light_1400: light, risk_score_1400: score, risk_reason_1400: base.reason, cushion_1400_xsp_em: cushionXsp, cushion_1400_spx_em: cushionSpx,
-    light_1400_xsp: x.light, reason_1400_xsp: x.reason, light_1400_spx: s.light, reason_1400_spx: s.reason, light_1400_source: source, risk_at_1400: at };
+  const em = numOrNaN(today.risk_expected_move);
+  const cushionSpx = longCushion(numOrNaN(today.spx_1400), numOrNaN(today.spx_long), em), cushionXsp = longCushion(numOrNaN(today.xsp_1400), numOrNaN(today.xsp_long), em / 10);
+  const x = learnedLight(past, today, 'xsp'), s = learnedLight(past, today, 'spx');
+  if (!x || !s) return null;   // no finished day to learn from yet
+  return { risk_light_1400: light, risk_score_1400: score, risk_reason_1400: reason || '', cushion_1400_xsp_em: cushionXsp, cushion_1400_spx_em: cushionSpx,
+    light_1400_xsp: x.light, reason_1400_xsp: x.reason, win_prob_1400_xsp: round4(x.p), light_1400_spx: s.light, reason_1400_spx: s.reason, win_prob_1400_spx: round4(s.p),
+    light_1400_source: source, risk_at_1400: at };
 }
 
-// "XSP 🟢 · SPX 🔴 skip: cushion 0.9× expected move" — a reason is added for the cushion skip only
+// "XSP 🟢 91% · SPX 🟠 63% trade with caution · learned from 64 days"
 export function lightText(cols) {
   if (!cols || !cols.light_1400_xsp || !cols.light_1400_spx) return '';
-  const part = (name, light, cushion) => `${name} ${RISK_ICON[light]}${cushion != null && cushion < MIN_CUSHION_EM ? ` skip: cushion ${oneDecimal(cushion)}× expected move` : ''}`;
-  return `${part('XSP', cols.light_1400_xsp, cols.cushion_1400_xsp_em)} · ${part('SPX', cols.light_1400_spx, cols.cushion_1400_spx_em)}`;
+  const part = (name, light, p) => `${name} ${RISK_ICON[light]}${p != null ? ` ${Math.round(p * 100)}%` : ''}${ADVICE[light] ? ` ${ADVICE[light]}` : ''}`;
+  const days = /learned from (\d+) days/.exec(cols.reason_1400_spx || '') || /learned from (\d+) days/.exec(cols.reason_1400_xsp || '');
+  return `${part('XSP', cols.light_1400_xsp, cols.win_prob_1400_xsp)} · ${part('SPX', cols.light_1400_spx, cols.win_prob_1400_spx)}${days ? ` · learned from ${days[1]} days` : ''}`;
 }
 
 // ===== STEP 145: 15-minute updates between 2:00 and 4:00 PM ET =====
