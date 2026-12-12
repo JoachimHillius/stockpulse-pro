@@ -661,6 +661,10 @@ select option{background:var(--bg2);}
 }
 button{transition:transform .07s ease, filter .07s ease, box-shadow .07s ease;}
 button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95);filter:brightness(1.45);box-shadow:0 0 0 2px rgba(0,212,255,.75), 0 0 10px rgba(0,212,255,.55) !important;}
+.ms-bar{display:flex;gap:6px;margin:0 0 12px;flex-wrap:wrap}
+.ms-pill{padding:5px 12px;font-size:11px;font-family:var(--font);border:1px solid var(--border2);border-radius:14px;background:transparent;color:#8090a0;cursor:pointer}
+.ms-pill.on{background:#00d4ff22;color:#00d4ff;border-color:#00d4ff;font-weight:700}
+.ms-n{font-size:9px;background:rgba(0,229,176,0.18);color:#00e5b0;border-radius:3px;padding:0 4px;margin-left:2px}
 </style>
 </head>
 <body>
@@ -683,21 +687,19 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
     <button class="nav-btn" onclick="goPage('news',this)">News Scanner</button>
     <button class="nav-btn active" onclick="goPage('morning',this)">Morning Brief</button>
     <button class="nav-btn" onclick="goPage('watchlist',this)">Watchlist</button>
-    <button class="nav-btn" onclick="goPage('momentum',this)" style="white-space:normal;line-height:1.2;padding:0 12px;font-size:10px;">Momentum<br>Watchlist</button>
-    <button class="nav-btn" onclick="goPage('scanners',this)">Scanners</button>
+    <button class="nav-btn" data-page="momscan" onclick="goMomScan(this)" style="white-space:normal;line-height:1.2;padding:0 12px;font-size:10px;">Momentum /<br>Scanners</button>
     <button class="nav-btn" onclick="goPage('flow',this)">Options Flow</button>
     <button class="nav-btn" onclick="goPage('predictor',this)" style="display:none;">Predictor</button>
     <button class="nav-btn" data-page="flowpredict" onclick="goPage('flowpredict',this)">Flow Predictor</button>
     <button class="nav-btn" onclick="goPage('toscsv',this)">ThinkorSwim CSV</button>
     <button class="nav-btn" onclick="goPage('history',this)">History / Outlook</button>
     <button class="nav-btn" onclick="goPage('earnings',this)">Earnings</button>
-    <button class="nav-btn" onclick="goPage('tradelog',this)" style="white-space:normal;line-height:1.2;padding:0 10px;font-size:10px;">Trade<br>Log</button>
     <button class="nav-btn" onclick="goPage('journal',this)">Journal</button>
     <button class="nav-btn" onclick="goPage('xsp',this)">XSP/SPX</button>
     <button class="nav-btn" onclick="goPage('settings',this)">Settings</button>
     <button class="nav-btn" onclick="showMarketMap()" style="color:#00d4ff;border-bottom-color:transparent;">⊞ Map</button>
     <button class="nav-btn" onclick="goPage('rangescan',this)">Range Scan</button>
-    <button class="nav-btn" onclick="spOpenGroup('penny',this)">Single Pattern Penny</button>
+    <button class="nav-btn" onclick="spOpenGroup('penny',this)">Single Pattern Small</button>
     <button class="nav-btn" onclick="spOpenGroup('large',this)">Single Pattern Large</button>
     <button class="nav-btn" onclick="goPage('telegram',this)">Telegram News</button>
   </nav>
@@ -1264,6 +1266,7 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
 
 <!-- ============ PAGE: MOMENTUM ============ -->
 <div id="page-momentum" class="page">
+  <div class="ms-bar" data-ms-bar></div>
   <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap;">
     <span style="font-size:13px;font-weight:700;color:var(--cyan);letter-spacing:1px;">MOMENTUM WATCHLIST</span>
     <span id="mom-op-status" style="font-size:10px;color:#6080a0;"></span>
@@ -1299,15 +1302,16 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
 
 <!-- ============ PAGE: SCANNERS ============ -->
 <div id="page-scanners" class="page">
+  <div class="ms-bar" data-ms-bar></div>
   <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
-    <span style="font-size:13px;font-weight:700;color:var(--cyan);letter-spacing:1px;">SCANNERS</span>
+    <span style="font-size:13px;font-weight:700;color:var(--cyan);letter-spacing:1px;">MOMENTUM / SCANNERS</span>
     <span id="sc-status" style="font-size:10px;color:#6080a0;"></span>
-    <!-- segmented sub-view control -->
-    <div style="display:flex;margin-left:10px;flex-shrink:0;">
+    <!-- old segmented control: replaced by the sub-tab bar above, kept hidden because the scanner code styles these buttons -->
+    <div style="display:none;margin-left:10px;flex-shrink:0;">
       <button id="sc-tab-xgpt" onclick="setScannerView('xgpt_iris')"
         style="padding:5px 10px;font-size:11px;font-family:var(--font);border:1px solid var(--border2);border-right:none;border-radius:5px 0 0 5px;cursor:pointer;background:#00d4ff22;color:#00d4ff;font-weight:700;">XGPT / Iris</button>
       <button id="sc-tab-mom" onclick="setScannerView('momentum')"
-        style="padding:5px 10px;font-size:11px;font-family:var(--font);border:1px solid var(--border2);border-right:none;border-radius:0;cursor:pointer;background:transparent;color:#8090a0;">Momentum</button>
+        style="padding:5px 10px;font-size:11px;font-family:var(--font);border:1px solid var(--border2);border-right:none;border-radius:0;cursor:pointer;background:transparent;color:#8090a0;">Momentum scanner</button>
       <button id="sc-tab-tenx" onclick="setScannerView('money_markets')"
         style="padding:5px 10px;font-size:11px;font-family:var(--font);border:1px solid var(--border2);border-right:none;border-radius:0;cursor:pointer;background:transparent;color:#8090a0;">10X <span id="sc-tenx-count" style="font-size:9px;background:rgba(0,229,176,0.18);color:#00e5b0;border-radius:3px;padding:0 4px;margin-left:2px;"></span></button>
       <button id="sc-tab-all" onclick="setScannerView('all')"
@@ -1326,12 +1330,7 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
 </div>
 
 <!-- ============ PAGE: HISTORY ============ -->
-<!-- ============ PAGE: TRADE LOG ============ -->
-<div id="page-tradelog" class="page">
-  <div id="tl-root" style="max-width:1100px;">
-    <div style="color:#5a708a;font-size:12px;padding:30px 0;text-align:center;">Loading sales log…</div>
-  </div>
-</div>
+<!-- Trade Log lives in Journal → Open positions (closed sales box) -->
 
 <div id="page-journal" class="page">
   <div id="jr-root"></div>
@@ -6174,13 +6173,42 @@ async function _fetchPriceNow(sym) {
 // ============================================================
 // NAVIGATION
 // ============================================================
+// ── Momentum / Scanners: one top-menu tab, five sub-tabs. The two old pages stay as they are underneath; this bar switches them.
+const MS_SUBS = [['watch', 'Momentum Watchlist'], ['xgpt_iris', 'XGPT / Iris'], ['momentum', 'Momentum scanner'], ['money_markets', '10X'], ['all', 'All scanners']];
+let _msSub = 'watch', _msTenx = 0;
+try { const v = localStorage.getItem('sp_momscan_sub'); if (MS_SUBS.some(x => x[0] === v)) _msSub = v; } catch (_) {}
+function msAllowed(sub) {   // per-user tab rights: the Momentum Watchlist and the scanners are two separate permissions
+  try { if (typeof spaAllowed === 'function' && window.SPA && SPA.me) return sub === 'watch' ? spaAllowed('momentum') : spaAllowed('scanners'); } catch (_) {}
+  return true;
+}
+function msPaintBar() {
+  const html = MS_SUBS.filter(([k]) => msAllowed(k)).map(([k, l]) => `<button class="ms-pill ${_msSub === k ? 'on' : ''}" data-ms-sub="${k}" onclick="msOpen('${k}')">${l}${k === 'money_markets' && _msTenx > 0 ? ` <span class="ms-n">${_msTenx}</span>` : ''}</button>`).join('');
+  document.querySelectorAll('[data-ms-bar]').forEach(el => { el.innerHTML = html; });
+}
+function msSync(page) {   // an old link or a click inside the scanners changed the page: follow it and remember it
+  _msSub = page === 'momentum' ? 'watch' : (typeof _scannerView === 'string' && MS_SUBS.some(x => x[0] === _scannerView) ? _scannerView : 'xgpt_iris');
+  try { localStorage.setItem('sp_momscan_sub', _msSub); } catch (_) {}
+  msPaintBar();
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.page === 'momscan'));
+}
+function msOpen(sub) {
+  if (!msAllowed(sub)) sub = MS_SUBS.map(x => x[0]).find(msAllowed) || sub;
+  if (sub === 'watch') goPage('momentum');
+  else { setScannerView(sub); goPage('scanners'); }
+}
+function goMomScan() { msOpen(_msSub); }
+msPaintBar();
 function goPage(name,btn){
+  if(name==='tradelog'){   // old links: the Trade Log is now part of Journal → Open positions
+    JR.tab='open'; name='journal'; btn=null;
+  }
   const wasJournal=document.getElementById('page-journal')?.classList.contains('active');
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.getElementById('page-'+name).classList.add('active');
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
   if(btn)btn.classList.add('active');
   else document.querySelectorAll('.nav-btn').forEach(b=>{if(b.onclick?.toString().includes(name))b.classList.add('active');});
+  if(name==='momentum'||name==='scanners') msSync(name);   // one top-menu tab for both pages
   navShowActive();
   if(name==='watchlist'||name==='momentum'||name==='scanners'){
     setTimeout(()=>{ if(Date.now()-_priceLiveLoadedAt>30000) loadPriceLive(); },50);
@@ -6197,9 +6225,6 @@ function goPage(name,btn){
   }
   if(name==='settings'){
     setTimeout(refreshPriceHistoryStatus,50);
-  }
-  if(name==='tradelog'){
-    setTimeout(initTradeLog,50);
   }
   if(name==='journal'){
     setTimeout(jrInit,50);
@@ -12625,6 +12650,7 @@ function setScannerView(view) {
     btn.style.fontWeight = on ? '700'         : '';
   });
   renderScanners();
+  msSync('scanners');
 }
 
 function _scColHdr() {
@@ -13132,6 +13158,7 @@ function renderScanners() {
     if (tenxCountEl) {
       const tenxCount = _scannerData.filter(r => r.list_name === 'money_markets').length;
       tenxCountEl.textContent = tenxCount > 0 ? tenxCount : '';
+      if (_msTenx !== tenxCount) { _msTenx = tenxCount; msPaintBar(); }
     }
 
     const filterEl = document.getElementById('sc-filter-bar');
@@ -17223,12 +17250,12 @@ async function tosDeleteSnapshot(ticker, snapshotDate, strikeCount, expCount) {
 _tosLoadSnapshots();
 
 // ══ SINGLE PATTERN ════════════════════════════════════════════════════════
-// Two nav tabs on one page: "Single Pattern Penny" (penny list) and "Single Pattern Large" (Large Stocks + MAG 7 +).
+// Two nav tabs on one page: "Single Pattern Small" (penny list) and "Single Pattern Large" (Large Stocks + MAG 7 +).
 // Reads public.single_pattern (refresh_single_pattern(): 3:15 PM ET and after the close), signals from the last 10 trading days.
 //   PENNY ($0.40–$10): 3 straight down days · candle closes in top 25% of range with a long lower wick · volume > 50-day avg
 //   LARGE ($10+, has options): 5 straight down days · doji (body ≤ 10% of the day's range, bull or bear) · volume > 20-day avg
 // Plan: entry = signal close (last hour) · target = close + 2×ATR(10 trading days) · stop = a close below the signal-day low.
-// Telegram (sp-alerts): "SINGLE PATTERN PENNY" / "SINGLE PATTERN LARGE" signals + pre-market / after-hours movers.
+// Telegram (sp-alerts): "SINGLE PATTERN SMALL" / "SINGLE PATTERN LARGE" signals + pre-market / after-hours movers.
 const SP_MAX_ROWS = 50;
 let _spRows = null, _spLoading = false, _spTier = 'penny';
 let _spDown = 0;                 // minimum down days among the 5 before the signal (0 = all)
@@ -17394,7 +17421,7 @@ async function spDownloadPdf() {
     if (!(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable)) await _spLoadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
     const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
     const txt = h => { const d = document.createElement('div'); d.innerHTML = h; return d.textContent.replace(/\s+/g, ' ').trim(); };
-    const tier = _spTier === 'large' ? 'LARGE' : 'PENNY';
+    const tier = _spTier === 'large' ? 'LARGE' : 'SMALL';
     const filt = [_spDown ? `down ${_spDown}+` : '', _spCandle ? `candle ${_spCandle === 10 ? '0' : SP_CANDLE_BINS[SP_CANDLE_BINS.indexOf(_spCandle) - 1]}-${_spCandle}%` : '', (_spRsiMin != null || _spRsiMax != null) ? `RSI ${_spRsiMin ?? ''}-${_spRsiMax ?? ''}` : '',
       _spSortBy[_spVcTier()] ? 'sort ' + { az: 'A–Z', chg: '% change', vol: 'volume' }[_spSortBy[_spVcTier()]] + (_spSortAsc[_spVcTier()] ? ' ▲' : ' ▼') : '', _spFind ? `find "${_spFind}"` : ''].filter(Boolean).join(' · ');
     const now = new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -17835,7 +17862,7 @@ async function spAddCompare() {
     if (!supa) throw new Error('no Supabase client');
     const { error } = await supa.from('sp_compare').insert({ symbol: sym, list });
     if (error) throw error;
-    _spCmpMsg = `${sym} added to ${list === 'mag7' ? 'MAG 7 +' : list === 'large' ? 'Large Stocks' : 'Penny Stocks'} — if it has no price history yet, its numbers fill in within a few minutes`;
+    _spCmpMsg = `${sym} added to ${list === 'mag7' ? 'MAG 7 +' : list === 'large' ? 'Large Stocks' : 'Small Stocks'} — if it has no price history yet, its numbers fill in within a few minutes`;
     if (el) el.value = '';
   } catch (e) { _spCmpMsg = `Could not add ${sym}: ${e.message || e}`; }
   await _spLoadCompare();
@@ -17857,7 +17884,7 @@ async function initSinglePattern() {
   _spRender();
   _spLoadCompare();
   _spLoadNews();
-  tgLoad().then(_spRender);   // Telegram alert counts (last 5 trading days) decide the order
+  tgLoad().then(() => { _spRender(); jrEodSpPaint(); });   // Telegram alert counts (last 5 trading days) decide the order
   if (_spLoading) return;
   _spLoading = true;
   try {
@@ -17868,7 +17895,7 @@ async function initSinglePattern() {
     _spRows = data || [];
   } catch (e) { console.warn('[single_pattern] load failed:', e); _spRows = _spRows || []; }
   _spLoading = false;
-  _spRender();
+  _spRender(); jrEodSpPaint();
 }
 function spSetTier(t) { _spTier = t; _spSave(); _spRender(); }
 let _spBusy = false, _spFlash = 0;
@@ -18002,9 +18029,9 @@ const _spFindPass = r => (!_spFind || String(r.symbol).includes(_spFind) || Stri
 function _spFindNote(shownSyms) {
   if (!_spFind || !/^[A-Z][A-Z.\-]{0,6}$/.test(_spFind) || shownSyms.includes(_spFind)) return '';
   const where = [];
-  (_spRows || []).filter(r => r.symbol === _spFind).forEach(r => where.push(r.tier === 'large' ? 'Single Pattern Large (scan)' : 'Single Pattern Penny (scan)'));
-  (_spCmp || []).filter(r => r.symbol === _spFind).forEach(r => where.push(r.list === 'mag7' ? 'MAG 7 + (your list)' : r.list === 'large' ? 'Large (your list)' : 'Penny (your list)'));
-  const listName = _spTier === 'compare' ? 'MAG 7 +' : _spTier === 'large' ? 'Large Stocks' : 'Penny Stocks';
+  (_spRows || []).filter(r => r.symbol === _spFind).forEach(r => where.push(r.tier === 'large' ? 'Single Pattern Large (scan)' : 'Single Pattern Small (scan)'));
+  (_spCmp || []).filter(r => r.symbol === _spFind).forEach(r => where.push(r.list === 'mag7' ? 'MAG 7 + (your list)' : r.list === 'large' ? 'Large (your list)' : 'Small (your list)'));
+  const listName = _spTier === 'compare' ? 'MAG 7 +' : _spTier === 'large' ? 'Large Stocks' : 'Small Stocks';
   return `<div style="margin:6px 0 8px;padding:8px 12px;border:1px solid var(--border2);border-radius:4px;font-size:11.5px;color:#c0c8d4;">
       <b>${_spFind}</b> is not on this tab${where.length ? ` — it is on: ${[...new Set(where)].join(' · ')}` : ' (no Single Pattern signal and not in your lists)'}.
       <button class="fbtn" style="margin-left:8px;" onclick="document.getElementById('sp-cmp-input').value='${_spFind}';spAddCompare()">+ Add ${_spFind} to ${listName}</button>
@@ -18057,7 +18084,7 @@ function _spCompareTable(rows, list) {
 function _spRender() {
   const page = document.getElementById('page-singlepattern');
   if (!page) return;
-  const tabs = _spTier === 'penny' ? [['penny', 'SINGLE PATTERN PENNY · $0.40 – $10']]
+  const tabs = _spTier === 'penny' ? [['penny', 'SINGLE PATTERN SMALL · $0.40 – $10']]
     : [['large', 'LARGE STOCKS · $10+ with options'], ['compare', 'MAG 7 +']];
   if (_spTier === 'compare') return _spRenderCompare(page, tabs);
   const btn = (on, label, click, title) => `<button class="fbtn${on ? ' active' : ''}" onclick="${click}"${title ? ` title="${title}"` : ''}>${label}</button>`;
@@ -19291,6 +19318,7 @@ function jrRender() {
     <button class="jr-btn g" onclick="jrNewCard('penny')">+ Stock trade</button><button class="jr-btn" style="border-color:var(--orange);color:var(--orange);" onclick="jrNewCard('option')">+ Options trade</button>
     <button class="jr-btn" onclick="jrCardAll(true)" title="Open every trade of this day">▸ Expand all</button><button class="jr-btn" onclick="jrCardAll(false)" title="Fold every trade to one line">▾ Collapse all</button><button class="jr-btn g" id="jr-saveall" onclick="jrSaveAll()" style="display:none;">Save all</button>` : JR.tab === 'plan' || JR.tab === 'watch' ? '' : '<span class="jr-sp"></span>'}<button class="jr-btn" onclick="jrDlMenu(this)">⬇ Download PDF ▾</button></div>${body}</div>${rest}`;  if (JR.tab === 'today') { Object.keys(JR.edit).forEach(jrRefreshCard); jrSaveAllBtn(); }
   if (JR._cm) jrCmPaint();   // STEP 288: the open card window follows every change
+  if (JR.tab === 'open') { if (_tlData) renderTradeLog(); else initTradeLog(); }   // closed-sales log (former Trade Log) fills its box
   if (JR.tab === 'analytics') setTimeout(jrAnCharts, 0); else if (JR.charts && JR.charts.length) { JR.charts.forEach(c => { try { c.destroy(); } catch (_) { } }); JR.charts = []; }
 }
 function jrSetDate(d) {
@@ -19416,11 +19444,24 @@ function jrOpenPrice(t) {
   const px = ext ? r.ext_price : r.price; return px == null ? null : +px;
 }
 const jrDaysBetween = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5);
+// Open positions are sorted by entry date into three sections: under 7 days (and every option, options never move),
+// 7-29 days and 30+ days (stocks / ETFs only). Same rows, same buttons in all three.
+const JR_OPEN_SECTIONS = [
+  { id: 'jr-open-card', title: 'Open positions', none: 'No open positions.', sub: 'held under 7 days, plus every option' },
+  { id: 'jr-open-week', title: 'Swing trades 1 week+', none: 'None: no stock or ETF held 7 to 29 days.', sub: 'stocks / ETFs held 7-29 days' },
+  { id: 'jr-open-month', title: 'Swing trades 1 month+', none: 'None: no stock or ETF held 30 days or more.', sub: 'stocks / ETFs held 30+ days' },
+];
+function jrOpenSection(t, today) {
+  if (t.kind === 'option') return 0;
+  const age = jrDaysBetween(t.d, today);
+  return age >= 30 ? 2 : age >= 7 ? 1 : 0;
+}
 function jrOpenInner() {
-  const rows = jrOpenTrades(); if (!rows.length) return '<div class="jr-card" style="text-align:center;color:var(--text3);padding:22px;">No open positions.</div>';
+  const rows = jrOpenTrades();
   const today = jrToday(), fp = v => v == null ? '—' : '$' + (Math.abs(v) < 1 ? v.toFixed(4) : v.toFixed(2)), pc = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';
   let total = 0, priced = 0;
-  const body = rows.map(t => {
+  const groups = [[], [], []];
+  const rowHtml = t => {
     const opt = t.kind === 'option', px = jrOpenPrice(t), stop = jrNum(t.plan_stop), target = jrNum(t.plan_target);
     const si = jrSellInfo(t.sells, t.qty, t.entry, t.kind), sold = si.list.length > 0;
     const openPnl = px == null ? null : jrPnl({ kind: t.kind, qty: si.open, entry: t.entry, exit: px });
@@ -19445,13 +19486,25 @@ function jrOpenInner() {
       <td>${Math.max(0, jrDaysBetween(t.d, today))}</td>
       <td class="open-stop">${dist(stop)}</td><td class="open-target">${dist(target)}</td>
       <td>${closeBtn}</td></tr>`;
-  }).join('');
-  return `<div class="jr-card" id="jr-open-card" style="margin-bottom:12px;"><h3>Open positions · ${rows.length}</h3>
-    <div style="overflow-x:auto;"><table class="jr-tbl"><tr><th>Symbol</th><th>Type</th><th>Qty</th><th>Entry</th><th>Now</th><th>P&amp;L $</th><th>P&amp;L %</th><th>Realized</th><th>Open P&amp;L</th><th>Days</th><th>Stop</th><th>Target</th><th></th></tr>${body}
-      <tr><td colspan="5" style="text-align:right;color:var(--text3);">Total unrealized${priced < rows.length ? ` (${priced} of ${rows.length} priced)` : ''}</td><td id="jr-open-total" class="${total > 0 ? 'jr-pos' : total < 0 ? 'jr-neg' : ''}"><b>${priced || rows.some(r => (r.sells || []).length) ? jrMoney(Math.round(total * 100) / 100) : '—'}</b></td><td colspan="7"></td></tr></table></div></div>`;
+  };
+  rows.forEach(t => groups[jrOpenSection(t, today)].push(t));
+  const head = '<tr><th>Symbol</th><th>Type</th><th>Qty</th><th>Entry</th><th>Now</th><th>P&amp;L $</th><th>P&amp;L %</th><th>Realized</th><th>Open P&amp;L</th><th>Days</th><th>Stop</th><th>Target</th><th></th></tr>';
+  const cards = JR_OPEN_SECTIONS.map((sec, i) => `<div class="jr-card" id="${sec.id}" data-open-section="${i}" style="margin-bottom:12px;"><h3>${sec.title} · <span class="jr-open-count">${groups[i].length}</span> <span style="font-weight:400;font-size:10px;color:var(--text3);">${sec.sub}</span></h3>
+    ${groups[i].length ? `<div style="overflow-x:auto;"><table class="jr-tbl">${head}${groups[i].map(rowHtml).join('')}</table></div>` : `<div class="jr-open-none" style="color:var(--text3);padding:8px 2px;font-size:12px;">${sec.none}</div>`}</div>`).join('');
+  const totalRow = rows.length ? `<div class="jr-card" id="jr-open-sum" style="margin-bottom:12px;"><table class="jr-tbl"><tr><td style="text-align:right;color:var(--text3);">Total unrealized, all sections${priced < rows.length ? ` (${priced} of ${rows.length} priced)` : ''}</td><td id="jr-open-total" class="${total > 0 ? 'jr-pos' : total < 0 ? 'jr-neg' : ''}" style="width:110px;"><b>${priced || rows.some(r => (r.sells || []).length) ? jrMoney(Math.round(total * 100) / 100) : '—'}</b></td></tr></table></div>` : '';
+  return cards + totalRow;
 }
-const jrOpenHtml = () => `<div id="jr-open">${jrOpenInner()}</div>`;
-function jrOpenPaint() { const el = document.getElementById('jr-open'); if (el) el.innerHTML = jrOpenInner(); }
+// Former top-menu Trade Log: the closed-sales log (table trade_sales) sits at the bottom of Open positions, nothing deleted.
+const jrOpenTop = () => `<div id="jr-open-top">${jrOpenInner()}</div>`;
+const jrOpenSalesBox = () => `<div class="jr-card" id="jr-open-sales"><h3>Closed sales · Trade Log</h3><div id="tl-root" style="max-width:1100px;"><div style="color:var(--text3);font-size:12px;padding:14px 0;text-align:center;">Loading sales log…</div></div></div>`;
+const jrOpenHtml = () => `<div id="jr-open">${jrOpenTop()}${jrOpenSalesBox()}</div>`;
+function jrOpenPaint() {
+  const el = document.getElementById('jr-open'); if (!el) return;
+  const sales = document.getElementById('jr-open-sales');   // the closed-sales log lives below the sections; the 5-minute repaint must not wipe a note being typed
+  if (sales && sales.contains(document.activeElement)) { const box = document.getElementById('jr-open-top'); if (box) box.innerHTML = jrOpenInner(); return; }
+  el.innerHTML = jrOpenTop() + jrOpenSalesBox();
+  if (_tlData) renderTradeLog(); else initTradeLog();
+}
 async function jrOpenRefresh(withOptions) {
   try {
     const rows = jrOpenTrades(); if (!rows.length) return;
@@ -21740,6 +21793,40 @@ function jrEodRowHtml(r, i, opt) {
     ${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
 }
 const jrEodWhen = ms => new Date(ms).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(',', '') + ' ET';
+// Top 5 current Single Pattern signals for the Small stocks / Large caps tabs. The Single Pattern tabs have no conviction score, so this
+// uses the tabs' own default order (most Telegram alerts, then biggest volume of the last 3 days). Reads _spRows: same data, same refresh.
+const JR_SP_BOX = { small: { tier: 'penny', name: 'Small', group: 'penny' }, large: { tier: 'large', name: 'Large', group: 'large' } };
+function jrEodSpTop(tier) {
+  return (_spRows || []).filter(r => r.tier === tier && r.signal_date && (r.status === 'working' || r.status === 'open'))
+    .sort((a, b) => tgCount(b.symbol) - tgCount(a.symbol) || _spMaxVol(b.symbol) - _spMaxVol(a.symbol) || String(a.symbol).localeCompare(b.symbol)).slice(0, 5);
+}
+function jrEodSpBox(tab) {
+  const cfg = JR_SP_BOX[tab]; if (!cfg) return '';
+  const title = `Single Pattern ${cfg.name}`, rows = _spRows ? jrEodSpTop(cfg.tier) : null;
+  const body = rows === null ? '<div style="color:var(--text3);font-size:11.5px;padding:4px 2px;">Loading…</div>'
+    : !rows.length ? '<div class="jr-sp-none" style="color:var(--text3);font-size:11.5px;padding:4px 2px;">no signal today</div>'
+    : `<table class="jr-tbl" style="width:100%;"><tr><th>Ticker</th><th>Signal</th><th>Entry</th><th>Stop</th><th>Target</th><th>Status</th></tr>${rows.map(r => `<tr data-sp-sym="${jrEsc(r.symbol)}">
+      <td style="white-space:nowrap;"><b>${jrEsc(r.symbol)}</b>${_wlSymBtns(r.symbol)}</td><td>${_spDate(r.signal_date)}</td><td>${_spMoney(r.close)}</td><td>${_spMoney(r.stop)}</td><td>${_spMoney(r.target)}</td><td>${_spStatus(r)}</td></tr>`).join('')}</table>`;
+  return `<div id="jr-eod-sp" data-sp-box="${tab}" style="border:1px solid var(--border2);border-radius:8px;padding:8px 10px;margin-bottom:10px;">
+    <div style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:.5px;margin-bottom:4px;">${title.toUpperCase()}
+      <a href="#" class="jr-sp-all" onclick="event.preventDefault();jrEodSpAll('${cfg.group}')" style="margin-left:auto;font-weight:400;color:var(--cyan);">all → ${title}</a></div>${body}</div>`;
+}
+function jrEodSpAll(group) { spOpenGroup(group, null); }
+async function jrEodSpLoad() {   // same table, same volumes and alert counts as the Single Pattern tabs, without a second calculation
+  _spLoading = true;
+  try {
+    const supa = await getSupabaseAsync();
+    const { data, error } = await supa.from('single_pattern').select('*').order('signal_date', { ascending: false }).order('vol_x', { ascending: false }).limit(1000);
+    if (error) throw error;
+    _spRows = data || [];
+  } catch (e) { console.warn('[single_pattern] load failed:', e); _spRows = _spRows || []; }
+  _spLoading = false; jrEodSpPaint();
+  Promise.all([_spLoadNews(), tgLoad(false, true)]).then(jrEodSpPaint, () => {});
+}
+function jrEodSpPaint() {   // the Single Pattern data or alert counts just changed: redraw the box in place
+  const el = document.getElementById('jr-eod-sp'); if (!el) return;
+  el.outerHTML = jrEodSpBox(el.dataset.spBox);
+}
 function jrEodRender() {
   const m = document.getElementById('jr-eod'); if (!m || !JR.eod) return;
   const E = JR.eod, tab = E.tab, k = E.kind = jrEodKind(), live = E.mode[tab] === 'live', mag = tab === 'mag' && live, D = E.data[jrEodKey()] || {}, rows = D.rows || [], next = jrNextTD(), lk = jrEodLk();
@@ -21755,6 +21842,7 @@ function jrEodRender() {
   const baseHead = tab !== 'mag' ? head : mag ? headMag : head.replace('<th></th></tr>', '<th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>');
   const mainHead = tab === 'small' ? baseHead : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
   if (tab === 'mag') mtLoad();
+  if (tab !== 'mag' && _spRows === null && !_spLoading) jrEodSpLoad();   // the box reads the Single Pattern data; load it once if nothing has yet
   cfLoad(); CF.shown = cfSig(); cfMarkSeen(tab);
   if (live && tab !== 'mag') tierLoad(rows);
   wmEnsure();
@@ -21806,6 +21894,7 @@ function jrEodRender() {
         <input id="jr-eod-q" type="text" value="${jrEsc(qText)}" placeholder="🔍 Search ticker" title="Type to filter the list (Esc clears)" style="width:150px;padding-right:26px;text-transform:uppercase;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" oninput="WM.q.scan=this.value.trim().toUpperCase().replace(/^\\$/,'');jrEodRender()" onkeydown="if(event.key==='Escape'){event.stopPropagation();this.value='';WM.q.scan='';jrEodRender()}"/>
         ${qText ? `<button type="button" onclick="WM.q.scan='';jrEodRender()" title="Clear (Esc)" style="position:absolute;right:3px;top:50%;transform:translateY(-50%);background:rgba(255,80,80,0.15);border:1px solid var(--red);border-radius:3px;color:var(--red);cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:1px 6px;">✕</button>` : ''}</span>${wmChipsHtml('scan')}</div>` : ''}
     ${live && tab !== 'mag' ? jrLiveFBar() : ''}
+    ${jrEodSpBox(tab)}
     <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}
       ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { live, mag, best: tab === 'mag', flow: flags, tiers: live && tab !== 'mag' })).join('')
         : `<tr><td colspan="${tab === 'mag' ? 12 : tab === 'large' ? 11 : 10}" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
@@ -22897,7 +22986,7 @@ const TG = { rows: null, at: 0, loading: null, tier: 'penny', open: '', timer: n
 // STEP 301: the type chips — a ticker passes when ANY of its alerts in the last 5 trading days has one of these types
 const TG_CHIPS = [['all', 'All', null], ['5050', '🟠 50-50', ['🟠 50-50']], ['chase', "🔺 Don't chase", ["🔺 Don't chase"]], ['abcd', '📐 A-B-C-D', ['📐 A-B-C setup', '🚀 D breakout']], ['dbrk', '🚀 D breakout', ['🚀 D breakout']],
   ['runner', '🔥 Runner', ['🔥🔥 Runner', '🔥 Runner']], ['meter', '🟩 Meter', ['🟩 Meter', '🟪 Meter']],
-  ...[['🚀', 'Spike up'], ['🔻', 'Drop'], ['⚡', 'Jump'], ['📈', 'New high'], ['📉', 'New low'], ['👀', 'Watch'], ['🟠', 'SP Penny'], ['🟣', 'SP Large'], ['📎', 'SP list']].map(([e, n]) => ['t:' + n, e + ' ' + n, [n]]),
+  ...[['🚀', 'Spike up'], ['🔻', 'Drop'], ['⚡', 'Jump'], ['📈', 'New high'], ['📉', 'New low'], ['👀', 'Watch'], ['🟠', 'SP Small'], ['🟣', 'SP Large'], ['📎', 'SP list']].map(([e, n]) => ['t:' + n, e + ' ' + n, [n]]),
   ['t:RSI high', '▲ RSI high', ['RSI high']], ['t:RSI low', '▼ RSI low', ['RSI low']]];
 function tgTypeOk(g) { const c = TG_CHIPS.find(x => x[0] === TG.type); return !c || !c[2] || g.ev.some(e => c[2].includes(e.type)); }
 function tgSetType(k) { TG.type = TG_CHIPS.some(x => x[0] === k) ? k : 'all'; try { localStorage.setItem('tg_type', TG.type); } catch (_) {} TG.open = ''; tgRender(); }
@@ -22909,7 +22998,7 @@ function tgMarks(sym) {   // 🟠 / 📐 / 🔺 next to a ticker: 🟠 📐 from
   return (g.b5050 ? ' <span title="A 50-50 candle alert in the last 2 days — a watch-out" style="font-size:11px;">🟠</span>' : '') + (g.babcd ? ' <span title="An A-B-C-D setup / D breakout alert in the last 2 days" style="font-size:11px;">📐</span>' : '') + chase;
 }
 function tgSetSort(v) { TG.sort = v; try { localStorage.setItem('tg_sort', v); } catch (_) {} tgRender(); }
-const TG_TYPES = { '🚀': 'Spike up', '🔻': 'Drop', '⚡': 'Jump', '📈': 'New high', '📉': 'New low', '👀': 'Watch', '🟠': 'SP Penny', '🟣': 'SP Large', '📎': 'SP list' };
+const TG_TYPES = { '🚀': 'Spike up', '🔻': 'Drop', '⚡': 'Jump', '📈': 'New high', '📉': 'New low', '👀': 'Watch', '🟠': 'SP Small', '🟣': 'SP Large', '📎': 'SP list' };
 const TG_SYM = '[A-Z][A-Z.\\-]{0,6}';
 const tgNum = s => { const m = String(s || '').replace(/,/g, '').match(/^([\d.]+)\s*([KMB])?$/i); return m ? Number(m[1]) * ({ K: 1e3, M: 1e6, B: 1e9 }[(m[2] || '').toUpperCase()] || 1) : null; };
 const tgVol = v => v == null ? '—' : v >= 1e9 ? (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'K' : String(Math.round(v));
@@ -22950,7 +23039,7 @@ function tgParse(m) {
     if (ab) { const q = first.match(/\(\$([\d.,]+) at/); const bs = text.match(/base \$([\d.,]+)/); out.push({ sym: ab[2], price: q ? +q[1].replace(/,/g, '') : null, tierPx: bs ? +bs[1].replace(/,/g, '') : null, chg: null, tier: null, type: ab[3] === 'D breakout' ? '🚀 D breakout' : '📐 A-B-C setup', line: first.trim() }); return out; }
   }
   const emo = [...first][0], type = TG_TYPES[emo] || 'Alert';
-  const tier = /SINGLE PATTERN PENNY/.test(first) ? 'penny' : /SINGLE PATTERN LARGE/.test(first) ? 'large' : null;
+  const tier = /SINGLE PATTERN (?:SMALL|PENNY)/.test(first) ? 'penny' : /SINGLE PATTERN LARGE/.test(first) ? 'large' : null;
   if (emo === '📎') { (lines[1] || '').split(/[,\s]+/).filter(s => new RegExp(`^${TG_SYM}$`).test(s)).forEach(sym => out.push({ sym, type, line: first })); return out; }
   const dollar = [...new Set([...text.matchAll(new RegExp(`\\$(${TG_SYM})(?![\\w])`, 'g'))].map(x => x[1]))];
   if (dollar.length) {
@@ -22967,7 +23056,7 @@ function tgParse(m) {
   return out;
 }
 
-async function tgLoad(force) {
+async function tgLoad(force, noStars) {   // noStars: the Scan window box only needs the alert counts, not the ⭐ lookups
   if (!force && TG.rows && Date.now() - TG.at < 55000) return TG.rows;
   if (TG.loading) return TG.loading;
   TG.loading = (async () => {
@@ -22981,7 +23070,7 @@ async function tgLoad(force) {
         if (!data || data.length < 1000) break;
       }
       TG.rows = all; TG.at = Date.now(); TG.err = ''; TG.hist = {};
-      tgLoadStars();
+      if (!noStars) tgLoadStars();
       const { data: vol, error: ve } = await supa.rpc('tg_vol', { p_days: 9 });   // running volume per ticker (fast-scan)
       if (ve) console.warn('[tg_vol]', ve); else { TG.vol = {}; (vol || []).forEach(v => { TG.vol[v.symbol] = v; }); }
     } catch (e) { console.warn('[tg_feed]', e); TG.err = 'Could not load the Telegram alerts'; TG.rows = TG.rows || []; }
@@ -24303,10 +24392,10 @@ function jcCloseFull() {
 const SPA = { c: null, me: null, link: null, linkName: null, ref: null, mode: 'in', msg: '', busy: false };
 const SPA_FEATURES = [   // key · label · how the nav button is found (its onclick)
   ['morning', 'Morning Brief', "goPage('morning'"], ['news', 'News Scanner', "goPage('news'"], ['watchlist', 'Watchlist', "goPage('watchlist'"],
-  ['momentum', 'Momentum Watchlist', "goPage('momentum'"], ['scanners', 'Scanners', "goPage('scanners'"], ['flow', 'Options Flow', "goPage('flow'"],
+  ['momentum', 'Momentum Watchlist', "goMomScan("], ['scanners', 'Scanners (XGPT / Iris, Momentum scanner, 10X)', "goMomScan("], ['flow', 'Options Flow', "goPage('flow'"],
   ['flowpredict', 'Flow Predictor', "goPage('flowpredict'"], ['toscsv', 'ThinkorSwim CSV', "goPage('toscsv'"], ['history', 'History / Outlook', "goPage('history'"],
-  ['earnings', 'Earnings', "goPage('earnings'"], ['tradelog', 'Trade Log', "goPage('tradelog'"], ['journal', 'Journal', "goPage('journal'"],
-  ['map', 'Map', 'showMarketMap('], ['rangescan', 'Range Scan', "goPage('rangescan'"], ['sp_penny', 'Single Pattern Penny', "spOpenGroup('penny'"],
+  ['earnings', 'Earnings', "goPage('earnings'"], ['journal', 'Journal', "goPage('journal'"],
+  ['map', 'Map', 'showMarketMap('], ['rangescan', 'Range Scan', "goPage('rangescan'"], ['sp_penny', 'Single Pattern Small', "spOpenGroup('penny'"],
   ['sp_large', 'Single Pattern Large', "spOpenGroup('large'"], ['telegram', 'Telegram News', "goPage('telegram'"], ['xsp', 'XSP/SPX', "goPage('xsp'"]];
 const spaEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function spaClient() {   // the same client the whole app uses (it carries the signed-in user)
@@ -24361,7 +24450,8 @@ function spaApply() {   // header chip, Admin tab, and (for users) only the tabs
     document.querySelectorAll('.nav-btn').forEach(b => {
       const oc = b.getAttribute('onclick') || '';
       const f = SPA_FEATURES.find(([, , m]) => oc.includes(m));
-      if (f && !spaAllowed(f[0])) b.style.display = 'none';
+      if (oc.includes('goMomScan(')) { if (!spaAllowed('momentum') && !spaAllowed('scanners')) b.style.display = 'none'; }
+      else if (f && !spaAllowed(f[0])) b.style.display = 'none';
     });
     document.getElementById('fh-pill')?.style.setProperty('display', 'none');
     const first = SPA_FEATURES.find(([k]) => spaAllowed(k));
@@ -24409,23 +24499,22 @@ const SPA_GUIDE = [
     <ol><li><b>Watchlist</b> — the day's short list: up to <b>20 large caps</b> and <b>20 penny stocks</b>, picked from your main Watchlist (or typed). It starts empty every day; <b>Copy previous day</b> carries yesterday's over. Columns show the last close, change, volume and the 4 days before; notes open full width. Lists older than 30 days are deleted.</li>
       <li><b>Plan</b> — <b>→ Plan</b> on a watch-list row creates a penny or options plan: entry price, stop %, size from your daily budget (budget left is shown), the trading rules (fold them with ▸) and notes. Bought more? Fill in the <b>Add-on</b> line under the plan (price + shares / contracts); each filled line opens the next one, and the <b>Total</b> line shows the whole position, the average price and the stop on that average. Each plan shows one line (plus filled add-ons and the Total); <b>▸</b> opens the empty add-on line, rules and notes, <b>▸ Expand all / ▾ Collapse all</b> do every plan, and <b>⇄</b> moves a plan between Penny and Options. <b>✓ Taken → Today</b> puts the trade on Today as soon as you're in; from then on the plan and Today stay the same — edit either one (Today has the same add-on lines). A plan section only shows for kinds on that day's watch list.</li>
       <li><b>Today</b> — your trades for the day, market open/close (SPY, VIX) and your daily risk limits. Each trade is one line — ticker, session, shares, entry, exit — so you can log several quickly; <b>▸ Expand</b> shows dates, plan levels, add-ons, rules and notes (a trade saved before any rule is ticked shows NOT REVIEWED), <b>Expand all / Collapse all</b> do every trade, <b>⇄ Penny / Options</b> switches a trade that went into the wrong kind (everything typed stays), options <b>+ Round</b> (on the trade line, or <b>Type → Scalping</b> on ▸ Expand) turns the card into round lines — Call / Put, contracts, in, out (times from the clock) — with <b>+ Next round</b> for the next one on the same ticker; every round is saved as its own trade, with the same rules and notes, and has its own stock price; an options loss of 10% or less of what you paid, or $50 or less, is tagged <b>✂ CUT EARLY</b> — it doesn't count toward 2 losses in a row (6 in a row shows a slow-down warning), but the dollars still count against the day limit; and <b>IBKR | Schwab | Webull | Sage</b> records the broker (click again to clear). The entry / exit time fills in from your computer's clock when you type the price — click it to change it. Filling a plan's <b>Exit</b> sends it to Today as a trade.</li>
+      <li><b>Open positions</b> — your open trades by age: <b>Open positions</b> (under 7 days, plus every option), <b>Swing trades 1 week+</b> (stocks / ETFs held 7–29 days) and <b>Swing trades 1 month+</b> (30+ days). Below them is the closed-sales log (the former Trade Log tab).</li>
       <li><b>Calendar</b> — every day's result at a glance; click a day to open it.</li>
       <li><b>Audit</b> — weekly and monthly reviews and reports: what worked, what to change.</li>
       <li><b>Analytics</b> — win rate, results by setup and period.</li></ol>
     <p>Pick the date at the top to look at or fill in another day. Downloads (PDF / Excel) export the day, week, month or analytics view; a blank plan can be printed as a fillable PDF or Excel sheet and uploaded back.</p>`],
   ['morning', 'Morning Brief', 'morning', `<p>A quick start to the day: S&amp;P 500, Nasdaq (QQQ), Russell (IWM) and the VIX fear index, plus today's top options flow. <b>↻ Refresh</b> pulls the latest.</p>`],
   ['news', 'News Scanner', 'news', `<p>Scans news for the watched tickers. <b>▶ Start</b> / <b>■ Stop</b> switch the automatic scan on and off; <b>Scan Now</b> runs it once.</p>`],
-  ['momentum', 'Momentum Watchlist', 'momentum', `<p>A swing-trade list with each stock's move over several periods. <b>★ Nuggets</b> highlights the strongest; <b>⬆ Import CSV</b> adds a list; <b>↻ Sync Hist</b> loads price history; ⊞ opens the Market Map.</p>`],
-  ['scanners', 'Scanners', 'scanners', `<p>Tickers picked up from scanner services, one view per source (XGPT / Iris, Momentum, 10X) or <b>All</b>.</p>`],
+  ['momentum', 'Momentum / Scanners', 'momentum', `<p>One tab with five sub-tabs (the last one you used is remembered): <b>Momentum Watchlist</b>, <b>XGPT / Iris</b>, <b>Momentum scanner</b>, <b>10X</b> and <b>All scanners</b> (tickers picked up from scanner services, one view per source).</p><p><b>Momentum Watchlist:</b> a swing-trade list with each stock's move over several periods. <b>★ Nuggets</b> highlights the strongest; <b>⬆ Import CSV</b> adds a list; <b>↻ Sync Hist</b> loads price history; ⊞ opens the Market Map.</p>`],
   ['flow', 'Options Flow', 'flow', `<p>Large options trades from uploaded OMEN CSV files (<b>Upload OMEN CSV</b>), with the call/put balance per ticker.</p>`],
   ['flowpredict', 'Flow Predictor', 'flowpredict', `<p>Turns the options flow into a weekly direction call per ticker (bullish / bearish, with conviction).</p>`],
   ['toscsv', 'ThinkorSwim CSV', 'toscsv', `<p>Upload option-chain exports from ThinkorSwim; each upload is kept as a snapshot so you can compare tickers and dates.</p>`],
   ['history', 'History / Outlook', 'history', `<p>A 30-day log of pattern calls and what happened after them: total calls, win rate, average gain and best call. <b>Scan Now</b> adds the newest. The ? button explains how to read it.</p>`],
   ['earnings', 'Earnings', 'earnings', `<p>Log earnings: the date and the closes before and after. The page shows each stock's usual earnings move and whether it tends to go up or down.</p>`],
-  ['tradelog', 'Trade Log', 'tradelog', `<p>The log of closed trades (sales) with their results.</p>`],
   ['map', 'Map', 'map', `<p>The Market Map: a popup showing how each sector is doing (also the ⊞ Map button on the Watchlist). <b>↻</b> refreshes it.</p>`],
   ['rangescan', 'Range Scan', 'rangescan', `<p>Finds stocks at or near an all-time high, a 90-day high, or a 30 / 60 / 90-day low (near = within 2% by default). Filter by source and sector; sort by signal.</p>`],
-  ['sp_penny', 'Single Pattern Penny', 'sp_penny', `<p>Penny stocks ($0.40–$10) with a reversal signal: 3 straight down days, then a candle closing in the top 25% of its range with a long lower wick, on volume above its 50-day average. Each signal has an entry, target and stop.</p>`],
+  ['sp_penny', 'Single Pattern Small', 'sp_penny', `<p>Small stocks ($0.40–$10) with a reversal signal: 3 straight down days, then a candle closing in the top 25% of its range with a long lower wick, on volume above its 50-day average. Each signal has an entry, target and stop.</p>`],
   ['sp_large', 'Single Pattern Large', 'sp_large', `<p>Stocks over $10 with options: 5 straight down days, then a doji, on volume above its 20-day average. Each signal has an entry, target (close + 2× the 10-day range) and stop (a close below the signal day's low).</p>`],
   ['telegram', 'Telegram News', 'telegram', `<p>The news and alerts sent to Telegram, per ticker, with volume. <b>+ Add</b> next to a ticker puts it on your Watchlist.</p>`],
   ['admin', 'Admin', '@admin', `
@@ -24702,7 +24791,7 @@ async function phPop(sym) { if (PH_DATA[sym] && Date.now() - PH_DATA[sym].t <= P
 // A–Z · Volume High → Low · min volume · % CHG min / max. Rows are found on the page (data-sym rows, table rows with a
 // TICKER / SYMBOL / STOCK column, or clickable stock rows) and sorted / hidden in place; a row's detail line moves with it.
 // Volume and % change come from rpc sp_vol_chg (newest of price_live / market_live) so every page uses the same live numbers.
-const LF_PAGES = ['watchlist', 'momentum', 'scanners', 'flow', 'flowpredict', 'toscsv', 'history', 'earnings', 'tradelog', 'rangescan', 'news', 'morning', 'singlepattern'];   // Telegram News keeps its own SORT; Single Pattern has its own bar
+const LF_PAGES = ['watchlist', 'momentum', 'scanners', 'flow', 'flowpredict', 'toscsv', 'history', 'earnings', 'rangescan', 'news', 'morning', 'singlepattern'];   // Telegram News keeps its own SORT; Single Pattern has its own bar
 let LF = {}; try { LF = JSON.parse(localStorage.getItem('lf_state') || '{}') || {}; } catch (e) { LF = {}; }
 // sort: null (page's own order) | 'az' | 'chg' (biggest change today on top) | 'vol' (highest volume today on top) — same as Telegram News
 // SORT only: A–Z, Volume, % Change. 1st click = high → low (A → Z), 2nd click = low → high (Z → A), 3rd click = normal order.
