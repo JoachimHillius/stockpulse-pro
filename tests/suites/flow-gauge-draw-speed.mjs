@@ -191,7 +191,7 @@ for (const [type, name] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (co
 
   // ---- the pop-up opens at once ----
   Object.assign(slow, { single_pattern: 3000, sp_opt_spread: 1500, sp_news: 3000, sp_compare_rows: 6000 });
-  await page.evaluate(() => { flowData = []; const box = document.createElement('div'); box.id = 'tst-ico'; box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:99999;'; box.innerHTML = _wlSymBtns('ABC'); document.body.appendChild(box); });
+  await page.evaluate(() => { flowData = []; _spRows = null; _spSpr = {};   /* the Scan window box may already have loaded the Single Pattern rows; this test is about the slow first load */ const box = document.createElement('div'); box.id = 'tst-ico'; box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:99999;'; box.innerHTML = _wlSymBtns('ABC'); document.body.appendChild(box); });
   const started = Date.now();
   await page.click('#tst-ico [title="Single Pattern"]');
   await page.waitForSelector('#sp-pop-trade', { state: 'visible', timeout: 2000 });

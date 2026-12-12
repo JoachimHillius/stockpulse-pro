@@ -17,7 +17,7 @@ const mkTrades = () => [
 ];
 const magRows = [{ symbol: 'TSLA', close: 250.1, chg: 3.1, vol: 5e7, rv: 1.4, dollars: 1.2e10, score: 3, sess: 'regular', level: 2, step: 1.5, odds: 65, runner: 0, d: '2026-12-01' }];
 const rsRows = ['TSTA', 'TSTB', 'TSTC'].map((s, i) => ({ symbol: s, sector: 'Technology', last_close: 1.5 + i, signal: 'AT_HIGH_90', pct_from_hi90: -1.2, pct_above_lo90: 40 + i, last_bar: '2026-12-01', sources: ['watchlist'] }));
-const PAGES = ['news', 'morning', 'watchlist', 'momentum', 'scanners', 'flow', 'flowpredict', 'toscsv', 'history', 'earnings', 'tradelog', 'journal', 'settings', 'admin', 'rangescan', 'telegram', 'predictor'];
+const PAGES = ['news', 'morning', 'watchlist', 'momentum', 'scanners', 'flow', 'flowpredict', 'toscsv', 'history', 'earnings', 'journal', 'settings', 'admin', 'rangescan', 'telegram', 'predictor'];
 
 async function open(bt, opts, html = NEW) {
   cur = html; const browser = await bt.launch(); const ctx = await browser.newContext(opts); const page = await ctx.newPage(); const errs = [], writes = []; const trades = mkTrades();

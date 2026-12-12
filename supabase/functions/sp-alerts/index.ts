@@ -1,4 +1,4 @@
-// sp-alerts — Telegram alerts for Single Pattern, headed "SINGLE PATTERN PENNY" or "SINGLE PATTERN LARGE".
+// sp-alerts — Telegram alerts for Single Pattern, headed "SINGLE PATTERN SMALL" or "SINGLE PATTERN LARGE".
 //  mode "signals": new signals on the latest trading day (public.single_pattern). Run at 3:15 PM ET (candle forming —
 //                  last-hour entry) and after the close (confirmed). One alert per signal, plus a short "confirmed" note.
 //  mode "ext":     pre-market (4:00–9:30 AM ET) and after-hours (4:00–8:00 PM ET) movers among the Single Pattern stocks:
@@ -100,7 +100,7 @@ const money = (v: any) => v == null ? '—' : '$' + (Number(v) < 1 ? Number(v).t
 const fvol = (v: any) => { const n = Number(v) || 0; return n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'K' : String(Math.round(n)); };
 const mdy = (iso: string) => { const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number); const dt = new Date(Date.UTC(y, m - 1, d));
   return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dt.getUTCDay()] + ` ${m}/${d}`; };
-const head = (tier: string) => tier === 'large' ? '🟣 SINGLE PATTERN LARGE' : '🟠 SINGLE PATTERN PENNY';
+const head = (tier: string) => tier === 'large' ? '🟣 SINGLE PATTERN LARGE' : '🟠 SINGLE PATTERN SMALL';
 const arrows = (s: string) => s ? [...s.slice(0, -1)].map(c => c === 'U' ? '↑' : c === 'D' ? '↓' : '→').join('') + ' | ' + (s.slice(-1) === 'U' ? '↑' : s.slice(-1) === 'D' ? '↓' : '→') : '';
 
 type Raw = Record<string, { n: string; d: string; o?: string; s?: string; sp?: number | null }>;
@@ -184,7 +184,7 @@ function pdfSafe(t: string): string {
   for (const ch of t) { if (map[ch] !== undefined) o += map[ch]; else { const c = ch.codePointAt(0)!; if (c >= 32 && c <= 126) o += ch; else if (c === 183) o += '-'; else if (c === 0xFE0F) o += ''; } }
   return o.replace(/\s+$/, '');
 }
-// Landscape table PDF: one section per tier (PENNY, then LARGE), one row per alert.
+// Landscape table PDF: one section per tier (SMALL, then LARGE), one row per alert.
 const COLS_STD: [string, number, string][] = [   // header, width, key
   ['Ticker', 44, 'sym'], ['Alert', 70, 'status'], ['Price', 46, 'price'], ['Chg', 38, 'chg'], ['High', 42, 'high'], ['Low', 42, 'low'],
   ['Volume', 44, 'vol'], ['Vol x Avg', 46, 'volX'], ['Down', 30, 'down'], ['Body', 32, 'body'], ['Target', 46, 'target'], ['Stop', 46, 'stop'],
@@ -239,7 +239,7 @@ function makePdf(title: string, rows: any[], kind: boolean | 'total' = false): U
     ops += `0.88 0.9 0.94 rg ${M} ${y - 4} ${COLS.reduce((a, c) => a + c[1], 0)} ${RH} re f 0 0 0 rg\n`;
     let x = M; for (const [h, w] of COLS) { ops += `BT /F2 8 Tf ${x + 2} ${y} Td (${esc(h)}) Tj ET\n`; x += w; } y -= RH; };
   newPage();
-  for (const [tier, label] of [['penny', 'PENNY STOCKS'], ['large', 'LARGE STOCKS']] as const) {
+  for (const [tier, label] of [['penny', 'SMALL STOCKS'], ['large', 'LARGE STOCKS']] as const) {
     const list = rows.filter(r => r.tier === tier);
     if (!list.length) continue;
     if (y < M + RH * 4) newPage();
@@ -261,8 +261,8 @@ function makePdf(title: string, rows: any[], kind: boolean | 'total' = false): U
   ops += `BT /F1 7 Tf ${M} ${M - 18} Td (${esc(kind === 'total'
     ? '* = new since the last list. Hits = last-hour checks qualified. Final: CLOSE = confirmed at close, YES/NEAR = last check, dropped, AH/PM = mover only. Ext = after-hours / pre-market move.'
     : live
-    ? 'Hits = how many of today\'s checks (2:30, 2:45, 3:00, 3:15, 3:30, 3:45, 3:55) the stock qualified in. Now = qualifies at this check. Vol x Avg = volume so far today / normal daily volume (20-day Large, 50-day Penny); needs > 1.0x by the close.'
-    : 'Vol x Avg = that day\'s volume / the average daily volume (20-day Large, 50-day Penny), e.g. 2.9x = almost 3 times a normal day. Body = candle body as % of the day\'s range (Large rule <= 10%). Down = straight down days before the signal day.')}) Tj ET\n`;
+    ? 'Hits = how many of today\'s checks (2:30, 2:45, 3:00, 3:15, 3:30, 3:45, 3:55) the stock qualified in. Now = qualifies at this check. Vol x Avg = volume so far today / normal daily volume (20-day Large, 50-day Small); needs > 1.0x by the close.'
+    : 'Vol x Avg = that day\'s volume / the average daily volume (20-day Large, 50-day Small), e.g. 2.9x = almost 3 times a normal day. Body = candle body as % of the day\'s range (Large rule <= 10%). Down = straight down days before the signal day.')}) Tj ET\n`;
   ops += `BT /F1 7 Tf ${M} ${M - 27} Td (${esc('Spread = ask - bid of the at-the-money call, first expiry 5+ days out, as % of the mid price: green <= 10%, yellow 10-20%, red > 20% (too wide).')}) Tj ET\n`;
   pagesOps.push(ops);
   const objs: string[] = [];
@@ -341,7 +341,7 @@ async function sendTotal(supa: any, et: { date: string; mins: number; wd: string
   const np = R.filter(r => r.tier === 'penny').length, nl = R.filter(r => r.tier === 'large').length, nn = R.filter(r => r.isNew).length;
   const title = `Single Pattern - TOTAL list for ${mdy(d)} - updated ${et.date === d ? '' : mdy(et.date) + ' '}${clock}`;
   const err = await sendPdf(`single-pattern-TOTAL-${d}-${String(hh).padStart(2, '0')}${String(mm).padStart(2, '0')}.pdf`,
-    `📋 Single Pattern · TOTAL list for ${mdy(d)} · Penny ${np} · Large ${nl}${nn ? ` · ${nn} new (*)` : ''} · ${why}, ${clock}`, makePdf(title, R, 'total'));
+    `📋 Single Pattern · TOTAL list for ${mdy(d)} · Small ${np} · Large ${nl}${nn ? ` · ${nn} new (*)` : ''} · ${why}, ${clock}`, makePdf(title, R, 'total'));
   return { err, rows: R.length, d };
 }
 
@@ -402,7 +402,7 @@ Deno.serve(guard(async (req: Request) => {
       const R = (data || []).filter((r: any) => !r.near).concat((data || []).filter((r: any) => r.near).slice(0, 10));
       const nd = await ctx(supa, R.map((r: any) => r.symbol));
       const tr = R.map((r: any) => rowFromSignal(r, (r.near ? 'NEAR ' : '') + 'Signal ' + mdy(r.signal_date) + ' - ' + r.status, nd));
-      const err = await sendPdf(`single-pattern-sample-${et.date}.pdf`, `🧪 Sample PDF · current Single Pattern signals · Penny ${tr.filter((r: any) => r.tier === 'penny').length} · Large ${tr.filter((r: any) => r.tier === 'large').length}`,
+      const err = await sendPdf(`single-pattern-sample-${et.date}.pdf`, `🧪 Sample PDF · current Single Pattern signals · Small ${tr.filter((r: any) => r.tier === 'penny').length} · Large ${tr.filter((r: any) => r.tier === 'large').length}`,
         makePdf(`Single Pattern - current signals (sample) - ${et.date}`, tr));
       return Response.json({ mode, rows: tr.length, pdf: err || 'sent' });
     }
@@ -621,7 +621,7 @@ Deno.serve(guard(async (req: Request) => {
       const pdf = makePdf(title, P, true);
       if (body.return_pdf) pdfB64 = btoa(String.fromCharCode(...pdf));
       if (!body.no_send) pdfErr = await sendPdf(`single-pattern-today-${et.date}-${String(Math.floor(et.mins / 60)).padStart(2, '0')}${String(et.mins % 60).padStart(2, '0')}.pdf`,
-        `📎 Single Pattern · TODAY running list · ${livePdf.clock} ET (check ${livePdf.runNo} of 7) · Penny ${np} · Large ${nl}${livePdf.more ? ` · ${livePdf.more} more changes only in the PDF` : ''}`, pdf);
+        `📎 Single Pattern · TODAY running list · ${livePdf.clock} ET (check ${livePdf.runNo} of 7) · Small ${np} · Large ${nl}${livePdf.more ? ` · ${livePdf.more} more changes only in the PDF` : ''}`, pdf);
       return Response.json({ mode, sent: out.length, rows: P.length, pdf: pdfErr || 'sent', pdf_b64: pdfB64 });
     }
     if (out.length) {
@@ -641,7 +641,7 @@ Deno.serve(guard(async (req: Request) => {
       } else {   // always a PDF overview with every alert of this run (not only when there are more than 5)
         const title = `Single Pattern alerts - ${label} - ${et.date} ${clock} - ${out.length} alerts`;
         pdfErr = await sendPdf(`single-pattern-${label.replace(/\s+/g, '-')}-${et.date}-${String(hh).padStart(2, '0')}${String(mm).padStart(2, '0')}.pdf`,
-          `📎 Single Pattern · ${out.length} alerts (${label}, ${clock}) · Penny ${rows.filter(r => r.tier === 'penny').length} · Large ${rows.filter(r => r.tier === 'large').length}`, makePdf(title, rows));
+          `📎 Single Pattern · ${out.length} alerts (${label}, ${clock}) · Small ${rows.filter(r => r.tier === 'penny').length} · Large ${rows.filter(r => r.tier === 'large').length}`, makePdf(title, rows));
       }
     }
     return Response.json({ mode, sent: out.length, pdf: out.length ? (pdfErr || 'sent') : null, preview: out.slice(0, 2) });
