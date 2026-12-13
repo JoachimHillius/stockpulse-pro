@@ -17558,7 +17558,7 @@ function _spPopTradeHtml(sym) {
   const r = _spPopRows[sym] || {}, box = _spPopBox;
   return r.signal_date
     ? `<div style="font-size:10.5px;color:#c0c8d4;margin-bottom:6px;">Signal ${_spDate(r.signal_date, true)} · ${_spStatus(r)}</div>
-       <div style="display:flex;gap:6px;flex-wrap:wrap;">${box('ENTRY', _spMoney(r.close), '', 'signal close')}${box('STOP', _spMoney(r.stop), 'var(--red)', 'close below')}${box('TARGET', _spMoney(r.target), 'var(--green)', '2× ATR(10)')}</div>`
+       <div style="display:flex;gap:6px;flex-wrap:wrap;">${box('ENTRY', _spMoney(r.close), '', 'signal close')}${box('STOP', _spMoney(r.stop), 'var(--red)', 'close below')}${box('TARGET', _spMoney(r.target), 'var(--green)', '2× ATR(10)')}${r.crt ? box('CRT TARGET', _spMoney(r.crt_target), 'var(--green)', 'yesterday\'s high') : ''}</div>${r.crt ? `<div class="sp-crt-note" style="margin-top:6px;font-size:10.5px;color:#c0c8d4;">${_spCrtChip(r)} ${_spCrtTip(r)}</div>` : ''}`
     : r.lvl_entry != null   // your added ★ stocks: same formula from the latest close
     ? `<div style="font-size:10.5px;color:var(--amber);margin-bottom:6px;">No signal yet · levels from the ${_spDate(r.lvl_date, true)} close (same formula as a signal)</div>
        <div style="display:flex;gap:6px;flex-wrap:wrap;">${box('ENTRY', _spMoney(r.lvl_entry), '', 'latest close')}${box('STOP', _spMoney(r.lvl_stop), 'var(--red)', 'close below that day\'s low')}${box('TARGET', _spMoney(r.lvl_target), 'var(--green)', '2× ATR(10)')}</div>`
@@ -17968,6 +17968,15 @@ async function spSetSector(sym, el) {
   await setSectorOverrideFromRow(sym, el);
   _spRender();
 }
+// CRT (Candle Range Theory, daily): the rule lives in the SQL (refresh_single_pattern); the page only reads crt / crt_target / crt_prev_low.
+const SP_CRT_BACKTEST = { large: 'Backtest since 2022: Large Single Pattern + CRT averages +0.23% after 10 days vs −0.66% Single Pattern only.', penny: 'Backtest since 2022: Small Single Pattern + CRT averages +2.17% after 10 days vs +0.90% Single Pattern only.' };
+function _spCrtTip(r) {
+  return `dipped below yesterday's low ${_spMoney(r.crt_prev_low)} and closed back inside · CRT target ${_spMoney(r.crt_target)} = yesterday's high · ${SP_CRT_BACKTEST[r.tier === 'large' ? 'large' : 'penny']}`;
+}
+function _spCrtChip(r) {
+  return r && r.crt ? `<span class="sp-crt" title="${_spCrtTip(r).replace(/"/g, '&quot;')}" style="display:inline-block;margin-left:4px;padding:0 5px;border-radius:8px;font-size:9.5px;font-weight:700;color:var(--green);border:1px solid var(--green);white-space:nowrap;">CRT ✓</span>` : '';
+}
+function _spCrtFirst(a, b) { return (b.crt ? 1 : 0) - (a.crt ? 1 : 0); }   // CRT ✓ signals first, then whatever order follows
 function _spMoney(v) { if (v == null) return '—'; const n = Number(v); return '$' + (n < 1 ? n.toFixed(4) : n.toFixed(2)); }
 function _spPct(v) { if (v == null) return '—'; const n = Number(v); return `<span class="${n >= 0 ? 'pct-pos' : 'pct-neg'}">${n >= 0 ? '+' : ''}${n.toFixed(1)}%</span>`; }
 function _spArrows(s) {
@@ -18104,8 +18113,8 @@ function _spRender() {
   const sb = _spSortBy[_spVcTier()], asc = !!_spSortAsc[_spVcTier()], dir = asc ? -1 : 1;
   const vday = sym => _spLiveVol(sym), cday = r => r.day_chg_pct == null ? null : Number(r.day_chg_pct);
   const byNum = (x, y) => x == null || y == null ? (x == null) - (y == null) : dir * (y - x);   // no number → bottom
-  merged.sort((a, b) => sb === 'az' ? dir * a.symbol.localeCompare(b.symbol) : sb === 'chg' ? byNum(cday(a), cday(b)) : sb === 'vol' ? byNum(vday(a.symbol), vday(b.symbol))                                                     // High → Low on → highest volume first
-    : tgCount(b.symbol) - tgCount(a.symbol) || _spMaxVol(b.symbol) - _spMaxVol(a.symbol));                          // otherwise most Telegram alerts first
+  merged.sort((a, b) => _spCrtFirst(a, b) || (sb === 'az' ? dir * a.symbol.localeCompare(b.symbol) : sb === 'chg' ? byNum(cday(a), cday(b)) : sb === 'vol' ? byNum(vday(a.symbol), vday(b.symbol))                                                     // High → Low on → highest volume first
+    : tgCount(b.symbol) - tgCount(a.symbol) || _spMaxVol(b.symbol) - _spMaxVol(a.symbol)));                          // otherwise most Telegram alerts first
   wmEnsure();
   const pass = merged.filter(_spCandlePass).filter(_spVolChgPass).filter(r => wmPass('sp', r.symbol));
   const rows = _spFind ? pass.filter(_spFindPass) : pass.filter((r, i) => i < SP_MAX_ROWS || r._added);   // (the alert chips are already applied to pass)
@@ -18120,7 +18129,7 @@ function _spRender() {
   const th = (t, extra) => `<th style="padding:6px 6px;text-align:${extra || 'right'};font-size:10px;letter-spacing:0.5px;color:#c0c8d4;font-weight:700;white-space:nowrap;border-bottom:1px solid var(--border2);">${t}</th>`;
   const td = (h, extra) => `<td style="padding:5px 6px;text-align:${extra || 'right'};white-space:nowrap;border-bottom:1px solid var(--border);">${h}</td>`;
   const body = rows.map(r => `<tr onclick="spPopup('${r.symbol}',this)" style="cursor:pointer;">
-      ${td(`<span style="display:flex;align-items:center;gap:6px;">${r._added ? `<button onclick="spRemoveCompare('${r.symbol}','${r._added}',event)" title="Remove ${r.symbol} from your added stocks" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:12px;padding:0;">✕</button>` : ''}<span><b style="color:var(--text);">${r._added ? '<span style="color:var(--amber);" title="Your added stock">★</span> ' : ''}${r.symbol}</b>${wmMarks(r.symbol)}${tgCount(r.symbol) ? ` <span title="Telegram alerts in the last 5 trading days" style="font-size:10px;color:var(--cyan);">🔔${tgCount(r.symbol)}</span>` : ''}${_wlSymBtns(r.symbol, true)}<div style="font-size:9.5px;color:#8090a0;max-width:150px;overflow:hidden;text-overflow:ellipsis;">${(r.name || '').replace(/</g, '&lt;')}</div></span></span>`, 'left')}
+      ${td(`<span style="display:flex;align-items:center;gap:6px;">${r._added ? `<button onclick="spRemoveCompare('${r.symbol}','${r._added}',event)" title="Remove ${r.symbol} from your added stocks" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:12px;padding:0;">✕</button>` : ''}<span><b style="color:var(--text);">${r._added ? '<span style="color:var(--amber);" title="Your added stock">★</span> ' : ''}${r.symbol}</b>${_spCrtChip(r)}${wmMarks(r.symbol)}${tgCount(r.symbol) ? ` <span title="Telegram alerts in the last 5 trading days" style="font-size:10px;color:var(--cyan);">🔔${tgCount(r.symbol)}</span>` : ''}${_wlSymBtns(r.symbol, true)}<div style="font-size:9.5px;color:#8090a0;max-width:150px;overflow:hidden;text-overflow:ellipsis;">${(r.name || '').replace(/</g, '&lt;')}</div></span></span>`, 'left')}
       ${td(_spSector(r), 'left')}
       ${td(_spNewsBadge(r.symbol, 'scan:' + r.symbol), 'left')}
       ${td(_spOptCell(r.symbol), 'left')}
@@ -21798,7 +21807,7 @@ const jrEodWhen = ms => new Date(ms).toLocaleString('en-US', { timeZone: 'Americ
 const JR_SP_BOX = { small: { tier: 'penny', name: 'Small', group: 'penny' }, large: { tier: 'large', name: 'Large', group: 'large' } };
 function jrEodSpTop(tier) {
   return (_spRows || []).filter(r => r.tier === tier && r.signal_date && (r.status === 'working' || r.status === 'open'))
-    .sort((a, b) => tgCount(b.symbol) - tgCount(a.symbol) || _spMaxVol(b.symbol) - _spMaxVol(a.symbol) || String(a.symbol).localeCompare(b.symbol)).slice(0, 5);
+    .sort((a, b) => _spCrtFirst(a, b) || tgCount(b.symbol) - tgCount(a.symbol) || _spMaxVol(b.symbol) - _spMaxVol(a.symbol) || String(a.symbol).localeCompare(b.symbol)).slice(0, 5);
 }
 function jrEodSpBox(tab) {
   const cfg = JR_SP_BOX[tab]; if (!cfg) return '';
@@ -21806,7 +21815,7 @@ function jrEodSpBox(tab) {
   const body = rows === null ? '<div style="color:var(--text3);font-size:11.5px;padding:4px 2px;">Loading…</div>'
     : !rows.length ? '<div class="jr-sp-none" style="color:var(--text3);font-size:11.5px;padding:4px 2px;">no signal today</div>'
     : `<table class="jr-tbl" style="width:100%;"><tr><th>Ticker</th><th>Signal</th><th>Entry</th><th>Stop</th><th>Target</th><th>Status</th></tr>${rows.map(r => `<tr data-sp-sym="${jrEsc(r.symbol)}">
-      <td style="white-space:nowrap;"><b>${jrEsc(r.symbol)}</b>${_wlSymBtns(r.symbol)}</td><td>${_spDate(r.signal_date)}</td><td>${_spMoney(r.close)}</td><td>${_spMoney(r.stop)}</td><td>${_spMoney(r.target)}</td><td>${_spStatus(r)}</td></tr>`).join('')}</table>`;
+      <td style="white-space:nowrap;"><b>${jrEsc(r.symbol)}</b>${_spCrtChip(r)}${_wlSymBtns(r.symbol)}</td><td>${_spDate(r.signal_date)}</td><td>${_spMoney(r.close)}</td><td>${_spMoney(r.stop)}</td><td>${_spMoney(r.target)}${r.crt ? `<div class="sp-crt-target" style="font-size:9.5px;color:var(--green);" title="CRT target = yesterday's high">CRT ${_spMoney(r.crt_target)}</div>` : ''}</td><td>${_spStatus(r)}</td></tr>`).join('')}</table>`;
   return `<div id="jr-eod-sp" data-sp-box="${tab}" style="border:1px solid var(--border2);border-radius:8px;padding:8px 10px;margin-bottom:10px;">
     <div style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:.5px;margin-bottom:4px;">${title.toUpperCase()}
       <a href="#" class="jr-sp-all" onclick="event.preventDefault();jrEodSpAll('${cfg.group}')" style="margin-left:auto;font-weight:400;color:var(--cyan);">all → ${title}</a></div>${body}</div>`;
@@ -22879,6 +22888,7 @@ const LG_ITEMS = {
   mag_cols: { s: 'Vol. pace · Odds', col: true, m: 'Volume pace and the odds of one more square (MAG 7+ live).', h: "Pace = today's volume ÷ (20-day average × the share of a normal day done by now). Odds = the historical chance (12 months of MAG 7+ days) that it moves one more square, given its square and pace.", d: '—' },
   sp_arrows: { s: '↑ ↓ →', col: true, m: 'The 5 days before the signal, then | the signal day (bold).', h: '↑ closed higher · ↓ closed lower · → flat.', d: '—' },
   sp_status: { s: 'Working · Open · Stop hit · Target hit', col: true, m: 'What happened to the signal since.', h: 'Entry = signal close; target = close + 2× the 10-day range (Large) / ATR; stop = a close below the signal day\'s low.', d: 'Follow the plan: target, stop.' },
+  sp_crt: { s: '<span style="color:var(--green);">CRT ✓</span>', col: true, m: 'Candle Range Theory (daily): the signal candle dipped below yesterday\'s low and closed back inside yesterday\'s range. These signals sort to the top.', h: 'Signal low below yesterday\'s low, signal close above yesterday\'s low and below yesterday\'s high (equal does not count). CRT target = yesterday\'s high, shown next to the 2× ATR target. Backtest since 2022, average after 10 days: Large Single Pattern + CRT +0.23% vs −0.66% Single Pattern only · Small Single Pattern + CRT +2.17% vs +0.90%.', d: 'A CRT ✓ signal has a nearer, mean-reversion target as well as the 2× ATR one.' },
   sp_news: { s: 'News · Dilution', col: true, m: 'NEWS: green good · red bad · yellow check · gray none. DILUTION: red risk (SEC offering / shelf filings) · green buyback · gray none.', h: 'From the news and SEC filings feed.', d: 'Check red ones before buying.' },
   sp_vol: { s: 'VOL D-1…D-3', col: true, m: 'Volume of the last 3 days: green ≥ 1M · yellow ≥ 500K · gray below.', h: '—', d: '—' },
   jr_rules: { s: '✓ ✗', t: 'rule kept / broken / N/A', m: 'Trade rules: ✓ kept · ✗ broken · N/A not applicable (counts as kept).', h: 'Penny: position size is a hard rule. Options: stop order, two-loss stop, daily max and expiry are hard rules. Auto checks (size, expiry) override a tick.', d: 'Fix the rules you break most often.' },
@@ -22896,8 +22906,8 @@ const LG_PAGES = {
   'scan-small': ['up_s', 'up_w', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'why_run', 'why_multi', 'why_hi', 'why_float', 'why_spk', 'why_ah', 'scan_cols'],
   'scan-large': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'why_run', 'why_multi', 'why_hi', 'why_float', 'why_spk', 'why_ah', 'scan_cols'],
   'scan-mag': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'mag_cols', 'scan_cols'],
-  'sp-penny': ['up_s', 'up_w', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'bell', 'added', 'sp_arrows', 'sp_status', 'sp_news', 'sp_vol'],
-  'sp-large': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'bell', 'added', 'sp_arrows', 'sp_status', 'sp_news', 'sp_vol'],
+  'sp-penny': ['up_s', 'up_w', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'bell', 'added', 'sp_arrows', 'sp_status', 'sp_crt', 'sp_news', 'sp_vol'],
+  'sp-large': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'bell', 'added', 'sp_arrows', 'sp_status', 'sp_crt', 'sp_news', 'sp_vol'],
   'sp-mag': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'bell', 'sp_arrows', 'sp_status', 'sp_news', 'sp_vol'],
   wl: ['earn', 'opts', 'alarm', 'phase', 'vol'],
   jr: ['jr_rules', 'jr_pl', 'jr_res'],
