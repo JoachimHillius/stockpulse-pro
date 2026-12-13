@@ -23434,8 +23434,8 @@ function tgRender() {
 // Day / Week / Month come from public.price_history (1 or 2 years). 1-min … 1-hour come live from the chart-data function (Yahoo).
 const JC = { sym: '', tf: 'D', yrs: 1, chart: null, full: null, cache: {}, lib: null };
 try { JC.color = JSON.parse(localStorage.getItem('jc_dcolor') || 'null'); } catch (_) { JC.color = null; }
-const JC_TF = [['1m', '1 min'], ['5m', '5 min'], ['15m', '15 min'], ['30m', '30 min'], ['1h', '1 hour'], ['D', 'Day'], ['W', 'Week'], ['M', 'Month']];
-const JC_INTRA = { '1m': 'last ~7 days', '5m': 'last ~60 days', '15m': 'last ~60 days', '30m': 'last ~60 days', '1h': 'last ~2 years' };
+const JC_TF = [['1m', '1 min'], ['5m', '5 min'], ['15m', '15 min'], ['30m', '30 min'], ['1h', '1 hour'], ['3h', '3 hour'], ['4h', '4 hour'], ['6h', '6 hour'], ['12h', '12 hour'], ['D', 'Day'], ['W', 'Week'], ['M', 'Month']];
+const JC_INTRA = { '1m': 'last ~7 days', '5m': 'last ~60 days', '15m': 'last ~60 days', '30m': 'last ~60 days', '1h': 'last ~2 years', '3h': 'last ~2 years', '4h': 'last ~2 years', '6h': 'last ~2 years', '12h': 'last ~2 years' };
 function jcLib() {
   if (window.LightweightCharts) return Promise.resolve();
   return JC.lib ||= _spLoadScript('https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js');
@@ -23502,9 +23502,29 @@ async function jcData(sym, tf, yrs, noLive) {
   if (noLive || JC_INTRA[tf]) return v;
   return jcMergeLive(v, tf, await jcLiveBar(await getSupabaseAsync(), sym));
 }
+// 3 / 4 / 6 / 12 hour candles are built from the 1-hour bars (pre-market and after-hours included), anchored at 4:00 AM New York time:
+// 4 hour = 4:00–8:00, 8:00–12:00 …; 12 hour = 4:00–16:00, 16:00–4:00. Bars hold New York wall-clock seconds (jcEt), so summer and winter time need no extra care.
+// A bar belongs to the candle its START falls in (Yahoo's 9:30 hourly bar therefore counts in the 4:00–10:00 candle).
+const JC_AGG = { '3h': 3, '4h': 4, '6h': 6, '12h': 12 }, JC_ANCHOR_MIN = 4 * 60;
+function jcAggregate(rows, hours) {
+  const span = hours * 3600, out = [];
+  for (const r of rows) {
+    const day = Math.floor(r.time / 86400) * 86400, sinceAnchor = r.time - day - JC_ANCHOR_MIN * 60;
+    const dayStart = sinceAnchor < 0 ? day - 86400 : day, k = Math.floor((r.time - dayStart - JC_ANCHOR_MIN * 60) / span);   // before 4:00 AM = the end of the previous day's last candle
+    const time = dayStart + JC_ANCHOR_MIN * 60 + k * span, last = out[out.length - 1];
+    if (last && last.time === time) { last.high = Math.max(last.high, r.high); last.low = Math.min(last.low, r.low); last.close = r.close; last.value += r.value; }
+    else out.push({ time, open: r.open, high: r.high, low: r.low, close: r.close, value: r.value });
+  }
+  return out;
+}
 async function jcDataBase(sym, tf, yrs) {
   const key = `${sym}|${tf}|${tf.length > 1 ? '' : yrs}`;
   if (JC.cache[key] && Date.now() - JC.cache[key].at < (tf.length > 1 ? 60e3 : 600e3)) return JC.cache[key].v;
+  if (JC_AGG[tf]) {   // same data and cache as the 1-hour chart: one fetch serves both
+    const base = await jcDataBase(sym, '1h', yrs), v = { rows: jcAggregate(base.rows, JC_AGG[tf]), start: 0, lastDay: '' };
+    JC.cache[key] = { at: Date.now(), v };
+    return v;
+  }
   const supa = await getSupabaseAsync();
   let rows = [], start = 0, lastDay = '';
   if (JC_INTRA[tf]) {
@@ -23660,7 +23680,7 @@ async function jcDraw(el, sym, tf, yrs, big) {
     else if (dst.clearCrosshairPosition) dst.clearCrosshairPosition(); } catch (_) {} });
   xh(ch, vc, vs, r => r.value); xh(vc, ch, cs, r => r.close);
   // intraday: start on the latest ~1 day of bars so candles are readable; Day/Week/Month: the whole range
-  const show = { '1m': 390, '5m': 160, '15m': 110, '30m': 80, '1h': 120 }[tf];
+  const show = { '1m': 390, '5m': 160, '15m': 110, '30m': 80, '1h': 120, '3h': 90, '4h': 90, '6h': 80, '12h': 60 }[tf];
   if (show && rows.length > show) ch.timeScale().setVisibleLogicalRange({ from: rows.length - show, to: rows.length + 2 }); else ch.timeScale().fitContent();
   // support / resistance
   jcLevels(sym).then(v => { H.lv = v; if (H.alive) { jcSrApply(H); jcPatApply(H); } }).catch(e => { console.warn('[chart s/r]', e); if (H.alive) jcPatApply(H); });
