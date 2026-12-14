@@ -97,6 +97,49 @@ ok((await kick('2026-12-09T03:00:00Z')).length === 0, 'kick: everything done ton
 await db.query(`update bars_15m_state set last_ok = null, last_try = '2026-12-09T02:55:00Z' where symbol = 'N1'`);
 ok((await kick('2026-12-09T03:00:00Z')).length === 0, 'kick: the only due stock was claimed 5 minutes ago → does nothing');
 
+// ---- fix 1: the night's cut-off is 04:00 New York of the night's date
+const since = async now => (await db.query(`select bars_15m_due_since($1::timestamptz) t`, [now])).rows[0].t.toISOString();
+ok(await since('2026-12-09T03:00:00Z') === '2026-12-08T09:00:00.000Z' && await since('2026-12-09T05:30:00Z') === '2026-12-08T09:00:00.000Z', 'cut-off: 22:00 and 00:30 of the same night both use 04:00 New York of the evening\'s date (winter)');
+ok(await since('2026-07-08T03:00:00Z') === '2026-07-07T08:00:00.000Z', 'cut-off: summer time (04:00 EDT = 08:00Z)');
+await db.exec(`delete from bars_15m_state; delete from price_history where symbol = 'SPY';`);
+const spy = d => db.query(`insert into price_history values ('SPY', $1::date, 500, 1000000)`, [d]);
+const mk = (s, o) => db.query(`insert into bars_15m_state (symbol, last_ts, last_ok) values ($1, $2, $3)`, [s, o.ts ?? null, o.ok ?? null]);
+const dueAt = async now => (await db.query(`select symbol from bars_15m_state s where s.active and bars_15m_due(s.last_ts, s.last_ok, s.last_try, $1::timestamptz) order by 1`, [now])).rows.map(r => r.symbol).join();
+await spy('2026-12-09');
+for (const [sym, ok_] of [['AT2300', '2026-12-09T04:00:00Z'], ['AT0030', '2026-12-09T05:30:00Z'], ['AT2130', '2026-12-09T02:30:00Z']]) await mk(sym, { ts: '2026-12-08T20:00:00Z', ok: ok_ });
+// AT2130 = Dec 8 21:30 NY (tonight), AT2300 = Dec 8 23:00, AT0030 = Dec 9 00:30 (still the Dec 8 night)
+ok(await dueAt('2026-12-10T03:00:00Z') === 'AT0030,AT2130,AT2300', 'cut-off: synced 23:00, 00:30 or 21:30 last night → all due the next night');
+ok(await dueAt('2026-12-09T03:00:00Z') === '', 'cut-off: synced 21:30 / 23:00 / 00:30 → not due again later the same night (22:00)');
+ok(await dueAt('2026-12-09T05:45:00Z') === '', 'cut-off: ... and not after midnight either (00:45)');
+
+// ---- fix 2: weekends and holidays do nothing
+await db.exec(`delete from bars_15m_state; delete from price_history where symbol = 'SPY'; delete from net.calls;`);
+await spy('2026-12-11');   // Friday is the newest SPY day
+await mk('SYNCED', { ts: '2026-12-12T00:45:00Z', ok: '2026-12-12T03:00:00Z' });   // Friday's last bar (19:45 NY) saved Friday night 22:00
+const SAT = '2026-12-13T03:00:00Z', SUN = '2026-12-14T03:00:00Z', MON = '2026-12-15T03:00:00Z', TUE = '2026-12-16T03:00:00Z', WED = '2026-12-17T03:00:00Z';
+ok(await dueAt(SAT) === '' && await dueAt(SUN) === '', 'weekend: Friday\'s bars saved → nothing due Saturday night or Sunday night');
+await spy('2026-12-14');   // Monday's SPY row arrives
+ok(await dueAt(MON) === 'SYNCED', 'Monday: the new SPY day is after the date of the last saved bar → due Monday night');
+await db.query(`update bars_15m_state set last_ts = '2026-12-15T00:45:00Z', last_ok = '2026-12-15T03:00:00Z'`);   // Monday night synced
+ok(await dueAt(TUE) === '', 'holiday: no new SPY row → nothing due');
+await spy('2026-12-16');
+ok(await dueAt(WED) === 'SYNCED', 'the next trading day arrives → due again');
+await db.exec(`delete from bars_15m_state;`);
+await mk('NEVER', {}); await mk('NEVER_TRIED', { ok: '2026-12-13T02:00:00Z' });
+ok(await dueAt(SAT) === 'NEVER', 'never synced (last_ts empty) → due on any night, even a weekend with no new SPY day');
+ok(await dueAt('2026-12-13T05:00:00Z') === 'NEVER', '... but a stock already marked done tonight is not (NEVER_TRIED, last_ok after the cut-off)');
+// the list and the kick use the same rule
+await db.exec(`delete from bars_15m_state; delete from net.calls;`);
+await mk('SYNCED', { ts: '2026-12-12T00:45:00Z', ok: '2026-12-12T03:00:00Z' });
+const calls = async now => { await db.query(`delete from net.calls`); await db.query(`select bars_15m_kick($1::timestamptz)`, [now]); return (await db.query(`select count(*)::int c from net.calls`)).rows[0].c; };
+ok(await calls('2026-12-17T03:00:00Z') === 1, 'kick: a night with a new SPY day and a stock due → calls the function');
+await db.query(`update bars_15m_state set last_ts = '2026-12-18T00:45:00Z', last_ok = '2026-12-18T02:30:00Z' where symbol = 'SYNCED'`);
+await spy('2026-12-17');
+ok(await calls('2026-12-18T03:00:00Z') === 0 && (await take(5, '2026-12-18T03:00:00Z')).length === 0, 'kick and list on a night without a new SPY day: the kick does not call the function and the list is empty');
+await mk('NEWCOMER', {});
+ok(await calls('2026-12-18T03:00:00Z') === 1 && (await take(5, '2026-12-18T03:00:00Z')).join() === 'NEWCOMER', 'a never-synced stock added on a no-news night is still fetched (kick calls, list returns it)');
+await db.query(`insert into bars_15m_state (symbol, last_ts, last_ok) values ('KEEP', null, null) on conflict do nothing`);
+
 // ---- access
 await db.exec(`insert into bars_15m values ('ZZZ', '2026-12-08T10:00:00Z', 1, 1, 1, 1, 1);`);
 const as = async (role, admin, sql) => { try { await db.exec(`set role ${role}; select set_config('test.admin', '${admin ? 1 : 0}', false);`); const r = await db.query(sql); return { rows: r.rows.length }; } catch (e) { return { err: String(e.message) }; } finally { await db.exec(`reset role;`); } };
