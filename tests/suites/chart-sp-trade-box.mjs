@@ -18,7 +18,8 @@ const SP = [
 ];
 // daily candles 2026-11-16 … 2026-12-09 (weekdays) around each stock's price
 const DAYS = []; for (let d = new Date('2026-11-16T12:00:00Z'); d <= new Date('2026-12-09T12:00:00Z'); d = new Date(d.getTime() + 864e5)) if (![0, 6].includes(d.getUTCDay())) DAYS.push(d.toISOString().slice(0, 10));
-const daily = sym => DAYS.map((d, i) => { const b = BASE[sym] * (1 + ((i % 5) - 2) * 0.01); return { trading_date: d, open: b, high: b * 1.02, low: b * 0.98, close: b * 1.005, volume: 100000 + i * 1000 }; });
+// a steady drift with no swing highs or lows (the last three days reach higher, which cannot be a swing high), so the chart draws no support / resistance line across the thin red band the pixel checks look at
+const daily = sym => DAYS.map((d, i) => { const b = BASE[sym] * (0.93 + i * 0.0045); return { trading_date: d, open: b, high: b * (i >= DAYS.length - 3 ? 1.1 : 1.002), low: b * 0.998, close: b * 1.001, volume: 100000 + i * 1000 }; });
 // 1-hour bars for 12-07, 12-08, 12-09 (winter: New York = UTC-5): 4:00 … 19:00
 const SLOTS = [[4, 0], [5, 0], [6, 0], [7, 0], [8, 0], [9, 0], [9, 30], [10, 30], [11, 30], [12, 30], [13, 30], [14, 30], [15, 30], [16, 0], [17, 0], [18, 0], [19, 0]];
 const hourly = sym => ['2026-12-07', '2026-12-08', '2026-12-09'].flatMap((d, di) => SLOTS.map(([h, m], i) => { const b = BASE[sym] * (1 + ((i + di) % 4 - 1.5) * 0.008);
