@@ -17995,8 +17995,10 @@ function _spRsi10(r) {
   }).join(' ');
 }
 // Target hit / Stop hit carry the date; Working = signal today or the day before; Open shows the best move since the signal.
+const SP_STATUS_MAP = { 'working': ['var(--green)', 'Working'], 'open': ['#c0c8d4', 'Open'], 'stop hit': ['var(--red)', 'Stop hit'], 'target hit': ['#00d4ff', 'Target hit'] };
+function _spStatusText(r) { return (SP_STATUS_MAP[r.status] || [0, r.status || '—'])[1]; }
 function _spStatus(r) {
-  const map = { 'working': ['var(--green)', 'Working'], 'open': ['#c0c8d4', 'Open'], 'stop hit': ['var(--red)', 'Stop hit'], 'target hit': ['#00d4ff', 'Target hit'] };
+  const map = SP_STATUS_MAP;
   const [c, t] = map[r.status] || ['#8090a0', r.status || '—'];
   const when = r.status === 'target hit' && r.target_date ? ' ' + _spDate(r.target_date) : r.status === 'stop hit' && r.stop_date ? ' ' + _spDate(r.stop_date) : '';
   const best = (r.status === 'open' || r.status === 'working') && r.best_pct != null && r.best_date
@@ -23466,7 +23468,7 @@ function tgRender() {
 // ══ STOCK CHART (pop-up + full view) ═════════════════════════════════════
 // Candles + volume with TradingView's open-source Lightweight Charts (loaded only when a chart opens).
 // Day / Week / Month come from public.price_history (1 or 2 years). 1-min … 1-hour come live from the chart-data function (Yahoo).
-const JC = { sym: '', tf: 'D', yrs: 1, chart: null, full: null, cache: {}, lib: null };
+const JC = { sym: '', tf: 'D', yrs: 1, chart: null, full: null, cache: {}, lib: null, trade: {} };
 try { JC.color = JSON.parse(localStorage.getItem('jc_dcolor') || 'null'); } catch (_) { JC.color = null; }
 const JC_TF = [['1m', '1 min'], ['5m', '5 min'], ['15m', '15 min'], ['30m', '30 min'], ['1h', '1 hour'], ['3h', '3 hour'], ['4h', '4 hour'], ['6h', '6 hour'], ['12h', '12 hour'], ['D', 'Day'], ['W', 'Week'], ['M', 'Month']];
 const JC_INTRA = { '1m': 'last ~7 days', '5m': 'last ~60 days', '15m': 'last ~60 days', '30m': 'last ~60 days', '1h': 'last ~2 years', '3h': 'last ~2 years', '4h': 'last ~2 years', '6h': 'last ~2 years', '12h': 'last ~2 years' };
@@ -23624,6 +23626,78 @@ function jcSma(rows, n, start) {
   for (let i = 0; i < rows.length; i++) { s += rows[i].close; if (i >= n) s -= rows[i - n].close; if (i >= n - 1 && i >= start) out.push({ time: rows[i].time, value: s / n }); }
   return out;
 }
+// ---- Single Pattern trade box on the full chart (like TradingView's long-position tool) ----
+// A series primitive, not a user drawing: it is never saved with the drawings, cannot be edited or deleted, and follows zoom, scroll and every time frame.
+// Green = entry → target, red = stop → entry, from the signal candle to the right edge. Every value comes from the single_pattern row
+// (close = entry, stop = signal low, target = 2×ATR, crt / crt_target); the page never works them out.
+async function jcTradeRow(sym) {
+  const newest = list => (list || []).filter(r => r.symbol === sym && r.signal_date).sort((a, b) => String(b.signal_date).localeCompare(String(a.signal_date)))[0] || null;
+  if (Array.isArray(_spRows)) return newest(_spRows);   // the page already read the table
+  const hit = JC.trade[sym]; if (hit && Date.now() - hit.at < 300e3) return hit.row;
+  const supa = await getSupabaseAsync();
+  const { data, error } = await supa.from('single_pattern').select('*').eq('symbol', sym).order('signal_date', { ascending: false }).limit(2);
+  if (error) throw error;
+  const row = newest(data); JC.trade[sym] = { at: Date.now(), row };
+  return row;
+}
+// intraday: the first bar of the signal day · day / week / month: the candle that holds the signal day
+function jcTradeStart(rows, signalDate) {
+  if (!rows.length) return null;
+  const day = String(signalDate).slice(0, 10);
+  if (typeof rows[0].time === 'number') return (rows.find(r => new Date(r.time * 1000).toISOString().slice(0, 10) >= day) || rows[rows.length - 1]).time;
+  let hit = rows[0]; rows.forEach(r => { if (String(r.time) <= day) hit = r; });
+  return hit.time;
+}
+class JcTradeBox {
+  constructor(spec) { this.spec = spec; }   // { start, entry, stop, target, crtTarget, label, light }
+  attached({ chart, series }) { this.chart = chart; this.series = series; }
+  detached() { this.chart = this.series = null; }
+  updateAllViews() {}
+  paneViews() { return this._views ||= [{ zOrder: () => 'bottom', renderer: () => ({ draw: target => this.draw(target) }) }]; }
+  levels() {
+    const x = this.spec, fmt = p => `$${Number(p) < 1 ? Number(p).toFixed(4) : Number(p).toFixed(2)}`;
+    return [{ key: 'target', price: x.target, color: '#22c55e', text: `Target ${fmt(x.target)}` }, ...(x.crtTarget != null ? [{ key: 'crt', price: x.crtTarget, color: '#f59e0b', text: `CRT ${fmt(x.crtTarget)}`, dash: true }] : []),
+      { key: 'entry', price: x.entry, color: '#94a3b8', text: `Entry ${fmt(x.entry)}` }, { key: 'stop', price: x.stop, color: '#ef4444', text: `Stop ${fmt(x.stop)}` }];
+  }
+  y(price) { const y = this.series ? this.series.priceToCoordinate(price) : null; return y == null || !Number.isFinite(y) ? null : y; }
+  priceAxisViews() {
+    return this.levels().map(l => ({ coordinate: () => this.y(l.price) ?? -1000, text: () => l.text, textColor: () => '#ffffff', backColor: () => l.color, visible: () => this.y(l.price) != null, tickVisible: () => true }));
+  }
+  geometry() {   // pixel positions (for drawing, and for the tests)
+    const x = this.spec, x1 = this.chart ? this.chart.timeScale().timeToCoordinate(x.start) : null;
+    return { x1: x1 == null ? null : Math.max(0, x1), entry: this.y(x.entry), stop: this.y(x.stop), target: this.y(x.target), crt: x.crtTarget != null ? this.y(x.crtTarget) : null };
+  }
+  draw(target) {
+    const x = this.spec, g = this.geometry();
+    if (g.x1 == null || g.entry == null) return;
+    target.useBitmapCoordinateSpace(({ context: ctx, horizontalPixelRatio: hr, verticalPixelRatio: vr, bitmapSize }) => {
+      const left = Math.round(g.x1 * hr), width = bitmapSize.width - left;
+      if (width <= 0) return;
+      const fill = (y1, y2, color) => { if (y1 == null || y2 == null) return; const a = Math.round(Math.min(y1, y2) * vr), b = Math.round(Math.max(y1, y2) * vr); ctx.fillStyle = color; ctx.fillRect(left, a, width, Math.max(1, b - a)); };
+      fill(g.target, g.entry, 'rgba(34,197,94,0.18)');
+      fill(g.stop, g.entry, 'rgba(239,68,68,0.18)');
+      const line = (y, color, dash) => { if (y == null) return; ctx.strokeStyle = color; ctx.lineWidth = Math.max(1, Math.round(hr)); ctx.setLineDash(dash ? [6 * hr, 4 * hr] : []); ctx.beginPath(); const yy = Math.round(y * vr) + 0.5; ctx.moveTo(left, yy); ctx.lineTo(left + width, yy); ctx.stroke(); };
+      line(g.target, '#22c55e'); line(g.entry, '#94a3b8'); line(g.stop, '#ef4444'); line(g.crt, '#f59e0b', true);
+      ctx.setLineDash([]);
+      const top = Math.min(...[g.target, g.entry, g.stop].filter(v => v != null));
+      ctx.font = `${Math.round(11 * hr)}px sans-serif`; ctx.fillStyle = x.light ? '#33475b' : '#d6e2ee'; ctx.textBaseline = 'top';
+      ctx.fillText(x.label, left + Math.round(6 * hr), Math.max(2, Math.round(top * vr) + Math.round(3 * vr)));
+    });
+  }
+}
+async function jcTradeApply(H) {
+  try {
+    const r = await jcTradeRow(H.sym);
+    if (!r || !H.alive || H.trade) return;
+    const entry = Number(r.close), stop = Number(r.stop), target = Number(r.target);
+    if (![entry, stop, target].every(Number.isFinite)) return;
+    const start = jcTradeStart(H.rows, r.signal_date); if (start == null) return;
+    H.trade = new JcTradeBox({ start, entry, stop, target, light: document.body.classList.contains('light-mode'),
+      crtTarget: r.crt && Number.isFinite(Number(r.crt_target)) ? Number(r.crt_target) : null,
+      label: `Single Pattern ${r.tier === 'large' ? 'Large' : 'Small'} · ${_spDate(r.signal_date)} · ${_spStatusText(r)}` });
+    H.cs.attachPrimitive(H.trade);
+  } catch (e) { console.warn('[chart trade box]', e); }
+}
 async function jcDraw(el, sym, tf, yrs, big) {
   if (!el) return null;
   el.innerHTML = '<div style="padding:30px;text-align:center;color:#8090a0;font-size:11px;">Loading chart…</div>';
@@ -23718,7 +23792,7 @@ async function jcDraw(el, sym, tf, yrs, big) {
   if (show && rows.length > show) ch.timeScale().setVisibleLogicalRange({ from: rows.length - show, to: rows.length + 2 }); else ch.timeScale().fitContent();
   // support / resistance
   jcLevels(sym).then(v => { H.lv = v; if (H.alive) { jcSrApply(H); jcPatApply(H); } }).catch(e => { console.warn('[chart s/r]', e); if (H.alive) jcPatApply(H); });
-  if (big) { jcPatApply(H); jcFiftyLoad(H); ch.subscribeCrosshairMove(p => jcFiftyTip(H, p));
+  if (big) { jcTradeApply(H); jcPatApply(H); jcFiftyLoad(H); ch.subscribeCrosshairMove(p => jcFiftyTip(H, p));
     // phone: the chart sends a click for the first tap only (later taps just leave its touch-tracking mode), so read the tapped candle from the touch itself.
     // A new press clears the label; a short tap (no drag) shows it again if that candle is a 50-50.
     let tapAt = null;
