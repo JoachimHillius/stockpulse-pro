@@ -317,8 +317,14 @@ Deno.serve(guard(async (req: Request) => {
     }
     if (sessUp.length) for (let i = 0; i < sessUp.length; i += 500) await supa.from('fast_session').upsert(sessUp.slice(i, i + 500), { onConflict: 'symbol,d,sess' });
 
-    await supa.from('fast_ticks').insert(got.map(s => ({ symbol: s, at: nowIso, px: q[s].px, pct: isFinite(Number(q[s].pct)) ? q[s].pct : null })));
+    await supa.from('fast_ticks').insert(got.map(s => ({ symbol: s, at: nowIso, px: q[s].px, pct: isFinite(Number(q[s].pct)) ? q[s].pct : null, vol: q[s].vol > 0 ? q[s].vol : null })));   // vol = Yahoo's cumulative regular-session volume (alarm type 3 / 4)
     await supa.from('fast_ticks').delete().lt('at', new Date(now.getTime() - 20 * 60_000).toISOString());
+    // STEP 249 alarm center: the ticks are in, so every active alarm rule is evaluated now (the rules live in one database function); a failure here never stops the scan
+    try {
+      const { data: queued, error: alarmErr } = await supa.rpc('alarm_eval');
+      if (alarmErr) console.error('[alarm_eval]', alarmErr.message);
+      else if (Number(queued) > 0) await flush();
+    } catch (e) { console.error('[alarm_eval]', String(e).slice(0, 120)); }
     if (keep.length) await supa.from('fast_watch').update({ last_move_at: nowIso }).in('symbol', keep);
     let va: Record<string, any> = {};
     if (alerts.length) {
