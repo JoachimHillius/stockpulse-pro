@@ -149,13 +149,13 @@ async function run(bt, bname, ctxOpts, label) {
   await page.evaluate(async () => { goPage('journal', null); await new Promise(r => setTimeout(r, 300)); await jrEodScan('small', 'live'); await new Promise(r => setTimeout(r, 600)); });
   await page.waitForFunction(() => Object.keys(_spVol).length > 0).catch(() => {}); await page.evaluate(() => jrEodSpPaint());
   const box = await page.evaluate(() => { const b = document.getElementById('jr-eod-sp'); return b && { title: b.querySelector('div').innerText.replace(/\s+/g, ' '), syms: [...b.querySelectorAll('tr[data-sp-sym]')].map(r => r.dataset.spSym), icons: !!b.querySelector('.wl-symbtns'), mcf: !!b.querySelector('.wl-mcf'), head: [...b.querySelectorAll('th')].map(t => t.innerText).join(','), row: b.querySelector('tr[data-sp-sym]')?.innerText.replace(/\s+/g, ' ') }; });
-  ok(box && /^SINGLE PATTERN SMALL/.test(box.title) && /all → Single Pattern Small/.test(box.title), `${tag}: Small stocks tab has a "Single Pattern Small" box with the all → link`);
+  ok(box && /^[▾▸]\s*SINGLE PATTERN SMALL/.test(box.title) && /all → Single Pattern Small/.test(box.title), `${tag}: Small stocks tab has a "Single Pattern Small" box with the all → link`);
   ok(box && box.syms.length === 5 && box.syms.join() === 'SD,SG,SB,SF,SC', `${tag}: at most 5, in the tab's own order (volume), stop hits left out → ${box && box.syms}`);
   ok(box && box.icons && box.mcf && /Signal,Entry,Stop,Target,Status/i.test(box.head.replace(/\n/g, ',')), `${tag}: News / Single Pattern icons + MC/Float placeholder, columns ${box && box.head.replace(/\n/g, ',')}`);
   ok(box && /\$3\.10/.test(box.row) && /\$2\.90/.test(box.row) && /\$3\.60/.test(box.row), `${tag}: entry / stop / target shown ("${box && box.row}")`);
   await page.evaluate(async () => { await jrEodScan('large', 'live'); await new Promise(r => setTimeout(r, 500)); });
   const lbox = await page.evaluate(() => { const b = document.getElementById('jr-eod-sp'); return b && { title: b.querySelector('div').innerText.replace(/\s+/g, ' '), n: b.querySelectorAll('tr[data-sp-sym]').length, none: b.querySelector('.jr-sp-none')?.innerText }; });
-  ok(lbox && /^SINGLE PATTERN LARGE/.test(lbox.title) && lbox.n === 0 && lbox.none === 'no signal today', `${tag}: Large caps tab has a "Single Pattern Large" box; no current signal → "${lbox && lbox.none}"`);
+  ok(lbox && /^[▾▸]\s*SINGLE PATTERN LARGE/.test(lbox.title) && lbox.n === 0 && lbox.none === 'no signal today', `${tag}: Large caps tab has a "Single Pattern Large" box; no current signal → "${lbox && lbox.none}"`);
   ok(await page.evaluate(async () => { await jrEodScan('mag', 'live'); await new Promise(r => setTimeout(r, 300)); return !document.getElementById('jr-eod-sp'); }), `${tag}: MAG 7+ tab has no Single Pattern box`);
   await page.evaluate(async () => { await jrEodScan('small', 'live'); await new Promise(r => setTimeout(r, 300)); document.querySelector('#jr-eod-sp .jr-sp-all').click(); await new Promise(r => setTimeout(r, 500)); });
   const dest = await page.evaluate(() => ({ pg: document.querySelector('.page.active').id, tier: _spTier }));
