@@ -205,6 +205,45 @@ td .wl-symbtns{display:block;line-height:1.1;text-align:left;margin:0 -4px;}   /
 /* the :not(:disabled) copies out-rank the app-wide tap effect, which would brighten the button with a filter */
 .wl-symbtn:hover,.fbtn.jc-symbtn:hover,button.wl-symbtn:active:not(:disabled),button.fbtn.jc-symbtn:active:not(:disabled),button.wl-symbtn.sp-press:not(:disabled),button.fbtn.jc-symbtn.sp-press:not(:disabled){background:#1e40af;filter:none;}
 .symico{width:15px;height:15px;flex:0 0 auto;display:block;}
+/* STEP 249 alarm center: the bell next to a ticker, the pop-up form, the list, the banners and the sound chip */
+.wl-symbtn[data-on="1"]{background:#b45309;border-color:#78350f;}
+.wl-symbtn[data-on="1"]:hover{background:#92400e;}
+#ac-modal{position:fixed;inset:0;z-index:10050;display:none;align-items:flex-start;justify-content:center;background:rgba(0,0,0,.6);padding:4vh 10px;overflow:auto;}
+.ac-card{background:var(--bg2);color:var(--text);border:1px solid var(--border2);border-radius:10px;padding:16px 18px;width:min(94vw,430px);box-shadow:0 8px 40px rgba(0,0,0,.7);font-size:12px;}
+.ac-head{display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:.5px;margin-bottom:8px;}
+.ac-x{background:none;border:none;color:var(--text3);font-size:15px;cursor:pointer;}
+.ac-sep{height:1px;background:var(--border);margin:10px 0;}
+.ac-sub{font-size:10px;font-weight:700;letter-spacing:1px;color:var(--text3);margin:6px 0 4px;}
+.ac-f{display:flex;flex-direction:column;gap:3px;margin:7px 0;}
+.ac-f>span{font-size:10px;color:var(--text3);}
+.ac-f input[type=text],.ac-f input[type=number],.ac-f select{box-sizing:border-box;width:100%;background:var(--bg3);border:1px solid var(--border2);border-radius:4px;color:var(--text);padding:6px 8px;font-size:13px;font-family:inherit;}
+.ac-chk{display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;}
+.ac-f.ac-chk{flex-direction:row;}
+.ac-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:8px 0;}
+.ac-hint{font-size:10px;color:var(--text3);margin:3px 0;line-height:1.35;}
+.ac-mag{display:grid;grid-template-columns:repeat(4,1fr);gap:3px 8px;font-size:11px;margin:2px 0 6px;}
+.ac-save{flex:1;padding:8px;background:rgba(0,212,255,.13);border:1px solid var(--cyan);border-radius:5px;color:var(--cyan);font-weight:700;font-size:12px;cursor:pointer;}
+.ac-cancel{padding:8px 14px;background:var(--bg3);border:1px solid var(--border);border-radius:5px;color:var(--text2);font-size:12px;cursor:pointer;}
+.ac-item{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--border);}
+.ac-item.off .ac-txt{opacity:.55;}
+.ac-txt{flex:1;min-width:0;font-size:11.5px;line-height:1.35;}
+.ac-txt i{font-style:normal;color:var(--text3);}
+.ac-to{font-size:10px;color:var(--text3);}
+.ac-sw{border:1px solid var(--border2);background:var(--bg3);color:var(--text3);border-radius:11px;padding:2px 9px;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;}
+.ac-sw.on{background:rgba(0,229,176,.16);border-color:var(--green);color:var(--green);}
+.ac-ed,.ac-del{background:none;border:none;color:var(--text3);cursor:pointer;font-size:13px;padding:0 3px;}
+.ac-del{color:#ff6b6b;}
+.ac-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:4px;}
+.ac-title{color:var(--amber);font-size:12px;}
+.ac-new{background:var(--bg3);border:1px solid var(--border2);color:var(--text);border-radius:4px;padding:3px 10px;font-size:11px;cursor:pointer;}
+.ac-master{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;}
+#wl-alarm-strip .ac-all{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:0 18px;}
+#ac-banners{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:100000;display:flex;flex-direction:column;gap:6px;width:min(94vw,560px);pointer-events:none;}
+.ac-banner{pointer-events:auto;cursor:pointer;background:#1d4ed8;color:#fff;border:2px solid #1e3a8a;border-radius:8px;padding:10px 14px;font-size:13px;font-weight:700;white-space:pre-line;box-shadow:0 6px 24px rgba(0,0,0,.5);}
+.ac-banner.horn{background:#dc2626;border-color:#7f1d1d;font-size:15px;}
+.ac-banner small{display:block;font-weight:400;opacity:.8;margin-top:4px;font-size:10px;}
+#ac-chip{position:fixed;right:12px;bottom:12px;z-index:100000;background:#b45309;color:#fff;border:2px solid #78350f;border-radius:16px;padding:7px 14px;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.5);}
+#wl-print #wl-alarm-strip,#wl-print .wl-symbtns{display:none;}
 #wl-print .wl-symbtns{display:none;}
 body.light-mode .wl-sym-cell{color:#0d1420;}
 .wl-name-cell{font-size:11px;color:#e8edf5;overflow:hidden;white-space:nowrap;max-width:140px;min-width:0;display:flex;align-items:center;gap:4px;}
@@ -3829,6 +3868,7 @@ function _rerenderWlGroup(secId) {
 // noPattern: the Single Pattern tabs, where the row itself already opens the stock pop-up.
 // drawn here because the 📰 / 🕯️ emoji cannot be made white
 const SYM_ICO = {
+  bell: '<svg class="symico" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M8 2a4 4 0 0 0-4 4v2.5L2.5 11h11L12 8.5V6a4 4 0 0 0-4-4z"/><path d="M6.5 13a1.5 1.5 0 0 0 3 0"/></svg>',
   news: '<svg class="symico" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M4.5 5.5h7M4.5 8.2h7M4.5 10.9h4"/></svg>',
   pattern: '<svg class="symico" viewBox="0 0 16 16" aria-hidden="true" fill="#fff" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M5 1.5v13M11.5 2.5v11"/><rect x="3" y="4.5" width="4" height="6.5"/><rect x="9.5" y="5.5" width="4" height="4"/></svg>',
 };
@@ -3838,7 +3878,7 @@ const _symOk = v => { const t = String(v ?? '').trim().toUpperCase(); return /^[
 const _symBtn = (icon, call, tip, extra = '') => `<button type="button" class="wl-symbtn" ${extra} onclick="event.stopPropagation();${call}" title="${tip}" aria-label="${tip}">${icon}</button>`;
 function _wlSymBtns(sym, noPattern) {
   const t = _symOk(sym); if (!t) return '';
-  return `<span class="wl-symbtns">${_symBtn(SYM_ICO.news, `openSymNews('${t}')`, 'News')}${noPattern ? '' : _symBtn(SYM_ICO.pattern, `openSymPattern('${t}')`, 'Single Pattern')}<span class="wl-mcf" data-mcf="${t}"></span></span>`;
+  return `<span class="wl-symbtns">${_symBtn(SYM_ICO.news, `openSymNews('${t}')`, 'News')}${noPattern ? '' : _symBtn(SYM_ICO.pattern, `openSymPattern('${t}')`, 'Single Pattern')}${acBell(t)}<span class="wl-mcf" data-mcf="${t}"></span></span>`;
 }
 // "MC $730M · Float 215M" after the icons. Sizes: 999M stays 999M, 1,000M becomes 1.0B; under 10 of a unit keeps one decimal.
 function mcfFmt(value, dollar) {
@@ -3895,28 +3935,6 @@ document.addEventListener('input', e => {
   if (!e.target || !e.target.matches || !e.target.matches('input')) return;
   document.querySelectorAll('[data-symbox]').forEach(el => { if (e.target.matches(el.dataset.symbox)) el.style.display = _symOk(e.target.value) ? '' : 'none'; });
 });
-function _wlBell(sym, q, rsi) {
-  if (!(typeof SPA === 'object' && SPA.me && SPA.me.role === 'admin')) return '';
-  const on = (window._alarmsArmed || []).filter(a => a.symbol === sym);
-  const live = _wlPriceLiveInfo(sym), px = live?.price ?? q?.p ?? (rsi?.price != null ? Number(rsi.price) : null) ?? histBaselines[sym]?.latestClose ?? 0;
-  const tip = on.length ? 'Alarm armed: ' + on.map(a => `${a.direction} $${Number(a.level).toFixed(2)}`).join(', ') + ' — click to add another' : 'Set a price alarm (Telegram)';
-  return `<button class="wl-bell" onclick="event.stopPropagation();showAlarmForm('${sym}',${Number(px) || 0},'above')" title="${tip}"
-    style="background:transparent;border:none;cursor:pointer;padding:0 0 0 4px;font-size:11px;opacity:${on.length ? 1 : .28};">🔔</button>`;
-}
-function _wlAlarmStrip() {
-  const el = document.getElementById('wl-alarm-strip'); if (!el) return;
-  const admin = typeof SPA === 'object' && SPA.me && SPA.me.role === 'admin', list = window._alarmsArmed || [];
-  if (!admin || !list.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
-  el.style.display = 'flex';
-  el.innerHTML = `<span style="color:var(--amber);font-weight:700;">🔔 Alarms → Telegram:</span>` + list.map(a => `<span style="border:1px solid rgba(255,176,32,.4);border-radius:12px;padding:1px 8px;white-space:nowrap;">
-      <b>${a.symbol}</b> ${a.direction === 'above' ? '⬆️ above' : '⬇️ below'} $${Number(a.level).toFixed(Number(a.level) < 1 ? 4 : 2)}${a.note ? ' · ' + String(a.note).replace(/[<>&"]/g, '') : ''}
-      <button onclick="wlAlarmDel(${a.id})" title="Remove this alarm" style="background:transparent;border:none;color:#ff6b6b;cursor:pointer;font-size:12px;padding:0 0 0 4px;">✕</button></span>`).join('');
-}
-async function wlAlarmDel(id) {
-  const supa = await getSupabaseAsync(); const { error } = await supa.from('alarms').delete().eq('id', id);
-  if (error) { showToast('Alarms', 'Not removed: ' + error.message, 'error'); return; }
-  await loadArmedAlarmCount(); if (typeof renderWatchlist === 'function') renderWatchlist();
-}
 function _wlPriceCell(sym, q, rsi) {
   const live = _wlPriceLiveInfo(sym);
   if (live) return `<span class="wl-price-cell" title="${live.title}">${fmtPrice(sym, live.price)}</span>`;
@@ -9975,19 +9993,6 @@ function buildLevelPanel(symbol) {
 let _armedCount     = 0;
 let _triggeredCount = 0;
 
-async function loadArmedAlarmCount() {
-  const supa = await getSupabaseAsync();
-  if (!supa) return;
-  const [armedRes, trigRes] = await Promise.all([
-    supa.from('alarms').select('*', { count: 'exact', head: true }).eq('status', 'armed'),
-    supa.from('alarms').select('*', { count: 'exact', head: true }).eq('status', 'triggered')
-  ]);
-  _armedCount     = armedRes.count  || 0;
-  _triggeredCount = trigRes.count   || 0;
-  try { const { data } = await supa.from('alarms').select('id,symbol,level,direction,note').eq('status', 'armed').order('symbol'); window._alarmsArmed = data || []; } catch (_) {}
-  _updateAlarmBadge(); _wlAlarmStrip();
-}
-
 function _updateAlarmBadge() {
   const badge = document.getElementById('alarm-count-badge');
   if (!badge) return;
@@ -10004,72 +10009,327 @@ function _updateAlarmBadge() {
   badge.style.borderColor  = _triggeredCount > 0 ? '#ff3d5a44' : '#ffb02044';
 }
 
-async function armAlarm(symbol, level, direction, note) {
+// ═══ ALARM CENTER (STEP 249) ═══ five alarm types in public.alarm_rules, evaluated on the server (alarm_eval) every minute.
+// Each alarm goes to Telegram and / or this computer. The computer side below reads new alarm_events every 15 s while the page is open:
+// a banner that stays until clicked, a browser notification (if allowed) and a sound made with the Web Audio API (no audio files).
+const AC = { rules: [], loaded: false, timer: 0, busy: false, ctx: null, shown: new Set(), sym: '', form: null, pending: [], q: Promise.resolve(), gap: { ding: 750, horn: 2300 } };   // q: sounds and voices run one after another; pending: alarms waiting for the first click
+const AC_TYPES = { 1: 'Price level', 2: '% move', 3: 'Volume spike', 4: 'Volume reached', 5: 'MAG 7+ horn' };
+function acAdmin() { return typeof SPA === 'object' && !!SPA.me && SPA.me.role === 'admin'; }
+const acEsc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const acNum = v => { const n = Number(String(v ?? '').replace(/[, ]/g, '')); return Number.isFinite(n) ? n : NaN; };
+const acShares = v => { const m = String(v ?? '').trim().toUpperCase().replace(/[, ]/g, '').match(/^(\d+(?:\.\d+)?)([KMB]?)$/); return m ? Number(m[1]) * { '': 1, K: 1e3, M: 1e6, B: 1e9 }[m[2]] : NaN; };
+const acFmtVol = n => n >= 1e9 ? +(n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'K' : String(Math.round(n));
+const acMoney = v => '$' + (Number(v) < 1 ? Number(v).toFixed(4) : Number(v).toFixed(2));
+function acRuleText(r) {   // one line that says what the alarm does
+  const p = r.params || {}, dirWord = { up: 'up', down: 'down', either: 'up or down' };
+  if (r.type === 1) return `${p.direction === 'below' ? '⬇️ below' : '⬆️ above'} ${acMoney(p.level)}`;
+  if (r.type === 2) return `${dirWord[p.dir] || 'up or down'} ${p.pct}% in ${p.window} min`;
+  if (r.type === 3) return `volume spike ${p.mult}× normal (last 5 min)`;
+  if (r.type === 4) return `volume reached ${acFmtVol(Number(p.shares))}`;
+  return `horn: ${dirWord[p.dir || 'either']} ${p.pct ?? 0.5}% in 1 min`;
+}
+const acRuleWho = r => r.type === 5 ? (r.symbols && r.symbols.length ? r.symbols.join(', ') : 'MAG 7+ (all 14)') : (r.symbols || []).join(', ');
+async function acLoad() {
+  if (!acAdmin()) return;
+  const supa = await getSupabaseAsync(); if (!supa) return;
+  const { data, error } = await supa.from('alarm_rules').select('*').order('id');
+  if (error) { console.warn('[alarms] not loaded:', error.message); return; }
+  AC.rules = data || []; AC.loaded = true;
+  _armedCount = AC.rules.filter(r => r.active).length; _triggeredCount = 0;
+  _updateAlarmBadge(); _wlAlarmStrip(); acBellsPaint(); acModalList();
+}
+function loadArmedAlarmCount() { return acLoad(); }   // the old name, used by the page
+const acRulesFor = sym => AC.rules.filter(r => r.type === 5 ? (!r.symbols || r.symbols.includes(sym)) && JR_MAG.includes(sym) : (r.symbols || []).includes(sym));
+function acBell(sym) {   // the 🔔 next to a ticker; amber when this ticker has an active alarm
+  try {
+    const t = _symOk(sym); if (!t || !acAdmin()) return '';
+    const on = acRulesFor(t).some(r => r.active);
+    return _symBtn(SYM_ICO.bell, `acOpen('${t}')`, on ? 'Alarms (one is on)' : 'Alarms', `data-acbell="${t}"${on ? ' data-on="1"' : ''}`);
+  } catch (_) { return ''; }   // drawn before the alarm code has started: no bell yet
+}
+function acBellsPaint() {
+  document.querySelectorAll('[data-acbell]').forEach(b => {
+    const on = acRulesFor(b.dataset.acbell).some(r => r.active);
+    if (on) b.setAttribute('data-on', '1'); else b.removeAttribute('data-on');
+    b.title = on ? 'Alarms (one is on)' : 'Alarms';
+  });
+}
+function _wlBell() { return ''; }   // the 🔔 now sits with the other small buttons (_wlSymBtns)
+// ── the alarm form (a pop-up) ──
+function acOpen(sym, preset) {
+  if (!acAdmin()) { showToast('Alarms', 'Alarms are for the owner account', 'info'); return; }
+  AC.sym = _symOk(sym) || '';
+  AC.form = { id: null, type: (preset && preset.type) || 1, v: preset || {} };
+  let m = document.getElementById('ac-modal');
+  if (!m) {
+    m = document.createElement('div'); m.id = 'ac-modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'Alarms');
+    m.addEventListener('click', e => { if (e.target === m) acClose(); });
+    document.body.appendChild(m);
+  }
+  m.style.display = 'flex';
+  acRenderModal();
+  if (!AC.loaded) acLoad();
+}
+function acClose() { const m = document.getElementById('ac-modal'); if (m) m.style.display = 'none'; }
+function acFieldsHtml(type, v) {
+  const inp = (id, label, val, extra = '') => `<label class="ac-f"><span>${label}</span><input id="${id}" ${extra} value="${acEsc(val ?? '')}"></label>`;
+  const sel = (id, label, opts, val) => `<label class="ac-f"><span>${label}</span><select id="${id}">${opts.map(([k, t]) => `<option value="${k}"${String(val) === String(k) ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  const dirs = [['up', 'Up'], ['down', 'Down'], ['either', 'Up or down']];
+  const who = type === 5 ? '' : inp('ac-syms', 'Ticker(s)', (v.symbols || (AC.sym ? [AC.sym] : [])).join(', '), 'type="text" autocomplete="off" placeholder="e.g. NVDA"');
+  if (type === 1) return who + sel('ac-dir', 'Fire when the price is', [['above', 'Above'], ['below', 'Below']], v.direction || 'above') + inp('ac-level', 'Price', v.level ?? '', 'type="number" step="any" min="0" inputmode="decimal"');
+  if (type === 2) return who + inp('ac-pct', 'Move of at least (%)', v.pct ?? 3, 'type="number" step="any" min="0" inputmode="decimal"') + sel('ac-win', 'Within', [[1, '1 minute'], [5, '5 minutes']], v.window || 1) + sel('ac-dirm', 'Direction', dirs, v.dir || 'either');
+  if (type === 3) return who + inp('ac-mult', 'Volume spike (× normal)', v.mult ?? 3, 'type="number" step="any" min="0" inputmode="decimal"') + '<div class="ac-hint">The last 5 minutes\' volume against the normal volume for this time of day (20-day average). Regular hours only (9:30 AM – 4:00 PM ET).</div>';
+  if (type === 4) return who + inp('ac-shares', 'Volume reached (shares)', v.shares ?? '', 'type="text" inputmode="decimal" placeholder="e.g. 10M or 10000000"') + '<div class="ac-hint">Today\'s volume (from the open). Fires once a day.</div>';
+  const chosen = new Set(v.symbols || []), all = !(v.symbols && v.symbols.length);
+  return `<label class="ac-f ac-chk"><input type="checkbox" id="ac-all"${all ? ' checked' : ''} onchange="acAllToggle()"> <span>All 14 MAG 7+ stocks</span></label>
+    <div id="ac-mag" class="ac-mag">${JR_MAG.slice().sort().map(s => `<label><input type="checkbox" class="ac-mag-cb" value="${s}"${chosen.has(s) ? ' checked' : ''}${all ? ' disabled' : ''}> ${s}</label>`).join('')}</div>`
+    + inp('ac-pct', 'Move of at least (%) within 1 minute', v.pct ?? 0.5, 'type="number" step="any" min="0" inputmode="decimal"') + sel('ac-dirm', 'Direction', dirs, v.dir || 'either');
+}
+function acAllToggle() { const all = document.getElementById('ac-all').checked; document.querySelectorAll('.ac-mag-cb').forEach(c => { c.disabled = all; if (all) c.checked = false; }); }
+function acRenderModal() {
+  const m = document.getElementById('ac-modal'); if (!m || !AC.form) return;
+  const f = AC.form, v = f.v || {}, edit = f.id != null;
+  m.innerHTML = `<div class="ac-card">
+    <div class="ac-head"><b>🔔 ALARMS${AC.sym ? ' — ' + acEsc(AC.sym) : ''}</b><button type="button" class="ac-x" onclick="acClose()" aria-label="Close" title="Close">✕</button></div>
+    <div id="ac-list"></div>
+    <div class="ac-sep"></div>
+    <div class="ac-sub">${edit ? 'EDIT ALARM' : 'NEW ALARM'}</div>
+    <label class="ac-f"><span>Type</span><select id="ac-type" onchange="acTypeChange()">${Object.entries(AC_TYPES).map(([k, t]) => `<option value="${k}"${+k === f.type ? ' selected' : ''}>${k} · ${t}</option>`).join('')}</select></label>
+    <div id="ac-fields">${acFieldsHtml(f.type, v)}</div>
+    <div class="ac-row">
+      <label class="ac-chk"><input type="checkbox" id="ac-tg"${v.to_telegram === false ? '' : ' checked'}> Telegram</label>
+      <label class="ac-chk"><input type="checkbox" id="ac-pc"${v.to_computer === false ? '' : ' checked'}> Computer</label>
+      <label class="ac-chk"><input type="checkbox" id="ac-rep"${(v.repeat ?? f.type === 5) ? ' checked' : ''} onchange="AC.form.repeatTouched = true"> Repeat</label>
+    </div>
+    <div class="ac-hint">Repeat: at most once every 15 minutes. Without it the alarm fires once and switches itself off.</div>
+    <label class="ac-f"><span>Note (optional)</span><input id="ac-note" type="text" maxlength="300" value="${acEsc(v.note || '')}"></label>
+    <label class="ac-f"><span>Say (optional)</span><input id="ac-say" type="text" maxlength="120" placeholder="e.g. TSLA is moving to the 420 level" value="${acEsc(v.say || '')}"></label>
+    <div class="ac-hint">Read out loud on this computer after the sound. Left empty, the alarm is read out for you. Telegram gets your own text as a 🗣 line.</div>
+    <div class="ac-row"><button type="button" class="ac-save" onclick="acSave()">${edit ? 'Save changes' : 'Save'}</button>
+      <button type="button" class="ac-cancel ac-test" onclick="acTest()" title="Plays the sound and speaks the text, without saving">🔊 Test</button>
+      <button type="button" class="ac-cancel" onclick="${edit ? 'acNew()' : 'acClose()'}">${edit ? 'Cancel edit' : 'Close'}</button></div>
+  </div>`;
+  acModalList();
+}
+function acTypeChange() {   // keep what was typed that still applies when the type changes
+  const f = AC.form, t = +document.getElementById('ac-type').value;
+  // Repeat starts ticked for the horn only until it is touched; after that the box keeps what was chosen
+  f.type = t; f.v = { ...f.v, repeat: f.repeatTouched ? document.getElementById('ac-rep').checked : undefined, to_telegram: document.getElementById('ac-tg').checked, to_computer: document.getElementById('ac-pc').checked, note: document.getElementById('ac-note').value, say: document.getElementById('ac-say').value };
+  acRenderModal();
+}
+function acNew() { AC.form = { id: null, type: 1, v: {} }; acRenderModal(); }
+function acModalList() {   // this ticker's alarms, with On / Off, edit, delete
+  const el = document.getElementById('ac-list'); if (!el) return;
+  const mine = AC.sym ? acRulesFor(AC.sym) : AC.rules;
+  el.innerHTML = mine.length ? `<div class="ac-sub">${AC.sym ? 'ALARMS ON ' + acEsc(AC.sym) : 'ALL ALARMS'}</div>` + mine.map(r => acRowHtml(r, false)).join('')
+    : `<div class="ac-hint">${AC.sym ? 'No alarm on ' + acEsc(AC.sym) + ' yet.' : 'No alarms yet.'}</div>`;
+}
+const acSw = (cls, on, call, label, tip) => `<button type="button" class="ac-sw ${cls}${on ? ' on' : ''}" aria-pressed="${on}" onclick="${call}" title="${acEsc(tip)}">${label}</button>`;
+function acRowHtml(r, wide) {
+  const to = `<span class="ac-to">${r.to_telegram ? '✈ Telegram' : ''}${r.to_telegram && r.to_computer ? ' · ' : ''}${r.to_computer ? '🖥 Computer' : ''}${r.repeat ? ' · repeat' : ''}</span>`;
+  return `<div class="ac-item${r.active ? '' : ' off'}" data-acrule="${r.id}">
+    ${acSw('act', r.active, `acPatch(${r.id},{active:${!r.active}})`, r.active ? 'On' : 'Off', r.active ? 'Switch this alarm off' : 'Switch this alarm on')}
+    <span class="ac-txt"><b>${acEsc(acRuleWho(r))}</b> <i>${acEsc(AC_TYPES[r.type])}</i> ${acEsc(acRuleText(r))}${r.note ? ' · ' + acEsc(r.note) : ''}${wide ? '' : '<br>'}${to}</span>
+    ${wide ? acSw('tg', r.to_telegram, `acPatch(${r.id},{to_telegram:${!r.to_telegram}})`, 'Telegram', 'Send to Telegram') + acSw('pc', r.to_computer, `acPatch(${r.id},{to_computer:${!r.to_computer}})`, 'Computer', 'Pop-up and sound on this computer') : ''}
+    ${wide ? '' : `<button type="button" class="ac-ed" onclick="acEdit(${r.id})" title="Edit">✎</button>`}
+    <button type="button" class="ac-del" onclick="acDelete(${r.id})" title="Delete this alarm" aria-label="Delete this alarm">✕</button></div>`;
+}
+function acEdit(id) {
+  const r = AC.rules.find(x => x.id === id); if (!r) return;
+  const p = r.params || {};
+  AC.form = { id, type: r.type, v: { symbols: r.symbols || undefined, level: p.level, direction: p.direction, pct: p.pct, window: p.window, dir: p.dir, mult: p.mult, shares: p.shares, to_telegram: r.to_telegram, to_computer: r.to_computer, repeat: r.repeat, note: r.note, say: r.say } };
+  acRenderModal();
+}
+function acBuild() {   // the form -> a row for alarm_rules, or an error text
+  const f = AC.form, type = f.type, val = id => document.getElementById(id)?.value;
+  const row = { type, to_telegram: document.getElementById('ac-tg').checked, to_computer: document.getElementById('ac-pc').checked, repeat: document.getElementById('ac-rep').checked, note: (val('ac-note') || '').trim() || null, say: (val('ac-say') || '').trim().slice(0, 120) || null };
+  if (!row.to_telegram && !row.to_computer) return { error: 'Tick Telegram, Computer or both' };
+  if (type !== 5) {
+    const syms = [...new Set(String(val('ac-syms') || '').toUpperCase().split(/[\s,;]+/).map(s => s.replace(/^\$/, '')).filter(Boolean))];
+    if (!syms.length || syms.length > 50 || syms.some(s => !/^[A-Z][A-Z.\-]{0,6}$/.test(s))) return { error: 'Type a ticker, e.g. NVDA' };
+    row.symbols = syms;
+  } else {
+    row.symbols = document.getElementById('ac-all').checked ? null : [...document.querySelectorAll('.ac-mag-cb:checked')].map(c => c.value);
+    if (row.symbols && !row.symbols.length) return { error: 'Pick at least one MAG 7+ stock, or tick "All 14"' };
+  }
+  const pos = (n, what) => Number.isFinite(n) && n > 0 ? null : `${what} must be a number above 0`;
+  let err = null;
+  if (type === 1) { const level = acNum(val('ac-level')); err = pos(level, 'The price'); row.params = { level, direction: val('ac-dir') === 'below' ? 'below' : 'above' }; }
+  else if (type === 2) { const pct = acNum(val('ac-pct')); err = pos(pct, 'The move'); row.params = { pct, window: +val('ac-win') === 5 ? 5 : 1, dir: val('ac-dirm') }; }
+  else if (type === 3) { const mult = acNum(val('ac-mult')); err = pos(mult, 'The spike'); row.params = { mult }; }
+  else if (type === 4) { const shares = acShares(val('ac-shares')); err = pos(shares, 'The volume'); row.params = { shares }; }
+  else { const pct = acNum(val('ac-pct')); err = pos(pct, 'The move'); row.params = { pct, dir: val('ac-dirm') }; }
+  return err ? { error: err } : { row };
+}
+function acAskNotify() {   // once, from a click
+  try { if ('Notification' in window && Notification.permission === 'default' && !localStorage.getItem('ac_notify_asked')) { localStorage.setItem('ac_notify_asked', '1'); Notification.requestPermission().catch(() => {}); } } catch (_) { /* no notifications here */ }
+}
+async function acSave() {
+  const b = acBuild(); if (b.error) { showToast('Alarms', b.error, 'error'); return; }
+  const supa = await getSupabaseAsync(); if (!supa) { showToast('Alarms', 'No database connection', 'error'); return; }
+  acAskNotify(); acUnlock();
+  const f = AC.form;
+  const { error } = f.id != null ? await supa.from('alarm_rules').update(b.row).eq('id', f.id) : await supa.from('alarm_rules').insert(b.row);
+  if (error) { showToast('Alarms', 'Not saved: ' + error.message, 'error'); return; }
+  showToast(AC.sym || 'Alarms', f.id != null ? '🔔 Alarm changed' : '🔔 Alarm saved', 'info');
+  AC.form = { id: null, type: f.type, v: {} };
+  await acLoad(); acRenderModal();
+}
+async function acPatch(id, patch) {
+  const supa = await getSupabaseAsync(); if (!supa) return;
+  const { error } = await supa.from('alarm_rules').update(patch).eq('id', id);
+  if (error) { showToast('Alarms', 'Not changed: ' + error.message, 'error'); return; }
+  await acLoad();
+}
+async function acDelete(id) {
+  const supa = await getSupabaseAsync(); if (!supa) return;
+  const { error } = await supa.from('alarm_rules').delete().eq('id', id);
+  if (error) { showToast('Alarms', 'Not removed: ' + error.message, 'error'); return; }
+  if (AC.form && AC.form.id === id) AC.form = { id: null, type: 1, v: {} };
+  await acLoad(); if (document.getElementById('ac-modal')?.style.display === 'flex') acRenderModal();
+}
+async function acHorn(on) {   // the master switch: every MAG 7+ horn alarm on / off
+  const supa = await getSupabaseAsync(); if (!supa) return;
+  const { error } = await supa.from('alarm_rules').update({ active: on }).eq('type', 5);
+  if (error) { showToast('Alarms', 'Not changed: ' + error.message, 'error'); return; }
+  await acLoad();
+}
+// ── the Alarms list on the Watchlist page (where the old alarm badges were) ──
+function _wlAlarmStrip() {
+  const el = document.getElementById('wl-alarm-strip'); if (!el) return;
+  if (!acAdmin() || !AC.loaded || !AC.rules.length) { el.style.display = 'none'; el.innerHTML = ''; return; }   // like the old strip: only there once an alarm exists (the 🔔 next to a ticker makes the first one)
+  const horns = AC.rules.filter(r => r.type === 5), hornOn = horns.some(r => r.active);
+  el.style.display = 'block';
+  el.innerHTML = `<div class="ac-bar"><b class="ac-title">🔔 Alarms (${AC.rules.length})</b>
+    <button type="button" class="ac-new" onclick="acOpen('')">＋ New alarm</button>
+    ${horns.length ? `<span class="ac-master"><span>MAG 7+ horn</span>${acSw('horn', hornOn, `acHorn(${!hornOn})`, hornOn ? 'On' : 'Off', 'Master switch: all MAG 7+ horn alarms')}</span>` : ''}</div>
+    <div class="ac-all">${AC.rules.map(r => acRowHtml(r, true)).join('')}</div>`;
+}
+// ── the computer side: new events every 15 s ──
+function acStart() {
+  if (AC.timer || !acAdmin()) return;
+  acLoad(); acPoll(); AC.timer = setInterval(acPoll, 15000);
+  const once = () => { acUnlock(); document.removeEventListener('pointerdown', once, true); document.removeEventListener('keydown', once, true); };
+  document.addEventListener('pointerdown', once, true); document.addEventListener('keydown', once, true);   // the first click anywhere lets the browser play sound
+}
+async function acPoll() {
+  if (AC.busy || !acAdmin()) return;
+  AC.busy = true;
+  try {
+    const supa = await getSupabaseAsync(); if (!supa) return;
+    const { data, error } = await supa.from('alarm_events').select('id,symbol,text,px,horn,fired_at,say').eq('to_computer', true).is('seen_at', null).order('id').limit(20);
+    if (error || !data || !data.length) return;
+    for (const ev of data) { if (AC.shown.has(ev.id)) continue; AC.shown.add(ev.id); acShow(ev); }
+    await supa.from('alarm_events').update({ seen_at: new Date().toISOString() }).in('id', data.map(e => e.id));
+    acLoad();   // a rule that fired and switched itself off shows Off now
+  } catch (e) { console.warn('[alarms] events not read:', e.message || e); } finally { AC.busy = false; }
+}
+const acPlain = html => String(html ?? '').replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+function acShow(ev) {
+  const text = acPlain(ev.text);
+  let box = document.getElementById('ac-banners');
+  if (!box) { box = document.createElement('div'); box.id = 'ac-banners'; document.body.appendChild(box); }
+  const b = document.createElement('div');
+  b.className = 'ac-banner' + (ev.horn ? ' horn' : ''); b.setAttribute('role', 'alert'); b.dataset.acEvent = ev.id;
+  b.textContent = text;
+  const hint = document.createElement('small'); hint.textContent = 'click to close'; b.appendChild(hint);
+  b.addEventListener('click', () => b.remove());
+  box.appendChild(b);
+  try { if ('Notification' in window && Notification.permission === 'granted') new Notification(text.split('\n')[0], { body: text.split('\n').slice(1).join('\n') || undefined, tag: 'ac-' + ev.id, requireInteraction: !!ev.horn }); } catch (_) { /* notifications not available here */ }
+  AC.q = AC.q.then(() => acAnnounce(ev)).catch(() => {});   // one alarm after another: sound, then voice
+}
+function acTone(ctx, type, freq, at, dur, vol) {
+  const osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.type = type; osc.frequency.setValueAtTime(freq, at);
+  gain.gain.setValueAtTime(0.0001, at); gain.gain.exponentialRampToValueAtTime(vol, at + 0.02); gain.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  osc.connect(gain); gain.connect(ctx.destination); osc.start(at); osc.stop(at + dur + 0.02);
+}
+const acWait = ms => new Promise(r => setTimeout(r, ms));
+// what is said when the rule has no Say text of its own (the same words the database writes into alarm_events.say)
+const acSayPrice = n => String(+(Number(n) < 1 ? Number(n).toFixed(4) : Number(n).toFixed(2)));
+const acSayVol = n => n >= 1e9 ? +(n / 1e9).toFixed(1) + ' billion' : n >= 1e6 ? +(n / 1e6).toFixed(1) + ' million' : n >= 1e3 ? Math.round(n / 1e3) + ' thousand' : String(Math.round(n));
+function acAutoSay(type, sym, p) {
+  const way = p.dir === 'down' ? 'down' : 'up';
+  if (type === 1) return `${sym} crossed ${p.direction === 'below' ? 'below' : 'above'} ${acSayPrice(p.level)} dollars`;
+  if (type === 2) return `${sym} ${way} ${+p.pct} percent in ${p.window === 5 ? 'five minutes' : 'one minute'}`;
+  if (type === 3) return `${sym} volume spike, ${+p.mult} times normal`;
+  if (type === 4) return `${sym} volume reached ${acSayVol(Number(p.shares))}`;
+  return `MAG 7 fast move. ${sym} ${way} ${+p.pct} percent in one minute`;
+}
+// Web Speech: an English voice, normal rate. No speechSynthesis in this browser: nothing is said, nothing breaks (banner and sound still work).
+function acSpeak(text, times = 1) {
+  const synth = window.speechSynthesis, said = String(text || '').trim();
+  if (!synth || typeof window.SpeechSynthesisUtterance !== 'function' || !said) return Promise.resolve(false);
+  return new Promise(resolve => {
+    let n = 0;
+    const next = () => {
+      if (n >= times) { resolve(true); return; }
+      n++;
+      try {
+        const u = new window.SpeechSynthesisUtterance(said), voices = (synth.getVoices && synth.getVoices()) || [];
+        u.lang = 'en-US'; u.rate = 1;
+        const voice = voices.find(v => /^en[-_]US/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang));
+        if (voice) u.voice = voice;
+        let done = false; const timer = setTimeout(() => fin(), 15000);   // some browsers never report the end
+        const fin = () => { if (done) return; done = true; clearTimeout(timer); next(); };
+        u.onend = fin; u.onerror = fin;
+        synth.speak(u);
+      } catch (_) { resolve(false); }
+    };
+    next();
+  });
+}
+// one alarm: the sound, then (after the ding / after the second horn) the voice. Sound blocked: it waits for the first click.
+async function acAnnounce(ev) {
+  const horn = !!ev.horn;
+  if (!(await acPlay(horn))) { AC.pending = [...AC.pending, ev].slice(-5); acChip(true); return; }
+  await acWait(horn ? AC.gap.horn : AC.gap.ding);
+  await acSpeak(ev.say, horn ? 2 : 1);   // the horn alarm is spoken twice
+}
+async function acTest() {   // the 🔊 Test button: the sound and the voice for what is in the form, nothing is saved
+  const b = acBuild(); if (b.error) { showToast('Alarms', b.error, 'error'); return; }
+  const row = b.row, sym = (row.symbols && row.symbols[0]) || 'NVDA';
+  const ev = { horn: row.type === 5, say: row.say || acAutoSay(row.type, sym, row.params) };
+  await acUnlock();
+  AC.q = AC.q.then(() => acAnnounce(ev)).catch(() => {});
+}
+async function acPlay(horn) {
+  const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return false;
+  try {
+    const ctx = AC.ctx || (AC.ctx = new Ctx());
+    if (ctx.state !== 'running') await Promise.race([Promise.resolve(ctx.resume()).catch(() => {}), new Promise(r => setTimeout(r, 400))]);   // without a click the promise just stays pending
+    if (ctx.state !== 'running') return false;   // blocked until a click: acAnnounce keeps the alarm waiting and shows the chip
+    const t = ctx.currentTime + 0.03;
+    if (horn) for (const k of [0, 1]) { acTone(ctx, 'sawtooth', 698, t + k * 1.1, 0.5, 0.8); acTone(ctx, 'sawtooth', 523, t + k * 1.1 + 0.52, 0.5, 0.8); }   // loud two-tone horn, twice
+    else { acTone(ctx, 'sine', 880, t, 0.4, 0.35); acTone(ctx, 'sine', 1320, t + 0.14, 0.35, 0.25); }   // a short ding
+    return true;
+  } catch (e) { console.warn('[alarms] sound failed:', e.message || e); return false; }
+}
+function acChip(show) {
+  let c = document.getElementById('ac-chip');
+  if (!show) { if (c) c.remove(); return; }
+  if (c) return;
+  c = document.createElement('button'); c.type = 'button'; c.id = 'ac-chip'; c.textContent = '🔊 click to enable alarm sound';
+  c.addEventListener('click', () => { acUnlock(); });
+  document.body.appendChild(c);
+}
+async function acUnlock() {   // called from a click: lets the browser play sound; the chip goes away
+  const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return;
+  try {
+    const ctx = AC.ctx || (AC.ctx = new Ctx());
+    if (ctx.state !== 'running') await Promise.race([Promise.resolve(ctx.resume()).catch(() => {}), new Promise(r => setTimeout(r, 400))]);
+    if (ctx.state === 'running') { acChip(false); const waiting = AC.pending; AC.pending = []; for (const ev of waiting) AC.q = AC.q.then(() => acAnnounce(ev)).catch(() => {}); }   // the alarms that came while sound was blocked, in order
+  } catch (_) { /* stays blocked */ }
+}
+// old entry points used all over the page: the form from the Watchlist alarm and from "Arm alarm at this level"
+function showAlarmForm(symbol, level, direction) { acOpen(symbol, { type: 1, level: Number(level) > 0 ? Number(Number(level).toFixed(Number(level) < 1 ? 4 : 2)) : '', direction: direction === 'below' ? 'below' : 'above' }); }
+async function armAlarm(symbol, level, direction, note) {   // a type-1 rule, Telegram + computer
   const supa = await getSupabaseAsync();
   if (!supa) { showToast('Alarms', 'No database connection', 'error'); return; }
-  const { error } = await supa.from('alarms').insert({
-    symbol, level: Number(level), direction, note: note || null
-  });
-  if (error) {
-    // Unique partial index violation = duplicate armed alarm
-    if (error.code === '23505') {
-      showToast(symbol, `Already armed: ${direction} $${Number(level).toFixed(2)}`, 'info');
-    } else {
-      showToast('Alarms', 'Insert failed: ' + error.message, 'error');
-    }
-    return;
-  }
-  showToast(symbol, `🔔 Armed: ${direction} $${Number(level).toFixed(2)}${note ? ' · ' + note : ''} — Telegram tells you when it hits (checked every 5 min)`, 'info');
-  await loadArmedAlarmCount(); if (typeof renderWatchlist === 'function') renderWatchlist();
-}
-
-function showAlarmForm(symbol, level, direction) {
-  let modal = document.getElementById('alarm-form-modal');
-  if (!modal) {
-    modal = document.createElement('div');
-    modal.id = 'alarm-form-modal';
-    modal.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.6);';
-    modal.addEventListener('click', e => { if (e.target === modal) modal.style.display = 'none'; });
-    document.body.appendChild(modal);
-  }
-  modal.innerHTML = `
-    <div style="background:#12121e;border:1px solid #2a2a40;border-radius:10px;padding:22px 24px;min-width:280px;max-width:340px;box-shadow:0 8px 40px rgba(0,0,0,0.7);">
-      <div style="font-size:13px;font-weight:700;color:#c0c8d0;margin-bottom:16px;letter-spacing:0.5px;">🔔 ARM ALARM</div>
-      <div style="margin-bottom:10px;">
-        <div style="font-size:10px;color:#6080a0;margin-bottom:3px;">SYMBOL</div>
-        <div style="font-size:13px;font-weight:700;color:#e0e8f0;">${symbol}</div>
-      </div>
-      <div style="margin-bottom:10px;">
-        <div style="font-size:10px;color:#6080a0;margin-bottom:3px;">PRICE LEVEL</div>
-        <input id="alarm-level-input" type="number" step="0.01" value="${Number(level).toFixed(2)}"
-          style="width:100%;box-sizing:border-box;background:#0a0a16;border:1px solid #2a2a40;border-radius:4px;color:#e0e8f0;padding:6px 8px;font-size:13px;">
-      </div>
-      <div style="margin-bottom:10px;">
-        <div style="font-size:10px;color:#6080a0;margin-bottom:3px;">FIRE WHEN PRICE IS</div>
-        <select id="alarm-dir-select"
-          style="width:100%;box-sizing:border-box;background:#0a0a16;border:1px solid #2a2a40;border-radius:4px;color:#e0e8f0;padding:6px 8px;font-size:13px;">
-          <option value="above" ${direction==='above'?'selected':''}>Above level (resistance break)</option>
-          <option value="below" ${direction==='below'?'selected':''}>Below level (support loss)</option>
-        </select>
-      </div>
-      <div style="margin-bottom:16px;">
-        <div style="font-size:10px;color:#6080a0;margin-bottom:3px;">NOTE (optional)</div>
-        <textarea id="alarm-note-input" rows="2" placeholder="e.g. breakout above 200MA"
-          style="width:100%;box-sizing:border-box;background:#0a0a16;border:1px solid #2a2a40;border-radius:4px;color:#e0e8f0;padding:6px 8px;font-size:12px;resize:none;"></textarea>
-      </div>
-      <div style="display:flex;gap:8px;">
-        <button onclick="(async()=>{
-          const lvl=document.getElementById('alarm-level-input').value;
-          const dir=document.getElementById('alarm-dir-select').value;
-          const note=document.getElementById('alarm-note-input').value.trim();
-          document.getElementById('alarm-form-modal').style.display='none';
-          await armAlarm('${symbol}',lvl,dir,note);
-        })()" style="flex:1;padding:8px;background:#00d4ff22;border:1px solid #00d4ff;border-radius:5px;color:#00d4ff;font-weight:700;font-size:12px;cursor:pointer;">ARM</button>
-        <button onclick="document.getElementById('alarm-form-modal').style.display='none'"
-          style="padding:8px 14px;background:var(--bg3);border:1px solid var(--border);border-radius:5px;color:#8090a0;font-size:12px;cursor:pointer;">Cancel</button>
-      </div>
-    </div>`;
-  modal.style.display = 'flex';
+  const { error } = await supa.from('alarm_rules').insert({ type: 1, symbols: [String(symbol).toUpperCase()], params: { level: Number(level), direction }, to_telegram: true, to_computer: true, repeat: false, note: note || null });
+  if (error) { showToast('Alarms', 'Not saved: ' + error.message, 'error'); return; }
+  showToast(symbol, `🔔 Armed: ${direction} ${acMoney(level)}${note ? ' · ' + note : ''} — Telegram and this computer tell you when it hits`, 'info');
+  await acLoad();
 }
 
 // ── Phase 3 Step 4d: alarm evaluation engine ─────────────────────────────────
@@ -24587,6 +24847,7 @@ async function spaEnter() {
   if (me.role !== 'admin' && me.users_open !== true) { SPA.mode = 'waiting'; spaShow(); return; }
   document.getElementById('spa-gate')?.remove();
   spaApply();
+  if (me.role === 'admin' && typeof acStart === 'function') acStart();   // STEP 249: alarm pop-ups, sound and the alarm list
   if (typeof popStart === 'function') popStart();   // STEP 305: ?view=scan / ?view=watch
   if (me.role !== 'admin' && !me.welcomed_at) setTimeout(spaWelcome, 600);
 }
