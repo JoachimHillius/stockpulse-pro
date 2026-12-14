@@ -21883,10 +21883,13 @@ function jrEodRender() {
   wmEnsure();
   const typingQ = document.activeElement && document.activeElement.id === 'jr-eod-q';
   const qText = WM.q.scan, shown = tab === 'mag' ? rows.filter(r => (!qText || r.symbol.includes(qText)) && wmPass('scan', r.symbol)) : rows;   // STEP 301: MAG 7+ search + alert chips
-  // YES stocks go on top; on Large caps a YES stock the scan did not list is added, so the tab shows what it counts
+  // Large caps / Small stocks: YES stocks go on top; on Large caps a YES stock the scan did not list is added, so the tab shows what it counts
   const flags = tab === 'small' ? null : new Map(cfLive().map(r => [r.symbol, r]));
   let list = shown;
-  if (flags && flags.size) {
+  if (tab === 'mag') {   // MAG 7+: today's change, highest first (signed), no change last, ties A–Z; High call flow stays a column but does not move rows
+    const num = r => r.chg == null || !Number.isFinite(Number(r.chg)) ? null : Number(r.chg);
+    list = [...shown].sort((a, b) => { const x = num(a), y = num(b); return x == null || y == null ? (x == null) - (y == null) || a.symbol.localeCompare(b.symbol) : y - x || a.symbol.localeCompare(b.symbol); });
+  } else if (flags && flags.size) {
     const have = new Set(list.map(r => r.symbol));
     if (tab === 'large') list = list.concat(cfRows('large').filter(r => !have.has(r.symbol)).map(r => ({ symbol: r.symbol, close: r.close, chg: r.chg, dollars: r.dollars, rv: null, d: r.d, _flow: true })));
     list = [...list.filter(r => flags.has(r.symbol)), ...list.filter(r => !flags.has(r.symbol))];
@@ -21910,10 +21913,10 @@ function jrEodRender() {
       <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') : ''}</span></h3>
     ${D.rebuilt ? `<div id="jr-eod-rebuilt" style="font-size:11px;color:var(--amber);margin-bottom:4px;">Rebuilt from price history — after-hours, float rotation and phase line not available.</div>` : ''}
     <div style="font-size:11.5px;color:var(--text2);margin-bottom:8px;">${mag
-      ? 'All 14 MAG 7+ stocks, ranked: the same <b>strength meter</b> as on Telegram (from 9:30 — 1 square = each stock\'s own step, 5 = one of its top-5% days), <b>volume pace</b> vs the 20-day average, and the odds of one more square.'
+      ? 'All 14 MAG 7+ stocks, ordered by today\'s change, highest first: the same <b>strength meter</b> as on Telegram (from 9:30 — 1 square = each stock\'s own step, 5 = one of its top-5% days), <b>volume pace</b> vs the 20-day average, and the odds of one more square.'
       : live && tab === 'large' ? 'Large caps moving right now: live % change, <b>volume pace</b> (today\'s volume vs the 20-day average at this time of day), $ traded and runner alerts — every match, biggest % first. Quotes refresh every 5 minutes.'
       : live ? 'Today\'s movers right now (from 4 AM): <b>today\'s volume so far vs yesterday\'s full day</b> — the morning tell — plus the live % change, $ traded, float rotation, runner alerts and multi-day runs — every match, biggest % first. After 4 PM <b>Change</b> is the day\'s move and the after-hours move is the <b>AH</b> chip.'
-      : tab === 'mag' ? 'All 14 MAG 7+ stocks from the last close, ranked by that day\'s change: relative volume, where it closed, spike alerts and the after-hours move.'
+      : tab === 'mag' ? 'All 14 MAG 7+ stocks from the last close, ordered by that day\'s change, highest first: relative volume, where it closed, spike alerts and the after-hours move.'
       : 'Top 20 from the last close: that day\'s gain, relative volume, where it closed, 🟩 runner alerts, spike alerts, multi-day runs, float rotation and the after-hours move.'}
       Hover a chip for what it means; <b>📈 Chart</b> opens the chart (close it to come back here). Room on the ${lk} list for ${jrShowMD(next)}: <b>${Math.max(0, room - E.sel.size)}</b> of ${JR_WCAP[lk]} — added tickers also go on your Watchlist page.</div>
     ${lgHtml('scan-' + tab)}
