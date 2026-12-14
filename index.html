@@ -21560,6 +21560,7 @@ async function jrEodScan(tab, mode, run) {
         show(d);
       }
     } catch (e) { showToast('Scan', 'Scan failed: ' + e.message, 'error'); if (!E.data[key] || E.data[key].none) E.data[key] = { at: 0, rows: [], err: e.message }; }
+    if (live && t !== 'mag') jrEodSpPxEnsure(true);   // Rescan also refreshes the prices in the Single Pattern box
   }
   jrEodRender();
 }
@@ -21831,17 +21832,41 @@ function jrFoldToggle(key) {
     const arrow = box.querySelector('.jr-fold-arrow'); if (arrow) arrow.textContent = folded ? '▸' : '▾';
   });
 }
+// PRICE column of the Single Pattern box: Live mode = the fresh price_live price the page already loads (pre-market / after-hours aware), else the last close;
+// Last close mode = the last close. Under it: % vs the entry. Red at or below the Stop, green at or above the Target.
+function jrEodSpPx(r, live) {
+  const info = live ? _wlPriceLiveInfo(r.symbol) : null;
+  if (info && Number.isFinite(info.price) && info.price > 0) return { px: info.price, tip: `Live price (${info.title})` };
+  const close = r.last_close == null ? null : Number(r.last_close);
+  return close != null && Number.isFinite(close) && close > 0 ? { px: close, tip: `Last close${r.last_date ? ' ' + _spDate(r.last_date) : ''}` } : null;
+}
+function jrEodSpPxCell(r, live) {
+  const x = jrEodSpPx(r, live); if (!x) return '<td>—</td>';
+  const entry = Number(r.close), stop = Number(r.stop), target = Number(r.target);
+  const cls = Number.isFinite(stop) && r.stop != null && x.px <= stop ? 'jr-neg' : Number.isFinite(target) && r.target != null && x.px >= target ? 'jr-pos' : '';
+  const pct = Number.isFinite(entry) && entry > 0 ? (x.px / entry - 1) * 100 : null;
+  const pctTxt = pct == null ? '' : `<div class="sp-px-pct ${pct > 0.05 ? 'jr-pos' : pct < -0.05 ? 'jr-neg' : ''}" style="font-size:9.5px;">${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}% vs entry</div>`;
+  return `<td class="sp-px" title="${jrEsc(x.tip)}"><span class="sp-px-val ${cls}">${_spMoney(x.px)}</span>${pctTxt}</td>`;
+}
+let _jrSpPxTry = 0;
+function jrEodSpPxEnsure(force) {   // reuse the page's own price_live loader: on Rescan, and when the data is older than a minute (throttled, no timer)
+  const now = Date.now();
+  if (!force && (now - _priceLiveLoadedAt < 60000 || now - _jrSpPxTry < 30000)) return;
+  _jrSpPxTry = now;
+  Promise.resolve(loadPriceLive()).then(jrEodSpPaint, () => {});
+}
 function jrEodSpTop(tier) {
   return (_spRows || []).filter(r => r.tier === tier && r.signal_date && (r.status === 'working' || r.status === 'open'))
     .sort((a, b) => _spCrtFirst(a, b) || tgCount(b.symbol) - tgCount(a.symbol) || _spMaxVol(b.symbol) - _spMaxVol(a.symbol) || String(a.symbol).localeCompare(b.symbol)).slice(0, 5);
 }
 function jrEodSpBox(tab) {
   const cfg = JR_SP_BOX[tab]; if (!cfg) return '';
+  const live = !!JR.eod && JR.eod.mode[tab] === 'live';
   const title = `Single Pattern ${cfg.name}`, rows = _spRows ? jrEodSpTop(cfg.tier) : null;
   const body = rows === null ? '<div style="color:var(--text3);font-size:11.5px;padding:4px 2px;">Loading…</div>'
     : !rows.length ? '<div class="jr-sp-none" style="color:var(--text3);font-size:11.5px;padding:4px 2px;">no signal today</div>'
-    : `<table class="jr-tbl" style="width:100%;"><tr><th>Ticker</th><th>Signal</th><th>Entry</th><th>Stop</th><th>Target</th><th>Status</th></tr>${rows.map(r => `<tr data-sp-sym="${jrEsc(r.symbol)}">
-      <td style="white-space:nowrap;"><b>${jrEsc(r.symbol)}</b>${_spCrtChip(r)}${_wlSymBtns(r.symbol)}</td><td>${_spDate(r.signal_date)}</td><td>${_spMoney(r.close)}</td><td>${_spMoney(r.stop)}</td><td>${_spMoney(r.target)}${r.crt ? `<div class="sp-crt-target" style="font-size:9.5px;color:var(--green);" title="CRT target = yesterday's high">CRT ${_spMoney(r.crt_target)}</div>` : ''}</td><td>${_spStatus(r)}</td></tr>`).join('')}</table>`;
+    : `<table class="jr-tbl" style="width:100%;"><tr><th>Ticker</th><th>Signal</th><th>Entry</th><th title="Live: the live price (last close if there is none) · Last close: the last close — and how far it is from the entry">Price</th><th>Stop</th><th>Target</th><th>Status</th></tr>${rows.map(r => `<tr data-sp-sym="${jrEsc(r.symbol)}">
+      <td style="white-space:nowrap;"><b>${jrEsc(r.symbol)}</b>${_spCrtChip(r)}${_wlSymBtns(r.symbol)}</td><td>${_spDate(r.signal_date)}</td><td>${_spMoney(r.close)}</td>${jrEodSpPxCell(r, live)}<td>${_spMoney(r.stop)}</td><td>${_spMoney(r.target)}${r.crt ? `<div class="sp-crt-target" style="font-size:9.5px;color:var(--green);" title="CRT target = yesterday's high">CRT ${_spMoney(r.crt_target)}</div>` : ''}</td><td>${_spStatus(r)}</td></tr>`).join('')}</table>`;
   const fk = 'sp_' + tab;
   return `<div id="jr-eod-sp" data-sp-box="${tab}" data-fold-box="${fk}" style="border:1px solid var(--border2);border-radius:8px;padding:8px 10px;margin-bottom:10px;">
     ${jrFoldHead(fk, title.toUpperCase(), `<a href="#" class="jr-sp-all" onclick="event.preventDefault();jrEodSpAll('${cfg.group}')" style="font-weight:400;color:var(--cyan);">all → ${title}</a>`)}<div class="jr-fold-body"${jrFolded(fk) ? ' hidden' : ''}>${body}</div></div>`;
@@ -21877,6 +21902,7 @@ function jrEodRender() {
   const baseHead = tab !== 'mag' ? head : mag ? headMag : head.replace('<th></th></tr>', '<th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>');
   const mainHead = tab === 'small' ? baseHead : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
   if (tab === 'mag') mtLoad();
+  if (live && tab !== 'mag') jrEodSpPxEnsure(false);
   if (tab !== 'mag' && _spRows === null && !_spLoading) jrEodSpLoad();   // the box reads the Single Pattern data; load it once if nothing has yet
   cfLoad(); CF.shown = cfSig(); cfMarkSeen(tab);
   if (live && tab !== 'mag') tierLoad(rows);
