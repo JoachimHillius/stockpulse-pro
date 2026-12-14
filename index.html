@@ -21805,6 +21805,30 @@ const jrEodWhen = ms => new Date(ms).toLocaleString('en-US', { timeZone: 'Americ
 // Top 5 current Single Pattern signals for the Small stocks / Large caps tabs. The Single Pattern tabs have no conviction score, so this
 // uses the tabs' own default order (most Telegram alerts, then biggest volume of the last 3 days). Reads _spRows: same data, same refresh.
 const JR_SP_BOX = { small: { tier: 'penny', name: 'Small', group: 'penny' }, large: { tier: 'large', name: 'Large', group: 'large' } };
+// Fold / unfold for the boxes above the Scan window list. One saved state per box and tab (localStorage 'jr_fold_<key>'); if storage
+// fails the box is simply open (the choice then only lasts until the page is reloaded).
+const JR_FOLD_MEM = {};
+function jrFolded(key) {
+  if (key in JR_FOLD_MEM) return JR_FOLD_MEM[key];
+  try { return localStorage.getItem('jr_fold_' + key) === '1'; } catch (_) { return false; }
+}
+function jrFoldHead(key, label, links) {   // the title line: arrow + title are one button (Enter / Space work), the links stay at the right
+  const folded = jrFolded(key);
+  return `<div class="jr-fold-head" style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:.5px;margin-bottom:${folded ? 0 : 4}px;">
+      <button type="button" class="jr-fold-btn" data-fold-key="${key}" aria-expanded="${!folded}" onclick="jrFoldToggle('${key}')" title="${folded ? 'Open' : 'Fold'} this box" style="flex:1;display:flex;align-items:center;gap:6px;text-align:left;background:none;border:none;padding:0;margin:0;color:inherit;font:inherit;letter-spacing:inherit;cursor:pointer;"><span class="jr-fold-arrow" aria-hidden="true">${folded ? '▸' : '▾'}</span><span>${label}</span></button>${links || ''}</div>`;
+}
+function jrFoldToggle(key) {
+  const folded = !jrFolded(key);
+  JR_FOLD_MEM[key] = folded;
+  try { localStorage.setItem('jr_fold_' + key, folded ? '1' : '0'); } catch (_) { /* storage not available: the choice lasts until reload */ }
+  document.querySelectorAll(`[data-fold-box="${key}"]`).forEach(box => {
+    box.querySelector('.jr-fold-body')?.toggleAttribute('hidden', folded);
+    const head = box.querySelector('.jr-fold-head'), btn = box.querySelector('.jr-fold-btn');
+    if (head) head.style.marginBottom = folded ? '0' : '4px';
+    if (btn) { btn.setAttribute('aria-expanded', String(!folded)); btn.title = (folded ? 'Open' : 'Fold') + ' this box'; }
+    const arrow = box.querySelector('.jr-fold-arrow'); if (arrow) arrow.textContent = folded ? '▸' : '▾';
+  });
+}
 function jrEodSpTop(tier) {
   return (_spRows || []).filter(r => r.tier === tier && r.signal_date && (r.status === 'working' || r.status === 'open'))
     .sort((a, b) => _spCrtFirst(a, b) || tgCount(b.symbol) - tgCount(a.symbol) || _spMaxVol(b.symbol) - _spMaxVol(a.symbol) || String(a.symbol).localeCompare(b.symbol)).slice(0, 5);
@@ -21816,9 +21840,9 @@ function jrEodSpBox(tab) {
     : !rows.length ? '<div class="jr-sp-none" style="color:var(--text3);font-size:11.5px;padding:4px 2px;">no signal today</div>'
     : `<table class="jr-tbl" style="width:100%;"><tr><th>Ticker</th><th>Signal</th><th>Entry</th><th>Stop</th><th>Target</th><th>Status</th></tr>${rows.map(r => `<tr data-sp-sym="${jrEsc(r.symbol)}">
       <td style="white-space:nowrap;"><b>${jrEsc(r.symbol)}</b>${_spCrtChip(r)}${_wlSymBtns(r.symbol)}</td><td>${_spDate(r.signal_date)}</td><td>${_spMoney(r.close)}</td><td>${_spMoney(r.stop)}</td><td>${_spMoney(r.target)}${r.crt ? `<div class="sp-crt-target" style="font-size:9.5px;color:var(--green);" title="CRT target = yesterday's high">CRT ${_spMoney(r.crt_target)}</div>` : ''}</td><td>${_spStatus(r)}</td></tr>`).join('')}</table>`;
-  return `<div id="jr-eod-sp" data-sp-box="${tab}" style="border:1px solid var(--border2);border-radius:8px;padding:8px 10px;margin-bottom:10px;">
-    <div style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:.5px;margin-bottom:4px;">${title.toUpperCase()}
-      <a href="#" class="jr-sp-all" onclick="event.preventDefault();jrEodSpAll('${cfg.group}')" style="margin-left:auto;font-weight:400;color:var(--cyan);">all → ${title}</a></div>${body}</div>`;
+  const fk = 'sp_' + tab;
+  return `<div id="jr-eod-sp" data-sp-box="${tab}" data-fold-box="${fk}" style="border:1px solid var(--border2);border-radius:8px;padding:8px 10px;margin-bottom:10px;">
+    ${jrFoldHead(fk, title.toUpperCase(), `<a href="#" class="jr-sp-all" onclick="event.preventDefault();jrEodSpAll('${cfg.group}')" style="font-weight:400;color:var(--cyan);">all → ${title}</a>`)}<div class="jr-fold-body"${jrFolded(fk) ? ' hidden' : ''}>${body}</div></div>`;
 }
 function jrEodSpAll(group) { spOpenGroup(group, null); }
 async function jrEodSpLoad() {   // same table, same volumes and alert counts as the Single Pattern tabs, without a second calculation
@@ -21866,17 +21890,17 @@ function jrEodRender() {
     list = [...list.filter(r => flags.has(r.symbol)), ...list.filter(r => !flags.has(r.symbol))];
   }
   const SC = E.scanned || [];
-  const one = SC.length ? `<div style="border:1px solid var(--cyan);border-radius:8px;padding:8px 10px;margin-bottom:10px;">
-      <div style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:.5px;margin-bottom:4px;">SCANNED · ${SC.length} ticker${SC.length > 1 ? 's' : ''}
-        <button class="jr-btn sm" style="margin-left:auto;" onclick="jrEodUnscan()" title="Remove all scanned tickers from this box (not from your lists)">Clear</button></div>
-      <table class="jr-tbl" style="width:100%;">${head}${SC.map(it => {
+  const scanKey = 'scanned_' + tab;
+  const one = SC.length ? `<div id="jr-eod-scanned" data-fold-box="${scanKey}" style="border:1px solid var(--cyan);border-radius:8px;padding:8px 10px;margin-bottom:10px;">
+      ${jrFoldHead(scanKey, `SCANNED · ${SC.length} ticker${SC.length > 1 ? 's' : ''}`, `<button class="jr-btn sm" onclick="jrEodUnscan()" title="Remove all scanned tickers from this box (not from your lists)">Clear</button>`)}
+      <div class="jr-fold-body"${jrFolded(scanKey) ? ' hidden' : ''}><table class="jr-tbl" style="width:100%;">${head}${SC.map(it => {
         const x = `<button class="jr-btn sm" onclick="jrEodUnscan('${it.sym}')" title="Remove ${it.sym} from this box" style="padding:0 6px;">×</button>`;
         if (it.busy) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b>${_wlSymBtns(it.sym)}</td><td colspan="7" style="color:var(--text2);">Scanning — measuring today's volume…</td></tr>`;
         if (it.err) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b>${_wlSymBtns(it.sym)}</td><td colspan="7" style="color:var(--red);">Scan failed: ${jrEsc(it.err)}</td></tr>`;
         if (!it.rows.length) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b>${_wlSymBtns(it.sym)}</td><td colspan="7" style="color:var(--text2);">No data — not in our price history and no live quote. Check the ticker.</td></tr>`;
         return it.rows.map((r, k) => jrEodRowHtml(r, 0, { one: true, live: r._mode === 'live' }).replace('<td>', k === 0 ? `<td style="white-space:nowrap;">${x} ` : '<td>')).join('')
           + (it.rows.some(r => r._mode === 'live') ? '' : `<tr><td></td><td colspan="9" style="font-size:10.5px;color:var(--text3);padding-top:0;">${it.sym}: no live row — no live quote or volume for it today yet.</td></tr>`);
-      }).join('')}</table></div>` : '';
+      }).join('')}</table></div></div>` : '';
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;width:100%;height:100%;box-sizing:border-box;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.55);display:flex;flex-direction:column;padding:16px 18px;">
     <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${[['small', 'Small stocks', E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20'], ['large', 'Large caps', E.mode.large === 'live' ? '$10+ and $100M+' : '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks']].map(([t, l, sub]) =>
       `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
