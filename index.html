@@ -22914,6 +22914,7 @@ const LG_ITEMS = {
   why_spk: { s: 'N spikes', col: true, m: 'Number of 🚀 / 📈 alerts (5 or more shown).', h: 'Counted for that session.', d: '—' },
   why_ah: { s: '+x% AH', col: true, m: 'After-hours move vs the close (5% or more shown).', h: 'After-hours price vs the regular close.', d: '—' },
   scan_cols: { s: 'Rel. vol · $ traded · Score', col: true, m: 'Relative volume, dollars traded and a score of how many signals line up.', h: "Live: today's volume so far vs yesterday's full day · Last close: that day's volume ÷ the 20-day average. $ traded = shares × price. Higher score = more signals.", d: 'Tick the box to add it to tomorrow\'s list.' },
+  sh_unit: { s: 'sh', col: true, m: 'sh = shares — e.g. 2.2M sh = 2.2 million shares traded today so far.', h: 'The small number under REL. VOL / VOL. PACE.', d: '—' },
   mag_cols: { s: 'Vol. pace · Odds', col: true, m: 'Volume pace and the odds of one more square (MAG 7+ live).', h: "Pace = today's volume ÷ (20-day average × the share of a normal day done by now). Odds = the historical chance (12 months of MAG 7+ days) that it moves one more square, given its square and pace.", d: '—' },
   sp_arrows: { s: '↑ ↓ →', col: true, m: 'The 5 days before the signal, then | the signal day (bold).', h: '↑ closed higher · ↓ closed lower · → flat.', d: '—' },
   sp_status: { s: 'Working · Open · Stop hit · Target hit', col: true, m: 'What happened to the signal since.', h: 'Entry = signal close; target = close + 2× the 10-day range (Large) / ATR; stop = a close below the signal day\'s low.', d: 'Follow the plan: target, stop.' },
@@ -22932,9 +22933,9 @@ const LG_ITEMS = {
 // which symbols each page uses: line = the one-line key (symbols only), the drop-down shows every id listed
 const LG_PAGES = {
   tg: ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'chase', 'abcd', 'dbrk', 'star', 'tg_meter', 'spike', 'tg_chips', 'tg_bars'],
-  'scan-small': ['up_s', 'up_w', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'why_run', 'why_multi', 'why_hi', 'why_float', 'why_spk', 'why_ah', 'scan_cols'],
-  'scan-large': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'why_run', 'why_multi', 'why_hi', 'why_float', 'why_spk', 'why_ah', 'scan_cols'],
-  'scan-mag': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'mag_cols', 'scan_cols'],
+  'scan-small': ['up_s', 'up_w', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'why_run', 'why_multi', 'why_hi', 'why_float', 'why_spk', 'why_ah', 'scan_cols', 'sh_unit'],
+  'scan-large': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'why_run', 'why_multi', 'why_hi', 'why_float', 'why_spk', 'why_ah', 'scan_cols', 'sh_unit'],
+  'scan-mag': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'mag_cols', 'scan_cols', 'sh_unit'],
   'sp-penny': ['up_s', 'up_w', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'bell', 'added', 'sp_arrows', 'sp_status', 'sp_crt', 'sp_news', 'sp_vol'],
   'sp-large': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'bell', 'added', 'sp_arrows', 'sp_status', 'sp_crt', 'sp_news', 'sp_vol'],
   'sp-mag': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'bell', 'sp_arrows', 'sp_status', 'sp_news', 'sp_vol'],
