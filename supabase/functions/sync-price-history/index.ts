@@ -4,6 +4,7 @@ import { isUsTradingDay, etDateOfTimestamp } from "../_shared/market-days.ts";
 import { expectedSession } from "../_shared/sync-today.ts";
 import { guard } from '../_shared/guard.ts';
 import { sessionOHL, liveDayBar, writeLiveBar } from '../_shared/day-bar.ts';
+import { orderSyncQueue, type SyncState } from '../_shared/sync-queue.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -217,22 +218,30 @@ async function pagedColumn(supa: any, table: string, column: string, filter?: [s
   return out;
 }
 
-// STEP 286: pending symbols that are on scanner_watchlist go first, then everyone else; alphabetical inside each group.
-// With 4,600+ symbols draining 30 per 3 minutes, this makes the watch list finish in about an hour instead of hours.
+// STEP 286 + STEP 261: the cron path's order — watch-list pending first, then the symbol synced longest ago, "partial" symbols last (see sync-queue.ts).
 async function watchlistFirst(supa: any, tickers: string[]): Promise<string[]> {
   try {
-    const [watch, pending] = await Promise.all([
+    const [watch, status] = await Promise.all([
       pagedColumn(supa, 'scanner_watchlist', 'symbol'),
-      pagedColumn(supa, 'price_sync_status', 'symbol', ['last_status', 'pending']),
+      pagedStatus(supa),
     ]);
-    const watchSet = new Set(watch.map(s => String(s).toUpperCase())), pendingSet = new Set(pending);
-    const first = tickers.filter(t => pendingSet.has(t) && watchSet.has(t.toUpperCase())).sort();
-    const firstSet = new Set(first);
-    return [...first, ...tickers.filter(t => !firstSet.has(t)).sort()];
+    return orderSyncQueue(tickers, status, new Set(watch.map(s => String(s).toUpperCase())));
   } catch (e) {
     console.error('[watchlistFirst] fallback to alphabetical:', String(e).slice(0, 120));   // never block a sync over the ordering
     return tickers;
   }
+}
+
+async function pagedStatus(supa: any): Promise<Map<string, SyncState>> {
+  const PAGE = 1000; const out = new Map<string, SyncState>(); let from = 0;
+  while (true) {
+    const { data, error } = await supa.from('price_sync_status').select('symbol,last_status,last_synced_at').order('symbol').range(from, from + PAGE - 1);
+    if (error) throw new Error('price_sync_status read failed: ' + error.message);
+    (data || []).forEach((r: any) => { if (r.symbol) out.set(r.symbol, { last_status: r.last_status, last_synced_at: r.last_synced_at }); });
+    if (!data || data.length < PAGE) break;
+    from += PAGE; if (from > 100000) break;
+  }
+  return out;
 }
 
 Deno.serve(guard(async (req: Request) => {
@@ -362,9 +371,21 @@ Deno.serve(guard(async (req: Request) => {
         }
       }
 
-      let { error: insErr } = rows.length
-        ? await supa.from('price_history').upsert(rows, { onConflict: 'symbol,trading_date', ignoreDuplicates: false })
+      // STEP 261: a day before today is FINAL on Yahoo: its open / high / low / close / volume replace whatever an intraday write left
+      // (mover-scan stored the price as the close). The one exception is a past bar with NO open at all: that bar must not wipe a stored open,
+      // so it only moves the other values of an existing row.
+      const etTodayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+      const pastNoOpen = rows.filter(r => r.trading_date < etTodayStr && r.open == null);
+      const upsertRows = rows.filter(r => !pastNoOpen.includes(r));
+      let { error: insErr } = upsertRows.length
+        ? await supa.from('price_history').upsert(upsertRows, { onConflict: 'symbol,trading_date', ignoreDuplicates: false })
         : { error: null };
+      for (const bar of pastNoOpen.slice(-10)) {   // the last 10 sessions are enough; older bars were settled long ago
+        if (insErr) break;
+        const { error: keepErr } = await supa.from('price_history')
+          .update({ high: bar.high, low: bar.low, close: bar.close, volume: bar.volume }).eq('symbol', bar.symbol).eq('trading_date', bar.trading_date);
+        insErr = keepErr;
+      }
       if (!insErr && dailyOnlyRow) {
         // STEP 254: this bar has open = close (Yahoo's partial daily bar) and the 1-minute lookup failed, so there is NO real open.
         // A row that already exists keeps its stored open (only close / high / low / volume move); a missing row is left out until a real open exists.
@@ -385,6 +406,11 @@ Deno.serve(guard(async (req: Request) => {
         continue;
       }
 
+      if (!rows.length) {   // STEP 261: only today's bar existed and it had no real open yet (a brand-new listing): wait for the next try instead of crashing the whole batch
+        await supa.from('price_sync_status').upsert({ symbol, last_synced_at: new Date().toISOString(), last_status: 'partial', rows_loaded: 0, error_message: 'no_real_open_yet', fail_streak: 0 }, { onConflict: 'symbol' });
+        results.push({ symbol, status: 'partial', count: 0, missing: expectedSession() });
+        continue;
+      }
       const latest = rows[rows.length-1].trading_date;
       // earliest_date must stay the true oldest date; an incremental run only sees ~1 month.
       const earliest = statusRow?.earliest_date && statusRow.earliest_date < rows[0].trading_date
