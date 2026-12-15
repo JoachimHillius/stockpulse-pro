@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isUsTradingDay } from "../_shared/market-days.ts";
 import { guard, serverHeaders } from '../_shared/guard.ts';
+import { sessionOHL, liveDayBar, writeLiveBar } from '../_shared/day-bar.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -53,6 +54,7 @@ async function fetchLiveQuote(symbol: string): Promise<{row: any, error?: string
     if (!r.ok) return { row: null, error: `HTTP ${r.status}` };
     const data = await r.json();
     const meta = data?.chart?.result?.[0]?.meta;
+    const session = sessionOHL(data?.chart?.result?.[0]);   // STEP 254: real open / high / low from the regular-session 1m bars
     if (!meta) return { row: null, error: 'no_meta' };
     const pre = meta.preMarketPrice;
     const reg = meta.regularMarketPrice;
@@ -65,36 +67,16 @@ async function fetchLiveQuote(symbol: string): Promise<{row: any, error?: string
     const etNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
     const trading_date = etNow.toISOString().slice(0, 10);
     if (!isUsTradingDay(trading_date)) return { row: null, error: 'market_closed' };   // STEP 294: a holiday gets no daily row
-    const dayOpen = meta.regularMarketOpen != null ? Number(meta.regularMarketOpen) : price;
-    const dayHigh = meta.regularMarketDayHigh != null ? Number(meta.regularMarketDayHigh) : price;
-    const dayLow  = meta.regularMarketDayLow  != null ? Number(meta.regularMarketDayLow)  : price;
-    const dayVol  = meta.regularMarketVolume  != null ? Number(meta.regularMarketVolume)  : null;
-    return {
-      row: {
-        symbol, trading_date,
-        open: Number(dayOpen.toFixed(4)),
-        high: Number(dayHigh.toFixed(4)),
-        low:  Number(dayLow.toFixed(4)),
-        close: Number(price.toFixed(4)),
-        volume: dayVol,
-      },
-      used,
-    };
+    return { row: liveDayBar(symbol, trading_date, meta, session, price), used };
   } catch (e) {
     return { row: null, error: 'live_' + String(e).slice(0,40) };
   }
 }
 
-// Same update-then-insert logic as sync-price-history live mode.
+// Same write rules as sync-price-history live mode (shared): a missing open never becomes the price.
 async function writeTodayBar(supa: any, row: any, nowIso: string): Promise<string | null> {
-  const { data: upd, error: updErr } = await supa.from('price_history')
-    .update({ open: row.open, high: row.high, low: row.low, close: row.close, volume: row.volume, fetched_at: nowIso })
-    .eq('symbol', row.symbol).eq('trading_date', row.trading_date)
-    .select('id');
-  if (updErr) return 'update_' + updErr.message;
-  if (upd && upd.length) return null;
-  const { error: insErr } = await supa.from('price_history').insert(row);
-  return insErr ? 'insert_' + insErr.message : null;
+  const err = await writeLiveBar(supa, row, nowIso);
+  return err === 'no_open' ? null : err;   // no real open yet: left out, not a failure
 }
 
 async function loadUniverse(supa: any): Promise<string[]> {
