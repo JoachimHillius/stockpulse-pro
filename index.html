@@ -28,6 +28,10 @@ body.light-mode {
   --purple:#6d4fc2;--cyan:#0099cc;
 }
 body.light-mode .tape{background:var(--bg3);}
+body.light-mode .ac-sw.on{color:#0a6b3a;border-color:#0a6b3a;}
+body.light-mode .ac-save{color:#00607f;border-color:#00607f;}
+body.light-mode .ac-title,body.light-mode .ac-rearm{color:#8a5300;border-color:#8a5300;}
+body.light-mode .ac-del{color:#b71c1c;}
 body.light-mode .header{box-shadow:0 1px 8px rgba(0,0,0,0.08);}
 body.light-mode input[type=text],body.light-mode input[type=password],body.light-mode select{background:var(--bg3);color:var(--text);}
 body.light-mode .wl-row:hover{background:var(--bg3);}
@@ -211,28 +215,35 @@ td .wl-symbtns{display:block;line-height:1.1;text-align:left;margin:0 -4px;}   /
 #ac-modal{position:fixed;inset:0;z-index:10050;display:none;align-items:flex-start;justify-content:center;background:rgba(0,0,0,.6);padding:4vh 10px;overflow:auto;}
 .ac-card{background:var(--bg2);color:var(--text);border:1px solid var(--border2);border-radius:10px;padding:16px 18px;width:min(94vw,430px);box-shadow:0 8px 40px rgba(0,0,0,.7);font-size:12px;}
 .ac-head{display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:.5px;margin-bottom:8px;}
-.ac-x{background:none;border:none;color:var(--text3);font-size:15px;cursor:pointer;}
+.ac-x{background:none;border:none;color:var(--text2);font-size:15px;cursor:pointer;}
 .ac-sep{height:1px;background:var(--border);margin:10px 0;}
-.ac-sub{font-size:10px;font-weight:700;letter-spacing:1px;color:var(--text3);margin:6px 0 4px;}
+.ac-sub{font-size:10px;font-weight:700;letter-spacing:1px;color:var(--text2);margin:6px 0 4px;}
 .ac-f{display:flex;flex-direction:column;gap:3px;margin:7px 0;}
-.ac-f>span{font-size:10px;color:var(--text3);}
+.ac-f>span{font-size:10px;color:var(--text2);}
 .ac-f input[type=text],.ac-f input[type=number],.ac-f select{box-sizing:border-box;width:100%;background:var(--bg3);border:1px solid var(--border2);border-radius:4px;color:var(--text);padding:6px 8px;font-size:13px;font-family:inherit;}
+.ac-f input::placeholder{color:var(--text2);opacity:.85;}
 .ac-chk{display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;}
 .ac-f.ac-chk{flex-direction:row;}
 .ac-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:8px 0;}
-.ac-hint{font-size:10px;color:var(--text3);margin:3px 0;line-height:1.35;}
+.ac-hint{font-size:10px;color:var(--text2);margin:3px 0;line-height:1.35;}
 .ac-mag{display:grid;grid-template-columns:repeat(4,1fr);gap:3px 8px;font-size:11px;margin:2px 0 6px;}
-.ac-save{flex:1;padding:8px;background:rgba(0,212,255,.13);border:1px solid var(--cyan);border-radius:5px;color:var(--cyan);font-weight:700;font-size:12px;cursor:pointer;}
+.ac-save{flex:1;padding:8px;background:rgba(0,212,255,.13);border:1px solid var(--cyan);border-radius:5px;color:#8cecff;font-weight:700;font-size:12px;cursor:pointer;}
 .ac-cancel{padding:8px 14px;background:var(--bg3);border:1px solid var(--border);border-radius:5px;color:var(--text2);font-size:12px;cursor:pointer;}
 .ac-item{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--border);}
-.ac-item.off .ac-txt{opacity:.55;}
-.ac-txt{flex:1;min-width:0;font-size:11.5px;line-height:1.35;}
-.ac-txt i{font-style:normal;color:var(--text3);}
-.ac-to{font-size:10px;color:var(--text3);}
-.ac-sw{border:1px solid var(--border2);background:var(--bg3);color:var(--text3);border-radius:11px;padding:2px 9px;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;}
-.ac-sw.on{background:rgba(0,229,176,.16);border-color:var(--green);color:var(--green);}
-.ac-ed,.ac-del{background:none;border:none;color:var(--text3);cursor:pointer;font-size:13px;padding:0 3px;}
-.ac-del{color:#ff6b6b;}
+.ac-item.off .ac-txt b{color:var(--text2);}   /* an alarm that is off / has fired: grey, but still readable (no see-through text) */
+.ac-txt{flex:1;min-width:0;font-size:11.5px;line-height:1.35;cursor:pointer;}
+.ac-txt:hover b,.ac-txt:focus-visible b{text-decoration:underline;}
+.ac-fired{color:var(--text2);font-weight:700;white-space:nowrap;}
+.ac-rearm{background:rgba(255,176,32,.14);border:1px solid var(--amber);color:var(--amber);border-radius:11px;padding:2px 9px;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;}
+.ac-txt i{font-style:normal;color:var(--text2);}
+.ac-to{font-size:10px;color:var(--text2);}
+.ac-sw{border:1px solid var(--border2);background:var(--bg3);color:var(--text2);border-radius:11px;padding:2px 9px;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;}
+.ac-sw.on{background:rgba(0,229,176,.16);border-color:var(--green);color:#6ff5d2;}
+.ac-ed,.ac-del{background:none;border:none;color:var(--text2);cursor:pointer;font-size:13px;padding:0 3px;}
+.ac-ed{white-space:nowrap;}
+.ac-del{color:#ff9d9d;}
+#wl-alarm-strip .ac-item{flex-wrap:wrap;}   /* on a phone the switches drop under the text instead of squeezing it to nothing */
+#wl-alarm-strip .ac-txt{flex:1 1 150px;}
 .ac-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:4px;}
 .ac-title{color:var(--amber);font-size:12px;}
 .ac-new{background:var(--bg3);border:1px solid var(--border2);color:var(--text);border-radius:4px;padding:3px 10px;font-size:11px;cursor:pointer;}
@@ -10060,6 +10071,9 @@ function acOpen(sym, preset) {
   if (!acAdmin()) { showToast('Alarms', 'Alarms are for the owner account', 'info'); return; }
   AC.sym = _symOk(sym) || '';
   AC.form = { id: null, type: (preset && preset.type) || 1, v: preset || {} };
+  // STEP 258: a click on a ticker's 🔔 opens its alarm in EDIT mode (an active one first); only a ticker without any alarm starts a new one
+  const mine = !preset && AC.sym ? acRulesFor(AC.sym) : [], first = mine.find(r => r.active) || mine[0];
+  if (first) AC.form = acFormFor(first);
   let m = document.getElementById('ac-modal');
   if (!m) {
     m = document.createElement('div'); m.id = 'ac-modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'Alarms');
@@ -10125,20 +10139,36 @@ function acModalList() {   // this ticker's alarms, with On / Off, edit, delete
     : `<div class="ac-hint">${AC.sym ? 'No alarm on ' + acEsc(AC.sym) + ' yet.' : 'No alarms yet.'}</div>`;
 }
 const acSw = (cls, on, call, label, tip) => `<button type="button" class="ac-sw ${cls}${on ? ' on' : ''}" aria-pressed="${on}" onclick="${call}" title="${acEsc(tip)}">${label}</button>`;
+const acFiredAt = r => {   // "fired 4:18 AM" (New York time; with the date when it was not today) for a one-shot alarm that has gone off
+  if (r.active || r.repeat || !r.last_fired_at) return '';
+  const d = new Date(r.last_fired_at), tz = { timeZone: 'America/New_York' };
+  const today = d.toLocaleDateString('en-CA', tz) === new Date().toLocaleDateString('en-CA', tz);
+  return 'fired ' + (today ? '' : d.toLocaleDateString('en-US', { ...tz, month: 'numeric', day: 'numeric' }) + ' ') + d.toLocaleTimeString('en-US', { ...tz, hour: 'numeric', minute: '2-digit' });
+};
 function acRowHtml(r, wide) {
+  const fired = acFiredAt(r), open = wide ? `acOpenRule(${r.id})` : `acEdit(${r.id})`;
   const to = `<span class="ac-to">${r.to_telegram ? '✈ Telegram' : ''}${r.to_telegram && r.to_computer ? ' · ' : ''}${r.to_computer ? '🖥 Computer' : ''}${r.repeat ? ' · repeat' : ''}</span>`;
-  return `<div class="ac-item${r.active ? '' : ' off'}" data-acrule="${r.id}">
+  return `<div class="ac-item${r.active ? '' : ' off'}${fired ? ' fired' : ''}" data-acrule="${r.id}">
     ${acSw('act', r.active, `acPatch(${r.id},{active:${!r.active}})`, r.active ? 'On' : 'Off', r.active ? 'Switch this alarm off' : 'Switch this alarm on')}
-    <span class="ac-txt"><b>${acEsc(acRuleWho(r))}</b> <i>${acEsc(AC_TYPES[r.type])}</i> ${acEsc(acRuleText(r))}${r.note ? ' · ' + acEsc(r.note) : ''}${wide ? '' : '<br>'}${to}</span>
-    ${wide ? acSw('tg', r.to_telegram, `acPatch(${r.id},{to_telegram:${!r.to_telegram}})`, 'Telegram', 'Send to Telegram') + acSw('pc', r.to_computer, `acPatch(${r.id},{to_computer:${!r.to_computer}})`, 'Computer', 'Pop-up and sound on this computer') : ''}
-    ${wide ? '' : `<button type="button" class="ac-ed" onclick="acEdit(${r.id})" title="Edit">✎</button>`}
+    <span class="ac-txt" role="button" tabindex="0" onclick="${open}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();${open}}" title="Open this alarm"><b>${acEsc(acRuleWho(r))}</b> <i>${acEsc(AC_TYPES[r.type])}</i> ${acEsc(acRuleText(r))}${r.note ? ' · ' + acEsc(r.note) : ''}${fired ? ` <span class="ac-fired">${fired}</span>` : ''}${wide ? '' : '<br>'}${to}</span>
+    ${fired ? `<button type="button" class="ac-rearm" onclick="acRearm(${r.id})" title="Switch this alarm on again">↻ Re-arm</button>` : ''}
+    ${wide ? acSw('tg', r.to_telegram, `acPatch(${r.id},{to_telegram:${!r.to_telegram}})`, 'Telegram', 'Send to Telegram') + acSw('pc', r.to_computer, `acPatch(${r.id},{to_computer:${!r.to_computer}})`, 'Computer', 'Pop-up and sound on this computer') + acSw('rep', r.repeat, `acRepeat(${r.id})`, 'Repeat', 'Fire again after 15 minutes (a one-shot alarm switches itself off)') : ''}
+    <button type="button" class="ac-ed" onclick="${open}" title="Edit" aria-label="Edit this alarm">${wide ? '✎ Edit' : '✎'}</button>
     <button type="button" class="ac-del" onclick="acDelete(${r.id})" title="Delete this alarm" aria-label="Delete this alarm">✕</button></div>`;
+}
+function acFormFor(r) {   // every field of a saved alarm, for the form
+  const p = r.params || {};
+  return { id: r.id, type: r.type, repeatTouched: true, v: { symbols: r.symbols || undefined, level: p.level, direction: p.direction, pct: p.pct, window: p.window, dir: p.dir, mult: p.mult, shares: p.shares, to_telegram: r.to_telegram, to_computer: r.to_computer, repeat: r.repeat, note: r.note, say: r.say } };
 }
 function acEdit(id) {
   const r = AC.rules.find(x => x.id === id); if (!r) return;
-  const p = r.params || {};
-  AC.form = { id, type: r.type, v: { symbols: r.symbols || undefined, level: p.level, direction: p.direction, pct: p.pct, window: p.window, dir: p.dir, mult: p.mult, shares: p.shares, to_telegram: r.to_telegram, to_computer: r.to_computer, repeat: r.repeat, note: r.note, say: r.say } };
+  AC.form = acFormFor(r);
   acRenderModal();
+}
+function acOpenRule(id) {   // a click on an alarm in the Watchlist list: the pop-up lists that ticker's alarms and shows this one for editing
+  const r = AC.rules.find(x => x.id === id); if (!r) return;
+  acOpen(r.type !== 5 && r.symbols && r.symbols.length === 1 ? r.symbols[0] : '', { type: r.type });
+  acEdit(id);
 }
 function acBuild() {   // the form -> a row for alarm_rules, or an error text
   const f = AC.form, type = f.type, val = id => document.getElementById(id)?.value;
@@ -10168,7 +10198,8 @@ async function acSave() {
   const b = acBuild(); if (b.error) { showToast('Alarms', b.error, 'error'); return; }
   const supa = await getSupabaseAsync(); if (!supa) { showToast('Alarms', 'No database connection', 'error'); return; }
   acAskNotify(); acUnlock();
-  const f = AC.form;
+  const f = AC.form, was = f.id != null ? AC.rules.find(x => x.id === f.id) : null;
+  if (was && b.row.repeat && !was.repeat && !was.active && was.last_fired_at) b.row.active = true;   // Repeat on for an alarm that already fired: it is armed again as a repeating one
   const { error } = f.id != null ? await supa.from('alarm_rules').update(b.row).eq('id', f.id) : await supa.from('alarm_rules').insert(b.row);
   if (error) { showToast('Alarms', 'Not saved: ' + error.message, 'error'); return; }
   showToast(AC.sym || 'Alarms', f.id != null ? '🔔 Alarm changed' : '🔔 Alarm saved', 'info');
@@ -10180,6 +10211,11 @@ async function acPatch(id, patch) {
   const { error } = await supa.from('alarm_rules').update(patch).eq('id', id);
   if (error) { showToast('Alarms', 'Not changed: ' + error.message, 'error'); return; }
   await acLoad();
+}
+const acRearm = id => acPatch(id, { active: true });   // a one-shot alarm that has gone off: switch it on again
+function acRepeat(id) {   // the Repeat switch; turning it on for an alarm that already fired re-arms it as a repeating one, no question asked
+  const r = AC.rules.find(x => x.id === id); if (!r) return;
+  return acPatch(id, r.repeat ? { repeat: false } : (!r.active && r.last_fired_at ? { repeat: true, active: true } : { repeat: true }));
 }
 async function acDelete(id) {
   const supa = await getSupabaseAsync(); if (!supa) return;
