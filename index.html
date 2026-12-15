@@ -690,7 +690,10 @@ select option{background:var(--bg2);}
 /* Full chart toolbar: row 1 = symbol + swipeable time frames + ⚙ Tools + ✕ Close; everything else sits in the Tools panel. Phones, and phones turned sideways. */
 @media(max-width:599px),(max-width:950px) and (max-height:500px){
   #jc-full .jc-r1{flex-wrap:nowrap!important;padding:6px 8px!important;gap:6px!important;}
-  #jc-full .jc-r1>b{margin-right:0!important;flex:0 0 auto;font-size:14px!important;}
+  #jc-full .jc-r1>.jc-head{margin-right:0!important;flex:0 0 auto;}
+  #jc-full .jc-head>b{font-size:14px!important;}
+  #jc-full .jc-px-big{font-size:14px!important;}
+  #jc-full .jc-px-chg{font-size:10px!important;}
   #jc-full .jc-tfs{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
   #jc-full .jc-tfs::-webkit-scrollbar{display:none;}
   #jc-full .jc-tfs>*{flex:0 0 auto;white-space:nowrap;}
@@ -24693,7 +24696,7 @@ function jcFullRender() {
   const ov = document.getElementById('jc-full'); if (!ov) return;
   const intra = !!JC_INTRA[JC.tf];
   ov.innerHTML = `<div class="jc-r1" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--border2);">
-      <b style="font-size:16px;color:var(--cyan);letter-spacing:1px;margin-right:8px;">${JC.sym}</b>
+      <span class="jc-head" style="display:flex;flex-direction:column;line-height:1.2;margin-right:8px;"><b style="font-size:16px;color:var(--cyan);letter-spacing:1px;">${JC.sym}</b><span id="jc-px" data-sym="${JC.sym}" style="font-size:16px;min-height:19px;white-space:nowrap;"></span></span>
       <span class="jc-tfs">
       ${JC_TF.map(([t, l]) => `<button class="fbtn${JC.tf === t ? ' active' : ''}" onclick="jcSet('${t}')">${l}</button>`).join('')}
       <span style="width:10px"></span>
@@ -24764,7 +24767,7 @@ function jcFullRender() {
   { const tfs = ov.querySelector('.jc-tfs'), act = tfs && tfs.querySelector('.fbtn.active');   // phones: the swipeable time-frame row opens on the current one (on desktop nothing overflows, so this does nothing)
     if (tfs && act && tfs.scrollWidth > tfs.clientWidth + 1) tfs.scrollLeft = Math.max(0, act.getBoundingClientRect().left - tfs.getBoundingClientRect().left + tfs.scrollLeft - 24); }
   if (JC.full) { try { JC.full.remove(); } catch (_) {} JC.full = null; }
-  jcBarRefresh(); jcToolApply(); phPop(JC.sym);
+  jcBarRefresh(); jcToolApply(); phPop(JC.sym); jcPriceHead(JC.sym);
   jcDraw(document.getElementById('jc-full-box'), JC.sym, JC.tf, JC.yrs, true).then(c => { JC.full = c; jcToolApply(); if (c) { jcPboxSync(c); c.ch.timeScale().subscribeVisibleLogicalRangeChange(() => { if (JC.full === c) jcPboxSync(c); }); } });
 }
 function jcVisMax(H) {   // highest volume bar in view
@@ -24776,6 +24779,43 @@ function jcVisMax(H) {   // highest volume bar in view
 // 0 and 10 in the $ boxes; a candle above $10 runs off the top). $10 and up, and the MAG 7+ stocks, are Auto (null). "Last price" = price_live (else the last daily
 // close), read once per stock — not from the chart's own candles — so Day, Week, Month and the minute / hour frames all give the same answer.
 JC.lastPx = {};
+// Live price under the ticker name (full chart). Same source as the live candle: price_live (extended-hours price before 9:30 / after 4:00 with a label,
+// else the regular price, change vs the previous close). No live price: the last daily close, white, labelled "last close". It has its own 60 s refresh
+// and never reacts to the mouse (the O / H / L / C row below does that).
+const jcPxFmt = v => (v < 1 ? v.toFixed(4) : v.toFixed(2));
+async function jcPriceHeadInfo(sym) {
+  try {
+    const supa = await getSupabaseAsync();
+    const { data } = await supa.from('price_live').select('*').eq('symbol', sym).maybeSingle();
+    if (data && data.price != null && +data.price > 0) {
+      const fresh = Date.now() - new Date(data.updated_at).getTime() <= PRICE_LIVE_MAX_AGE_MS, today = String(data.quote_date || '').slice(0, 10) === jcEtToday();
+      if (fresh || today) {
+        const ext = ['PRE', 'POST', 'POSTPOST'].includes(data.market_state) && data.ext_price != null && +data.ext_price > 0;
+        const price = +(ext ? data.ext_price : data.price), base = ext && data.market_state !== 'PRE' ? +data.price : +data.prev_close;   // after-hours: vs the day's close; otherwise vs the previous close
+        let chg = (ext ? data.ext_change : data.change), pct = (ext ? data.ext_change_pct : data.change_pct);
+        chg = chg == null ? (base > 0 ? price - base : null) : +chg; pct = pct == null ? (base > 0 ? (price - base) / base * 100 : null) : +pct;
+        return { price, chg, pct, label: ext ? (data.market_state === 'PRE' ? 'pre-market' : 'after-hours') : '' };
+      }
+    }
+    const d = await jcDataBase(sym, 'D', 1), last = d.rows[d.rows.length - 1];
+    return last ? { price: +last.close, chg: null, pct: null, label: 'last close' } : null;
+  } catch (_) { return null; }
+}
+async function jcPriceHead(sym) {
+  clearInterval(JC.pxTimer);
+  const paint = async () => {
+    const el = document.getElementById('jc-px'); if (!el || el.dataset.sym !== sym || JC.sym !== sym) { clearInterval(JC.pxTimer); return; }
+    const info = await jcPriceHeadInfo(sym), now = document.getElementById('jc-px'); if (!now || now.dataset.sym !== sym) return;
+    if (!info) { now.innerHTML = ''; return; }
+    const light = document.body.classList.contains('light-mode'), up = info.pct != null && info.pct > 0, down = info.pct != null && info.pct < 0;
+    const color = up ? (light ? '#16a34a' : '#22c55e') : down ? (light ? '#dc2626' : '#ef4444') : (light ? '#111827' : '#ffffff');   // unchanged / no change known: bright white (dark ink on the light theme)
+    const sign = up ? '+' : down ? '-' : '', chg = info.chg == null || info.pct == null ? '' : ` <span class="jc-px-chg" style="font-size:11px;font-weight:600;">${sign}$${(info.price < 1 ? Math.abs(info.chg).toFixed(4) : Math.abs(info.chg).toFixed(2))} (${sign}${Math.abs(info.pct).toFixed(2)}%)</span>`;
+    now.style.color = color; now.dataset.dir = up ? 'up' : down ? 'down' : 'flat';
+    now.innerHTML = `<b class="jc-px-big" style="font-size:16px;">$${jcPxFmt(info.price)}</b>${chg}${info.label ? ` <span class="jc-px-lbl" style="font-size:10px;font-weight:600;opacity:.85;">${info.label}</span>` : ''}`;
+  };
+  await paint();
+  JC.pxTimer = setInterval(() => { if (!document.hidden) paint(); }, 60e3);
+}
 async function jcLastPx(sym) {
   const c = JC.lastPx[sym]; if (c && Date.now() - c.at < 60e3) return c.v;
   let v = null;
@@ -24853,7 +24893,7 @@ function jcZoom(f) {
   ts.setVisibleLogicalRange({ from: mid - half, to: mid + half });
 }
 function jcCloseFull() {
-  jcToolsClose();
+  jcToolsClose(); clearInterval(JC.pxTimer);
   JC.tool = null; JC.pz = 1; JC.vmax = 0; JC.pbox = null; JC.pman = false;
   if (JC.full) { try { JC.full.remove(); } catch (_) {} JC.full = null; }
   const ov = document.getElementById('jc-full'); if (ov) { ov.style.display = 'none'; ov.innerHTML = ''; }
