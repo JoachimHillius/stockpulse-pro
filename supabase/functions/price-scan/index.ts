@@ -57,12 +57,13 @@ async function pagedSymbols(supa: any, table: string): Promise<string[]> {
   return out;
 }
 
-async function loadUniverse(supa: any): Promise<string[]> {
+async function loadUniverse(supa: any): Promise<{ all: string[]; watch: Set<string> }> {
   const all = new Set<string>(BUILT_IN_WATCHLIST);
+  const watch = new Set<string>(BUILT_IN_WATCHLIST);   // STEP 257: the Watchlist page = the built-in list + user_watchlist (priced right after the movers' lists)
   for (const table of ['user_watchlist', 'rsi_universe']) {
     for (const raw of await pagedSymbols(supa, table)) {
       const sym = String(raw ?? '').trim().toUpperCase();
-      if (SYMBOL_RE.test(sym)) all.add(sym);
+      if (SYMBOL_RE.test(sym)) { all.add(sym); if (table === 'user_watchlist') watch.add(sym); }
     }
   }
   // STEP 179: scanned whatever the watchlist says — the MAG 7+ stocks, the index / sector ETFs their alerts use,
@@ -78,7 +79,7 @@ async function loadUniverse(supa: any): Promise<string[]> {
       if (SYMBOL_RE.test(sym)) all.add(sym);
     }
   }
-  return [...all].sort();
+  return { all: [...all].sort(), watch };
 }
 
 const num = (value: unknown, decimals = 4): number | null => {
@@ -121,7 +122,7 @@ Deno.serve(guard(async (req: Request) => {
     if (!body.force && !insideWindow()) return json({ ran: false, skipped: 'outside window' });
 
     const supa = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-    const symbols = await loadUniverse(supa);
+    const { all: symbols, watch } = await loadUniverse(supa);
 
     // One handshake per run; a 401 triggers a (serialised) re-handshake, at most MAX_REHANDSHAKES times.
     let session: YahooSession | null = await yahooSession(FETCH_TIMEOUT_MS);
@@ -133,52 +134,73 @@ Deno.serve(guard(async (req: Request) => {
       await refresh;
     };
 
-    const batches: string[][] = [];
-    for (let i = 0; i < symbols.length; i += BATCH_SIZE) batches.push(symbols.slice(i, i + BATCH_SIZE));
+    // STEP 257: the quotes are fetched and WRITTEN in three groups, so the stocks that matter appear first (at 4:00 AM the whole list used to be written only at the end, ~4:10):
+    //   1 = yesterday's after-hours movers + the runner / phase / fast lists (price_priority_symbols), 2 = the Watchlist page, 3 = everyone else.
+    let priority: string[] = [];
+    try {
+      const { data, error } = await supa.rpc('price_priority_symbols');
+      if (error) console.error('[price-scan] priority list:', error.message);   // without it the scan simply runs in the old order
+      else priority = (data || []).map((r: any) => String(r.symbol));
+    } catch (e) { console.error('[price-scan] priority list failed:', String(e).slice(0, 80)); }
+    const inUniverse = new Set(symbols), g1 = priority.filter(sym => inUniverse.has(sym)), seen = new Set(g1);
+    const g2 = symbols.filter(sym => watch.has(sym) && !seen.has(sym)); g2.forEach(sym => seen.add(sym));
+    const g3 = symbols.filter(sym => !seen.has(sym));
 
     const nowIso = new Date().toISOString();
-    const rows: any[] = [];
+    let written = 0;
     const statuses: Record<string, number> = {};
-    let requests = 0; let cursor = 0;
+    let requests = 0;
 
-    const worker = async () => {
-      while (cursor < batches.length) {
-        const batch = batches[cursor++];
-        const yahooToOurs = new Map(batch.map(s => [s.replace('.', '-'), s]));
-        for (let attempt = 0; attempt <= MAX_REHANDSHAKES; attempt++) {
-          const used = session!;
-          requests++;
-          try {
-            const url = `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent([...yahooToOurs.keys()].join(','))}&fields=${QUOTE_FIELDS}&crumb=${encodeURIComponent(used.crumb)}`;
-            const res = await fetch(url, { headers: { 'User-Agent': YAHOO_UA, Cookie: used.cookie }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-            statuses[res.status] = (statuses[res.status] || 0) + 1;
-            if (res.status === 401 && rehandshakes < MAX_REHANDSHAKES) { try { await res.body?.cancel(); } catch (_) { /* ignore */ } await rehandshake(used); continue; }
-            if (!res.ok) { try { await res.body?.cancel(); } catch (_) { /* ignore */ } console.error('[price-scan] batch HTTP', res.status); break; }
-            const result = (await res.json())?.quoteResponse?.result || [];
-            for (const q of result) {
-              const symbol = yahooToOurs.get(String(q.symbol));
-              const row = symbol ? quoteToRow(q, symbol, nowIso) : null;
-              if (row) rows.push(row);
+    const fetchGroup = async (list: string[]): Promise<any[]> => {
+      const rows: any[] = [];
+      const batches: string[][] = [];
+      for (let i = 0; i < list.length; i += BATCH_SIZE) batches.push(list.slice(i, i + BATCH_SIZE));
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < batches.length) {
+          const batch = batches[cursor++];
+          const yahooToOurs = new Map(batch.map(s => [s.replace('.', '-'), s]));
+          for (let attempt = 0; attempt <= MAX_REHANDSHAKES; attempt++) {
+            const used = session!;
+            requests++;
+            try {
+              const url = `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent([...yahooToOurs.keys()].join(','))}&fields=${QUOTE_FIELDS}&crumb=${encodeURIComponent(used.crumb)}`;
+              const res = await fetch(url, { headers: { 'User-Agent': YAHOO_UA, Cookie: used.cookie }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+              statuses[res.status] = (statuses[res.status] || 0) + 1;
+              if (res.status === 401 && rehandshakes < MAX_REHANDSHAKES) { try { await res.body?.cancel(); } catch (_) { /* ignore */ } await rehandshake(used); continue; }
+              if (!res.ok) { try { await res.body?.cancel(); } catch (_) { /* ignore */ } console.error('[price-scan] batch HTTP', res.status); break; }
+              const result = (await res.json())?.quoteResponse?.result || [];
+              for (const q of result) {
+                const symbol = yahooToOurs.get(String(q.symbol));
+                const row = symbol ? quoteToRow(q, symbol, nowIso) : null;
+                if (row) rows.push(row);
+              }
+              break;
+            } catch (e) {
+              statuses['exc'] = (statuses['exc'] || 0) + 1;
+              console.error('[price-scan] batch failed:', String(e).slice(0, 80));
+              break;
             }
-            break;
-          } catch (e) {
-            statuses['exc'] = (statuses['exc'] || 0) + 1;
-            console.error('[price-scan] batch failed:', String(e).slice(0, 80));
-            break;
           }
         }
-      }
+      };
+      await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+      return rows;
     };
-    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 
-    // Symbols Yahoo didn't return (or returned without a price) are simply not written, so their previous row stays.
-    for (let i = 0; i < rows.length; i += 500) {
-      const { error } = await supa.from('price_live').upsert(rows.slice(i, i + 500), { onConflict: 'symbol' });
-      if (error) throw new Error('price_live upsert failed: ' + error.message);
+    for (const group of [g1, g2, g3]) {
+      if (!group.length) continue;
+      const rows = await fetchGroup(group);
+      // Symbols Yahoo didn't return (or returned without a price) are simply not written, so their previous row stays.
+      for (let i = 0; i < rows.length; i += 500) {
+        const { error } = await supa.from('price_live').upsert(rows.slice(i, i + 500), { onConflict: 'symbol' });
+        if (error) throw new Error('price_live upsert failed: ' + error.message);
+      }
+      written += rows.length;
     }
     const ms = Date.now() - startedAt;
-    console.log(`[price-scan] symbols=${symbols.length} ok=${rows.length} missing=${symbols.length - rows.length} requests=${requests} statuses=${JSON.stringify(statuses)} rehandshakes=${rehandshakes} ms=${ms}`);
-    return json({ ran: true, symbols: symbols.length, ok: rows.length, missing: symbols.length - rows.length, requests, statuses, rehandshakes, ms });
+    console.log(`[price-scan] symbols=${symbols.length} first=${g1.length}+${g2.length} ok=${written} missing=${symbols.length - written} requests=${requests} statuses=${JSON.stringify(statuses)} rehandshakes=${rehandshakes} ms=${ms}`);
+    return json({ ran: true, symbols: symbols.length, ok: written, missing: symbols.length - written, requests, statuses, rehandshakes, ms });
   } catch (e) {
     console.error('[price-scan]', String(e).slice(0, 200));
     return json({ error: String(e) }, 500);

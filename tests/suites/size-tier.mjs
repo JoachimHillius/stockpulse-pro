@@ -191,7 +191,7 @@ for (const [type, name] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (co
   ok(v.chips.LAES === 'In both lists: $730M market cap, under $10' && v.chips.TINY === '', `${tag} BOTH chip next to a stock in both lists, with the reason; none on a small-only stock`);
   ok(!/Price \$/.test(v.bar) && /Change/.test(v.bar) && /\$ traded/.test(v.bar) && !/Reset/.test(v.bar), `${tag} the Price boxes are gone, % change and $ traded stay (an old saved price range is ignored)`);
   const sent = calls.find((c) => c.n === 'jr_live_scan').body;
-  ok(!('p_min_px' in sent) && !('p_max_px' in sent) && sent.p_chg === 5 && sent.p_min_dollars === 500000, `${tag} the page no longer sends a price band; it still sends % change and $ traded`);
+  ok(!('p_min_px' in sent) && !('p_max_px' in sent) && sent.p_chg === 5 && sent.p_min_dollars === 0 && sent.p_min_shares === 1000000, `${tag} the page no longer sends a price band; it sends % change, $ traded (Off) and 1M shares (STEP 257 defaults)`);
   await page.evaluate(() => jrEodScan('large', 'live'));
   await page.waitForSelector('#jr-eod .jr-both');
   v = await look();
