@@ -21619,19 +21619,20 @@ function jrNextTD() {   // before 9:30 AM on a weekday → today; else the next 
   return d.toLocaleDateString('en-CA');
 }
 // Live-scan filters (STEP 94) — per tab (STEP 101): Small stocks · Large caps; kept on this computer
-const JR_LIVEF0 = { mode: 'up', chg: 5, dol: 500000 };   // what is small / large is decided by the size rule in the database (sp_size_tier), not by a price band
+const JR_LIVEF0 = { mode: 'up', chg: 5, dol: 0, sh: 1000000 };   // STEP 257: Small stocks filter on SHARES traded today (1M), the $ traded filter starts Off   // what is small / large is decided by the size rule in the database (sp_size_tier), not by a price band
 const JR_LIVEF0_L = { mode: 'both', chg: 2, dol: 5000000 };
 const jrLfKey = tab => tab === 'large' ? 'sp_live_filters_large' : 'sp_live_filters';
 const jrLf0 = tab => tab === 'large' ? JR_LIVEF0_L : JR_LIVEF0;
 function jrLiveF(tab) {
   tab = tab || (JR.eod && JR.eod.tab) || 'small'; let f = null; try { f = JSON.parse(localStorage.getItem(jrLfKey(tab)) || 'null'); } catch (_) { /**/ }
   const F0 = jrLf0(tab), saved = f || {};
+  if (tab !== 'large' && f && !('sh' in f) && f.dol === 500000) delete saved.dol;   // STEP 257: a filter saved before the Shares row had the old $500K default — it follows the new default (Off)
   return Object.fromEntries(Object.keys(F0).map(k => [k, saved[k] ?? F0[k]]));   // an old saved price min / max is ignored
 }
 function jrLiveFSet(key, val) {
   const tab = JR.eod.tab, f = jrLiveF(tab), F0 = jrLf0(tab);
   if (key === 'chg') { const n = parseFloat(val); f[key] = isFinite(n) && n >= 0 ? n : F0[key]; }
-  else if (key === 'dol') f.dol = Number(val) || 0; else if (key === 'mode') f.mode = val; else if (key === 'reset') Object.assign(f, F0);
+  else if (key === 'dol' || key === 'sh') f[key] = Number(val) || 0; else if (key === 'mode') f.mode = val; else if (key === 'reset') Object.assign(f, F0);
   try { localStorage.setItem(jrLfKey(tab), JSON.stringify(f)); } catch (_) { /**/ }
   jrEodScan(null, null, true);
 }
@@ -21643,7 +21644,8 @@ function jrLiveFBar() {
     <span><b>Change</b> ${seg([['up', 'Up', 'Up at least the % on the right'], ['down', 'Down', 'Down at least the %'], ['both', 'Both ±', 'Up or down at least the %'], ['any', 'Any', 'No % limit — every measured stock']], f.mode, 'mode')}
       ${f.mode === 'any' ? '' : inp('chg', 50, 'Minimum move in %') + '%'}</span>
     <span><b>$ traded</b> ${seg(L ? [[0, 'Off'], [1000000, '$1M'], [5000000, '$5M'], [25000000, '$25M']] : [[0, 'Off'], [200000, '$200K'], [500000, '$500K'], [1000000, '$1M']], f.dol, 'dol')}</span>
-    ${dflt ? '' : `<button class="jr-btn sm" onclick="jrLiveFSet('reset')" title="${L ? 'Back to ±2% · $5M' : 'Back to Up 5% · $500K'}">Reset</button>`}
+    ${L ? '' : `<span title="Shares traded today, pre-market and after-hours included (the same number as REL. VOL 'x sh')"><b>Shares</b> ${seg([[0, 'Off'], [500000, '500K'], [1000000, '1M'], [5000000, '5M']], f.sh, 'sh')}</span>`}
+    ${dflt ? '' : `<button class="jr-btn sm" onclick="jrLiveFSet('reset')" title="${L ? 'Back to ±2% · $5M' : 'Back to Up 5% · 1M shares'}">Reset</button>`}
   </div>`;
 }
 // 🔎 Scan window (STEP 101): 3 tabs — Small stocks · Large caps · MAG 7+ — each 🌅 Live or Last close. Live small / large = the size rule (sp_size_tier);
@@ -21743,11 +21745,16 @@ function jrEodWire(m) {
 }
 // STEP 165: a Live scan older than this is rerun (on open / switch / reload / pop-out), and an open window reruns it on its own at this pace
 const JR_LIVE_MAX_AGE = 15 * 60000;
+// STEP 257: an open Live window rescans by itself every 60 seconds (before: every 15 minutes). A quiet refresh: no "Scanning…" dimming, nothing saved to the scan history
+// (a manual ↻ Rescan still saves), the folds, filters, selection and scroll position stay, and it waits while a box or the ticker field is being typed in.
+// One timer for the whole page (this line runs once at load); it does nothing when the window is closed or shrunk, in Last close mode, for a picked date, or while the page is hidden.
+const JR_LIVE_AUTO_MS = 60000;
 setInterval(() => {
   const E = JR.eod;
-  if (!E || !document.getElementById('jr-eod') || E.date || E.mode[E.tab] !== 'live' || (!POP.is && jrEodS().min)) return;   // closed, a picked date, Last close, or shrunk (un-shrinking rescans a stale one)
-  jrEodScan(null, null, true);
-}, JR_LIVE_MAX_AGE);
+  if (document.hidden || !E || !document.getElementById('jr-eod') || E.date || E.mode[E.tab] !== 'live' || (!POP.is && jrEodS().min) || E.autoBusy) return;   // a hidden tab / minimised pop-out does not refresh   // closed, a picked date, Last close, shrunk (un-shrinking rescans a stale one), or a refresh still running
+  const a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#jr-eod')) return;
+  jrEodScan(null, null, true, true);
+}, JR_LIVE_AUTO_MS);
 function jrEodState() {   // 4 AM – 4 PM on a weekday starts on 🌅 Live, otherwise on the last close; the tab is the one used last
   if (JR.eod) return JR.eod;
   const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })), mn = et.getHours() * 60 + et.getMinutes();
@@ -21763,7 +21770,7 @@ function jrEodAutoOpen() {
 }
 // On a phone the window fills the screen, so one that opened by itself must not cover the next page (the shrunk bar stays).
 function jrEodAutoLeave() { const m = document.getElementById('jr-eod'); if (m && m.dataset.auto && jrEodPhone() && !jrEodS().min) m.remove(); }
-async function jrEodScan(tab, mode, run) {
+async function jrEodScan(tab, mode, run, auto) {
   if (!POP.is && popScanOpen()) { if (popOpen('scan')) return; }   // the pop-out is open: focus it instead of opening a second copy
   jrCss();   // the pop-out never visits the Journal page, so it would have no table or button styles
   const E = jrEodState();
@@ -21800,6 +21807,17 @@ async function jrEodScan(tab, mode, run) {
       showToast('Scan', 'Saved scans not loaded: ' + e.message, 'error');
       if (!E.data[key]) E.data[key] = { at: 0, rows: [], err: e.message };
     }
+  }
+  if (run && auto) {   // STEP 257: the quiet 60-second refresh
+    E.autoBusy = true;
+    try {
+      const res = await jrEodRun(k, t, null);
+      if (E.kind === k && E.mode[t] === 'live' && !E.date) show({ at: Date.now(), rows: res.rows, d: res.d, auto: true });   // only if the window is still on the same list
+      if (t !== 'mag') jrEodSpPxEnsure(false);
+    } catch (e) { console.warn('[scan] auto refresh failed:', e.message); }   // the list on screen stays as it was
+    finally { E.autoBusy = false; }
+    jrEodRender();
+    return;
   }
   if (run) {
     busy('Scanning…');
@@ -21838,10 +21856,11 @@ async function jrEodSaved(kind, date) {
 // One scan run. pastDate (close mode only) rebuilds that day from price history.
 // Live lists everything that passes the filters (a 20-row cap once hid a +147% day); this is only a safety stop.
 const JR_LIVE_N = 500;
+const jrEodClock = at => new Date(at).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', hour: 'numeric', minute: '2-digit', second: '2-digit' });   // h:mm:ss, New York time
 async function jrEodRun(k, tab, pastDate) {
   const supa = await getSupabaseAsync(), F = jrLiveF(tab), when = pastDate ? { p_d: pastDate } : {};
   const live = k === 'live' || k === 'llive' || k === 'mlive';
-  const q = k === 'live' ? supa.rpc('jr_live_scan', { p_n: JR_LIVE_N, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
+  const q = k === 'live' ? supa.rpc('jr_live_scan', { p_n: JR_LIVE_N, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol, p_min_shares: F.sh })
     : k === 'llive' ? supa.rpc('jr_big_live_scan', { p_list: 'large', p_n: JR_LIVE_N, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
     : k === 'mlive' ? supa.rpc('jr_big_live_scan', { p_list: 'mag', p_n: 20 })
     : k === 'mclose' ? supa.rpc('jr_eod_scan', { p_kind: 'large', p_n: JR_MAG.length, p_syms: JR_MAG, ...when })
@@ -22196,7 +22215,7 @@ function jrEodRender() {
     <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${[['small', 'Small stocks', E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20'], ['large', 'Large caps', E.mode.large === 'live' ? '$10+ and $100M+' : '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks']].map(([t, l, sub]) =>
       `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
     <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + (D.d && D.d !== jrToday() ? ' · ' + jrShowMD(D.d) : '') : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(live ? D.d || jrToday() : D.d || rows.find(r => r.d)?.d ? jrDayAfter(D.d || rows.find(r => r.d).d) : next)}
-      <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') : ''}</span></h3>
+      <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') + (live && !D.none ? ` · <span id="jr-eod-upd" title="Refreshes by itself every 60 seconds while this window is open">updated ${jrEodClock(D.at)}</span>` : '') : ''}</span></h3>
     ${D.rebuilt ? `<div id="jr-eod-rebuilt" style="font-size:11px;color:var(--amber);margin-bottom:4px;">Rebuilt from price history — after-hours, float rotation and phase line not available.</div>` : ''}
     <div style="font-size:11.5px;color:var(--text2);margin-bottom:8px;">${mag
       ? 'All 14 MAG 7+ stocks, ordered by today\'s change, highest first: the same <b>strength meter</b> as on Telegram (from 9:30 — 1 square = each stock\'s own step, 5 = one of its top-5% days), <b>volume pace</b> vs the 20-day average, and the odds of one more square.'

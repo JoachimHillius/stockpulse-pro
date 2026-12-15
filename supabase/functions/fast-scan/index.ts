@@ -79,8 +79,10 @@ async function nasdaqExt(sym: string, type: 'pre' | 'post'): Promise<number | nu
 }
 
 // Today's running volume: regular session from Yahoo, pre-market / after-hours from Nasdaq; previous day's full volume from price_history.
-async function volAccum(supa: any, symsIn: string[]): Promise<Record<string, any>> {
-  const syms = [...new Set(symsIn)].slice(0, 60);
+// STEP 257: the movers run asks for more symbols at once and measures them with more parallel requests (same run time as 60 symbols at 6); other callers keep 60 / 6.
+const MOVERS_PER_RUN = 80, MOVERS_PARALLEL = 8;
+async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6): Promise<Record<string, any>> {
+  const syms = [...new Set(symsIn)].slice(0, cap);
   if (!syms.length) return {};
   const today = etParts().date;
   const { data: prevRows } = await supa.from('price_history').select('symbol,trading_date,volume').in('symbol', syms).lt('trading_date', today)
@@ -89,7 +91,7 @@ async function volAccum(supa: any, symsIn: string[]): Promise<Record<string, any
   for (const r of prevRows || []) if (!prev[r.symbol]) prev[r.symbol] = r;
   const out: Record<string, any> = {};
   let i = 0;
-  await Promise.all(Array.from({ length: 6 }, async () => { while (i < syms.length) { const s = syms[i++];
+  await Promise.all(Array.from({ length: parallel }, async () => { while (i < syms.length) { const s = syms[i++];
     try {
       const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s.replace('.', '-'))}?range=1d&interval=1m&includePrePost=true`,
         { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) });
@@ -200,11 +202,11 @@ Deno.serve(guard(async (req: Request) => {
       return Response.json(await volAccum(supa, syms));
     }
 
-    if (body.mode === 'movers') {   // STEP 94: today's volume for the biggest movers (up / down 5%+, $0.10–$100) — feeds the 🌅 Live scan
-      const { data: mv, error: mvErr } = await supa.rpc('vol_movers_list', { p_n: 60 });
+    if (body.mode === 'movers') {   // STEP 94: today's volume for the biggest movers (up / down 5%+, $0.025–$100; the 10%+ ones are re-measured every run) — feeds the 🌅 Live scan
+      const { data: mv, error: mvErr } = await supa.rpc('vol_movers_list', { p_n: MOVERS_PER_RUN });
       if (mvErr) throw new Error(mvErr.message);
       const ms = (mv || []).map((r: any) => r.symbol);
-      const got = ms.length ? await volAccum(supa, ms) : {};
+      const got = ms.length ? await volAccum(supa, ms, MOVERS_PER_RUN, MOVERS_PARALLEL) : {};
       // no trades reported (often OTC / foreign) → a 0 reading for today, so the next run moves on to other movers
       const none = ms.filter((s: string) => !got[s]);
       if (none.length) {
@@ -213,6 +215,9 @@ Deno.serve(guard(async (req: Request) => {
         const h = new Set((have || []).map((r: any) => r.symbol));
         const zero = none.filter((s: string) => !h.has(s)).map((s: string) => ({ symbol: s, d: today, pre_vol: 0, reg_vol: 0, post_vol: 0, today_vol: 0, prev_vol: null, prev_date: null, updated_at: new Date().toISOString() }));
         if (zero.length) await supa.from('vol_accum').upsert(zero, { onConflict: 'symbol' });
+        // STEP 257: a stock that already has a reading today but reported nothing this time is marked as tried now (values untouched), otherwise a 10%+ mover without trades
+        // would be picked again by every run and take a slot from the others
+        if (h.size) await supa.from('vol_accum').update({ updated_at: new Date().toISOString() }).in('symbol', [...h]).eq('d', today);
       }
       return Response.json({ asked: ms.length, measured: Object.keys(got).length, none: none.length });
     }

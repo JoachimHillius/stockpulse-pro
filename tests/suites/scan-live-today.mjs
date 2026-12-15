@@ -82,19 +82,19 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   snaps.length = 0; await page.evaluate(() => { JR.eod.data = {}; JR.eod.date = ''; }); saved('live', TODAY, 'AGE16', ago(16)); n = calls.length;
   await go('small', 'live'); v = await view(page);
   ok(calls.length === n + 1 && v.rows[0] === 'FRESH' && snaps.length === 2, `${tag}: saved 16 minutes ago → scans once and saves (${calls.length - n} scan, ${v.rows})`);
-  // the open window rescans on its own every 15 minutes (the page clock is moved 16 minutes on)
-  const iv = await page.evaluate(() => window.__ivs.filter(x => x.t === 900000).length);
-  ok(iv === 1, `${tag}: one 15-minute timer (${iv})`);
-  n = calls.length; await page.evaluate(() => window.__ivs.find(x => x.t === 900000).f()); await page.waitForTimeout(600);
-  ok(calls.length === n + 1 && calls.at(-1).name === 'jr_live_scan', `${tag}: open window → the 15-minute timer rescans Live (${calls.length - n})`);
+  // STEP 257: the open window rescans on its own every 60 seconds (before: 15 minutes); a scan this old is still rerun on opening after 15 minutes
+  const iv = await page.evaluate(() => window.__ivs.filter(x => x.t === 60000 && String(x.f).includes('jrEodScan')).length);
+  ok(iv === 1, `${tag}: one 60-second refresh timer (STEP 257) (${iv})`);
+  n = calls.length; await page.evaluate(() => window.__ivs.find(x => x.t === 60000 && String(x.f).includes('jrEodScan')).f()); await page.waitForTimeout(600);
+  ok(calls.length === n + 1 && calls.at(-1).name === 'jr_live_scan', `${tag}: open window → the 60-second timer rescans Live (${calls.length - n})`);
   await page.evaluate(() => { const real = Date.now; Date.now = () => real() + 16 * 60000; });
   // (a fresh scan was just saved, so with the clock 16 minutes on, opening again counts it as old)
   n = calls.length; await go('small', 'live');
   ok(calls.length === n + 1, `${tag}: 16 minutes later, switching back → scans once (${calls.length - n})`);
   // Last close: the timer and reopening leave it alone
-  await go('small', 'close'); n = calls.length; await page.evaluate(() => window.__ivs.find(x => x.t === 900000).f()); await page.waitForTimeout(500);
+  await go('small', 'close'); n = calls.length; await page.evaluate(() => window.__ivs.find(x => x.t === 60000 && String(x.f).includes('jrEodScan')).f()); await page.waitForTimeout(500);
   ok(calls.length === n, `${tag}: Last close → the timer does not scan`);
-  await go('small', 'live'); await page.evaluate(() => jrEodClose()); n = calls.length; await page.evaluate(() => window.__ivs.find(x => x.t === 900000).f()); await page.waitForTimeout(500);
+  await go('small', 'live'); await page.evaluate(() => jrEodClose()); n = calls.length; await page.evaluate(() => window.__ivs.find(x => x.t === 60000 && String(x.f).includes('jrEodScan')).f()); await page.waitForTimeout(500);
   ok(calls.length === n, `${tag}: window closed → the timer does not scan`);
 
   // 6. the pop-out with an old live scan scans once
