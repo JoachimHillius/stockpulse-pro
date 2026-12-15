@@ -21660,12 +21660,13 @@ function jrNextTD() {   // before 9:30 AM on a weekday → today; else the next 
 // Live-scan filters (STEP 94) — per tab (STEP 101): Small stocks · Large caps; kept on this computer
 const JR_LIVEF0 = { mode: 'up', chg: 5, dol: 0, sh: 1000000 };   // STEP 257: Small stocks filter on SHARES traded today (1M), the $ traded filter starts Off   // what is small / large is decided by the size rule in the database (sp_size_tier), not by a price band
 const JR_LIVEF0_L = { mode: 'both', chg: 2, dol: 5000000 };
-const jrLfKey = tab => tab === 'large' ? 'sp_live_filters_large' : 'sp_live_filters';
-const jrLf0 = tab => tab === 'large' ? JR_LIVEF0_L : JR_LIVEF0;
+const JR_LIVEF0_E = { mode: 'both', chg: 2, dol: 1000000 };   // STEP 270: ETFs — the pricing rule already needs $1M a day, so $1M is the starting $ filter
+const jrLfKey = tab => tab === 'large' ? 'sp_live_filters_large' : tab === 'etf' ? 'sp_live_filters_etf' : 'sp_live_filters';
+const jrLf0 = tab => tab === 'large' ? JR_LIVEF0_L : tab === 'etf' ? JR_LIVEF0_E : JR_LIVEF0;
 function jrLiveF(tab) {
   tab = tab || (JR.eod && JR.eod.tab) || 'small'; let f = null; try { f = JSON.parse(localStorage.getItem(jrLfKey(tab)) || 'null'); } catch (_) { /**/ }
   const F0 = jrLf0(tab), saved = f || {};
-  if (tab !== 'large' && f && !('sh' in f) && f.dol === 500000) delete saved.dol;   // STEP 257: a filter saved before the Shares row had the old $500K default — it follows the new default (Off)
+  if (tab === 'small' && f && !('sh' in f) && f.dol === 500000) delete saved.dol;   // STEP 257: a filter saved before the Shares row had the old $500K default — it follows the new default (Off)
   return Object.fromEntries(Object.keys(F0).map(k => [k, saved[k] ?? F0[k]]));   // an old saved price min / max is ignored
 }
 function jrLiveFSet(key, val) {
@@ -21678,13 +21679,13 @@ function jrLiveFSet(key, val) {
 function jrLiveFBar() {
   const tab = JR.eod.tab, f = jrLiveF(tab), F0 = jrLf0(tab), inp = (key, w, tip) => `<input type="number" step="any" min="0" value="${f[key]}" title="${tip}" style="width:${w}px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:4px;font-family:inherit;" onchange="jrLiveFSet('${key}',this.value)">`;
   const seg = (opts, cur, key) => `<div class="jr-seg">${opts.map(([v, l, t]) => `<button class="${String(cur) === String(v) ? 'on' : ''}" title="${t || ''}" onclick="jrLiveFSet('${key}','${v}')">${l}</button>`).join('')}</div>`;
-  const dflt = JSON.stringify(f) === JSON.stringify(F0), L = tab === 'large';
+  const dflt = JSON.stringify(f) === JSON.stringify(F0), L = tab === 'large' || tab === 'etf';   // ETFs follow Large caps: no Shares row
   return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--text2);margin-bottom:8px;padding:6px 8px;border:1px dashed var(--border);border-radius:6px;">
     <span><b>Change</b> ${seg([['up', 'Up', 'Up at least the % on the right'], ['down', 'Down', 'Down at least the %'], ['both', 'Both ±', 'Up or down at least the %'], ['any', 'Any', 'No % limit — every measured stock']], f.mode, 'mode')}
       ${f.mode === 'any' ? '' : inp('chg', 50, 'Minimum move in %') + '%'}</span>
     <span><b>$ traded</b> ${seg(L ? [[0, 'Off'], [1000000, '$1M'], [5000000, '$5M'], [25000000, '$25M']] : [[0, 'Off'], [200000, '$200K'], [500000, '$500K'], [1000000, '$1M']], f.dol, 'dol')}</span>
     ${L ? '' : `<span title="Shares traded today, pre-market and after-hours included (the same number as REL. VOL 'x sh')"><b>Shares</b> ${seg([[0, 'Off'], [500000, '500K'], [1000000, '1M'], [5000000, '5M']], f.sh, 'sh')}</span>`}
-    ${dflt ? '' : `<button class="jr-btn sm" onclick="jrLiveFSet('reset')" title="${L ? 'Back to ±2% · $5M' : 'Back to Up 5% · 1M shares'}">Reset</button>`}
+    ${dflt ? '' : `<button class="jr-btn sm" onclick="jrLiveFSet('reset')" title="${tab === 'etf' ? 'Back to ±2% · $1M' : L ? 'Back to ±2% · $5M' : 'Back to Up 5% · 1M shares'}">Reset</button>`}
   </div>`;
 }
 // 🔎 Scan window (STEP 101): 3 tabs — Small stocks · Large caps · MAG 7+ — each 🌅 Live or Last close. Live small / large = the size rule (sp_size_tier);
@@ -21694,7 +21695,7 @@ function jrLiveFBar() {
 const JR_MAG = ['TSLA', 'META', 'MSFT', 'AMZN', 'AAPL', 'GOOGL', 'NVDA', 'MU', 'AMD', 'AVGO', 'SNDK', 'TSM', 'SPCX', 'ANT'];
 function jrEodKind(tab, mode) {   // cache key per tab × mode ('live' / 'penny' kept from before)
   const E = JR.eod; tab = tab || E.tab; mode = mode || (E.mode[tab] || 'live');
-  return tab === 'small' ? (mode === 'live' ? 'live' : 'penny') : tab === 'large' ? (mode === 'live' ? 'llive' : 'large') : (mode === 'live' ? 'mlive' : 'mclose');
+  return tab === 'etf' ? (mode === 'live' ? 'elive' : 'eclose') : tab === 'small' ? (mode === 'live' ? 'live' : 'penny') : tab === 'large' ? (mode === 'live' ? 'llive' : 'large') : (mode === 'live' ? 'mlive' : 'mclose');
 }
 const jrEodLk = () => JR.eod.tab === 'small' ? 'penny' : 'large';   // which Tomorrow list the + Add goes to
 // ── STEP 303: the Scan window floats — drag it by the tab row, resize from the bottom-right corner, shrink it ("–") to a small bar, close it ("✕").
@@ -21798,12 +21799,12 @@ function jrEodState() {   // 4 AM – 4 PM on a weekday starts on 🌅 Live, oth
   if (JR.eod) return JR.eod;
   const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })), mn = et.getHours() * 60 + et.getMinutes();
   const m0 = et.getDay() >= 1 && et.getDay() <= 5 && mn >= 240 && mn < 960 ? 'live' : 'close';
-  return JR.eod = { tab: ['small', 'large', 'mag'].includes(jrEodS().tab) ? jrEodS().tab : 'small', mode: { small: m0, large: m0, mag: m0 }, sel: new Set(), data: {}, one: null };
+  return JR.eod = { tab: ['small', 'large', 'mag', 'etf'].includes(jrEodS().tab) ? jrEodS().tab : 'small', mode: { small: m0, large: m0, mag: m0, etf: m0 }, sel: new Set(), data: {}, one: null };
 }
 // Arriving on Journal opens the Scan window in Live mode. A window that is still there (open or shrunk) or popped out is left alone.
 function jrEodAutoOpen() {
   if (POP.is || popScanOpen() || document.getElementById('jr-eod')) return;
-  jrEodState().mode = { small: 'live', large: 'live', mag: 'live' };
+  jrEodState().mode = { small: 'live', large: 'live', mag: 'live', etf: 'live' };
   jrEodScan();
   const m = document.getElementById('jr-eod'); if (m) m.dataset.auto = '1';
 }
@@ -21852,7 +21853,7 @@ async function jrEodScan(tab, mode, run, auto) {
     try {
       const res = await jrEodRun(k, t, null);
       if (E.kind === k && E.mode[t] === 'live' && !E.date) show({ at: Date.now(), rows: res.rows, d: res.d, auto: true });   // only if the window is still on the same list
-      if (t !== 'mag') jrEodSpPxEnsure(false);
+      if (t !== 'mag' && t !== 'etf') jrEodSpPxEnsure(false);
     } catch (e) { console.warn('[scan] auto refresh failed:', e.message); }   // the list on screen stays as it was
     finally { E.autoBusy = false; }
     jrEodRender();
@@ -21877,7 +21878,7 @@ async function jrEodScan(tab, mode, run, auto) {
         show(d);
       }
     } catch (e) { showToast('Scan', 'Scan failed: ' + e.message, 'error'); if (!E.data[key] || E.data[key].none) E.data[key] = { at: 0, rows: [], err: e.message }; }
-    if (live && t !== 'mag') jrEodSpPxEnsure(true);   // Rescan also refreshes the prices in the Single Pattern box
+    if (live && t !== 'mag' && t !== 'etf') jrEodSpPxEnsure(true);   // Rescan also refreshes the prices in the Single Pattern box
   }
   jrEodRender();
 }
@@ -21898,9 +21899,11 @@ const JR_LIVE_N = 500;
 const jrEodClock = at => new Date(at).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', hour: 'numeric', minute: '2-digit', second: '2-digit' });   // h:mm:ss, New York time
 async function jrEodRun(k, tab, pastDate) {
   const supa = await getSupabaseAsync(), F = jrLiveF(tab), when = pastDate ? { p_d: pastDate } : {};
-  const live = k === 'live' || k === 'llive' || k === 'mlive';
+  const live = k === 'live' || k === 'llive' || k === 'mlive' || k === 'elive';
   const q = k === 'live' ? supa.rpc('jr_live_scan', { p_n: JR_LIVE_N, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol, p_min_shares: F.sh })
     : k === 'llive' ? supa.rpc('jr_big_live_scan', { p_list: 'large', p_n: JR_LIVE_N, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
+    : k === 'elive' ? supa.rpc('etf_live_scan', { p_n: JR_LIVE_N, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })   // STEP 270: leveraged / inverse ETFs, their own list
+    : k === 'eclose' ? supa.rpc('etf_eod_scan', { p_n: 300, ...when })
     : k === 'mlive' ? supa.rpc('jr_big_live_scan', { p_list: 'mag', p_n: 20 })
     : k === 'mclose' ? supa.rpc('jr_eod_scan', { p_kind: 'large', p_n: JR_MAG.length, p_syms: JR_MAG, ...when })
     : supa.rpc('jr_eod_scan', { p_kind: k, p_n: 20, ...when });
@@ -21913,7 +21916,7 @@ async function jrEodRun(k, tab, pastDate) {
     rows = rows.concat(JR_MAG.filter(s => !have.has(s)).map(s => ({ symbol: s, _none: true, score: -1 })));
     if (k === 'mclose') rows.sort((a, b) => (b.chg ?? -999) - (a.chg ?? -999));
   }
-  return { rows, d: live ? jrToday() : rowD || pastDate || jrToday(), filters: k === 'live' || k === 'llive' ? F : null };
+  return { rows, d: live ? jrToday() : rowD || pastDate || jrToday(), filters: k === 'live' || k === 'llive' || k === 'elive' ? F : null };
 }
 let jrEodPickT = 0;
 function jrEodPick(v) {   // short delay: typing a date by hand fires a change for every digit
@@ -21934,6 +21937,18 @@ async function jrEodOne() {
   jrEodRender();
   try {
     const supa = await getSupabaseAsync();
+    if (JR.eod.tab === 'etf') {   // STEP 270: ETFs have their own two scans; no volume measuring for them
+      const [lv, ed] = await Promise.all([supa.rpc('etf_live_scan', { p_n: syms.length, p_syms: syms }), supa.rpc('etf_eod_scan', { p_n: syms.length, p_syms: syms })]);
+      if (lv.error || ed.error) throw (lv.error || ed.error);
+      syms.forEach(sym => {
+        const rows = [], L = (lv.data || []).find(r => r.symbol === sym), C = (ed.data || []).find(r => r.symbol === sym);
+        if (L) rows.push({ ...L, _one: true, _mode: 'live' });
+        if (C) rows.push({ ...C, _one: true, _mode: 'eod' });
+        const it = S.find(x => x.sym === sym); if (it) Object.assign(it, { busy: false, rows, err: null });
+      });
+      jrEodRender();
+      return;
+    }
     try { await supa.functions.invoke('fast-scan', { body: { mode: 'vol', symbols: syms } }); } catch (_) { /* volume stays as it was */ }
     const [lv, ed, lg] = await Promise.all([supa.rpc('jr_live_scan', { p_n: syms.length, p_syms: syms }),
       supa.rpc('jr_eod_scan', { p_kind: 'penny', p_n: syms.length, p_syms: syms }), supa.rpc('jr_eod_scan', { p_kind: 'large', p_n: syms.length, p_syms: syms })]);
@@ -22058,7 +22073,7 @@ function cfMarkSeen(grp) {
   try { localStorage.setItem('jr_cf_seen', JSON.stringify({ ...seen, [grp]: first.d })); } catch (_) {}
 }
 function cfTabLabel(t, label, current) {
-  const rows = t === 'small' ? [] : cfRows(t);
+  const rows = t === 'small' || t === 'etf' ? [] : cfRows(t);
   if (!rows.length) return label;
   return `<span class="cf-tab${t !== current && cfSeen()[t] !== rows[0].d ? ' cf-flash' : ''}">${label} · ${rows.length} YES</span>`;
 }
@@ -22102,6 +22117,19 @@ function jrEodRowHtml(r, i, opt) {
     : `<input type="checkbox" ${on || onList ? 'checked' : ''} ${dis ? 'disabled' : ''} title="${onList ? 'Already on the list for ' + jrShowMD(next) : dis ? 'The list is full' : 'Add to the list for ' + jrShowMD(next)}" onchange="jrEodTog('${r.symbol}')">`;
   if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${_wlSymBtns(r.symbol)}</td><td colspan="6" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}
     <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart">📈 Chart</button></td></tr>`;
+  if (opt.etf) {   // STEP 270: leveraged / inverse ETF — leverage chip, and the underlying with its own % change today. No list checkbox: ETFs never go on the stock lists
+    const lev = r.leverage == null ? null : Math.abs(Number(r.leverage)), bear = r.direction === 'bear', bull = r.direction === 'bull';
+    const chip = bull || bear ? `<span class="etf-chip ${bear ? 'etf-bear' : 'etf-bull'}" title="${jrEsc(r.name || '')}" style="display:inline-block;margin-left:5px;padding:0 5px;border-radius:4px;font-size:10px;white-space:nowrap;border:1px solid ${bear ? 'var(--red)' : 'var(--green)'};color:${bear ? 'var(--red)' : 'var(--green)'};">${lev ? lev + 'x ' : ''}${bear ? 'Bear' : 'Bull'}</span>` : '';
+    const und = r.underlying ? (/^[A-Z]{1,5}$/.test(r.underlying) ? `<button type="button" class="jr-btn sm etf-und" onclick="jcOpenFull('${r.underlying}')" title="Open the chart of ${r.underlying}">${r.underlying}</button>` : `<span class="etf-und-name">${jrEsc(r.underlying)}</span>`) : '—';
+    const uc = r.und_chg == null ? '' : ` <b class="etf-und-chg ${r.und_chg > 0 ? 'jr-pos' : r.und_chg < 0 ? 'jr-neg' : ''}">${r.und_chg > 0 ? '+' : ''}${r.und_chg}%</b>`;
+    return `<tr data-etf="${r.symbol}"><td></td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td style="white-space:nowrap;"><b style="font-size:13px;">${r.symbol}</b>${chip}</td><td>${px(r.close)}</td>
+    <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
+    <td style="white-space:nowrap;" title="The stock or index this fund follows, and its own change today">${und}${uc}</td>
+    <td title="${live ? 'Volume today so far (incl. pre-market) ÷ the 20-day average at this time of day' : 'That day\'s volume ÷ the 20-day average'}">${r.rv == null ? '—' : r.rv + '×'}${live && r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
+    <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
+    <td style="white-space:normal;">${live && r.sess ? `<span style="display:inline-block;padding:0 5px;border-radius:4px;font-size:10px;border:1px solid var(--text3);color:var(--text3);">${r.sess}</span>` : ''}</td><td><b>${r.score == null ? '—' : Math.round(r.score)}</b></td>
+    <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart of this ETF">📈 Chart</button></td></tr>`;
+  }
   if (opt.mag) {   // MAG 7+ live: the Telegram meter — 1 square = the stock's step, color = volume pace (strong ≥ 1×)
     const lv = r.level || 0, n = Math.min(Math.abs(lv), 6), strong = (r.rv || 0) >= 1;
     const sq = wmSquares(lv, strong) + (n ? '' : ' <span style="color:#facc15;">flat</span>');
@@ -22210,27 +22238,31 @@ function jrEodRender() {
   const E = JR.eod, tab = E.tab, k = E.kind = jrEodKind(), live = E.mode[tab] === 'live', mag = tab === 'mag' && live, D = E.data[jrEodKey()] || {}, rows = D.rows || [], next = jrNextTD(), lk = jrEodLk();
   { const sc = m.querySelector('.eod-scroll'); if (sc && !jrEodMinOn()) E.scrollTop = sc.scrollTop; }   // keep the table's scroll position across redraws, shrinking and restoring
   if (jrEodMinOn()) {   // shrunk: one small bar — tab and row count; a click opens the window exactly as it was
-    m.innerHTML = `<button type="button" onclick="jrEodMin(false)" title="Open the Scan window again" style="display:block;width:100%;background:var(--bg2);border:1px solid var(--green);border-radius:8px;color:var(--green);padding:8px 14px;font:inherit;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5);white-space:nowrap;">🔎 Scan · ${{ small: 'Small stocks', large: 'Large caps', mag: 'MAG 7+' }[tab]} · ${D.rows ? D.rows.length : '…'}</button>`;
+    m.innerHTML = `<button type="button" onclick="jrEodMin(false)" title="Open the Scan window again" style="display:block;width:100%;background:var(--bg2);border:1px solid var(--green);border-radius:8px;color:var(--green);padding:8px 14px;font:inherit;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5);white-space:nowrap;">🔎 Scan · ${{ small: 'Small stocks', large: 'Large caps', mag: 'MAG 7+', etf: 'ETFs' }[tab]} · ${D.rows ? D.rows.length : '…'}</button>`;
     jrEodPlace(); return; }
-  const TAB = { small: 'Small stocks', large: 'Large caps', mag: 'MAG 7+' }[tab];
+  const TAB = { small: 'Small stocks', large: 'Large caps', mag: 'MAG 7+', etf: 'ETFs' }[tab];
   const room = JR_WCAP[lk] - (JR.watch || []).filter(w => w.d === next && w.kind === lk).length;
   const keep = document.getElementById('jr-eod-sym')?.value || '';
   const headMag = `<tr><th></th><th>#</th><th>Ticker</th><th>Price</th><th>Change</th><th title="The Telegram strength meter">Meter</th><th title="Volume today ÷ (20-day average × share of a normal day done by now)">Vol. pace</th><th>$ traded</th><th title="Odds of one more square">Odds</th><th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>`;
   const head = `<tr><th></th><th>#</th><th>Ticker</th><th>${live ? 'Price' : 'Close'}</th><th>Change</th><th title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">Rel. vol</th><th>$ traded</th><th>Why</th><th title="Higher = more signals lined up">Score</th><th></th></tr>`;
+  const etfHead = `<tr><th></th><th>#</th><th>Ticker</th><th>${live ? 'Price' : 'Close'}</th><th>Change</th><th title="The stock or index the fund follows, and its own change today">Underlying</th><th title="${live ? 'Volume today so far (incl. pre-market) ÷ the 20-day average at this time of day' : 'That day\'s volume ÷ the 20-day average'}">Rel. vol</th><th>$ traded</th><th>Why</th><th title="Higher = more signals lined up">Score</th><th></th></tr>`;
   const baseHead = tab !== 'mag' ? head : mag ? headMag : head.replace('<th></th></tr>', '<th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>');
-  const mainHead = tab === 'small' ? baseHead : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
+  const mainHead = tab === 'etf' ? etfHead : tab === 'small' ? baseHead : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
   if (tab === 'mag') mtLoad();
-  if (live && tab !== 'mag') jrEodSpPxEnsure(false);
-  if (tab !== 'mag' && _spRows === null && !_spLoading) jrEodSpLoad();   // the box reads the Single Pattern data; load it once if nothing has yet
-  cfLoad(); CF.shown = cfSig(); cfMarkSeen(tab);
-  if (live && tab !== 'mag') tierLoad(rows);
+  if (live && tab !== 'mag' && tab !== 'etf') jrEodSpPxEnsure(false);
+  if (tab !== 'mag' && tab !== 'etf' && _spRows === null && !_spLoading) jrEodSpLoad();   // the box reads the Single Pattern data; load it once if nothing has yet
+  cfLoad(); CF.shown = cfSig(); if (tab !== 'etf') cfMarkSeen(tab);
+  if (live && tab !== 'mag' && tab !== 'etf') tierLoad(rows);
   wmEnsure();
   const typingQ = document.activeElement && document.activeElement.id === 'jr-eod-q';
   const qText = WM.q.scan, shown = tab === 'mag' ? rows.filter(r => (!qText || r.symbol.includes(qText)) && wmPass('scan', r.symbol)) : rows;   // STEP 301: MAG 7+ search + alert chips
   // Large caps / Small stocks: YES stocks go on top; on Large caps a YES stock the scan did not list is added, so the tab shows what it counts
-  const flags = tab === 'small' ? null : new Map(cfLive().map(r => [r.symbol, r]));
+  const flags = tab === 'small' || tab === 'etf' ? null : new Map(cfLive().map(r => [r.symbol, r]));
   let list = shown;
   if (tab === 'mag') {   // MAG 7+: today's change, highest first (signed), no change last, ties A–Z; High call flow stays a column but does not move rows
+    const num = r => r.chg == null || !Number.isFinite(Number(r.chg)) ? null : Number(r.chg);
+    list = [...shown].sort((a, b) => { const x = num(a), y = num(b); return x == null || y == null ? (x == null) - (y == null) || a.symbol.localeCompare(b.symbol) : y - x || a.symbol.localeCompare(b.symbol); });
+  } else if (tab === 'etf') {   // STEP 270: ETFs — today's change, highest first (signed); no change last
     const num = r => r.chg == null || !Number.isFinite(Number(r.chg)) ? null : Number(r.chg);
     list = [...shown].sort((a, b) => { const x = num(a), y = num(b); return x == null || y == null ? (x == null) - (y == null) || a.symbol.localeCompare(b.symbol) : y - x || a.symbol.localeCompare(b.symbol); });
   } else if (flags && flags.size) {
@@ -22242,22 +22274,23 @@ function jrEodRender() {
   const scanKey = 'scanned_' + tab;
   const one = SC.length ? `<div id="jr-eod-scanned" data-fold-box="${scanKey}" style="border:1px solid var(--cyan);border-radius:8px;padding:8px 10px;margin-bottom:10px;">
       ${jrFoldHead(scanKey, `SCANNED · ${SC.length} ticker${SC.length > 1 ? 's' : ''}`, `<button class="jr-btn sm" onclick="jrEodUnscan()" title="Remove all scanned tickers from this box (not from your lists)">Clear</button>`)}
-      <div class="jr-fold-body"${jrFolded(scanKey) ? ' hidden' : ''}><table class="jr-tbl" style="width:100%;">${head}${SC.map(it => {
+      <div class="jr-fold-body"${jrFolded(scanKey) ? ' hidden' : ''}><table class="jr-tbl" style="width:100%;">${tab === 'etf' ? etfHead : head}${SC.map(it => {
         const x = `<button class="jr-btn sm" onclick="jrEodUnscan('${it.sym}')" title="Remove ${it.sym} from this box" style="padding:0 6px;">×</button>`;
         if (it.busy) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b>${_wlSymBtns(it.sym)}</td><td colspan="7" style="color:var(--text2);">Scanning — measuring today's volume…</td></tr>`;
         if (it.err) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b>${_wlSymBtns(it.sym)}</td><td colspan="7" style="color:var(--red);">Scan failed: ${jrEsc(it.err)}</td></tr>`;
         if (!it.rows.length) return `<tr><td>${x}</td><td></td><td><b>${it.sym}</b>${_wlSymBtns(it.sym)}</td><td colspan="7" style="color:var(--text2);">No data — not in our price history and no live quote. Check the ticker.</td></tr>`;
-        return it.rows.map((r, k) => jrEodRowHtml(r, 0, { one: true, live: r._mode === 'live' }).replace('<td>', k === 0 ? `<td style="white-space:nowrap;">${x} ` : '<td>')).join('')
+        return it.rows.map((r, k) => jrEodRowHtml(r, 0, { one: true, live: r._mode === 'live', etf: tab === 'etf' }).replace('<td>', k === 0 ? `<td style="white-space:nowrap;">${x} ` : '<td>')).join('')
           + (it.rows.some(r => r._mode === 'live') ? '' : `<tr><td></td><td colspan="9" style="font-size:10.5px;color:var(--text3);padding-top:0;">${it.sym}: no live row — no live quote or volume for it today yet.</td></tr>`);
       }).join('')}</table></div></div>` : '';
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;width:100%;height:100%;box-sizing:border-box;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.55);display:flex;flex-direction:column;padding:16px 18px;">
-    <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${[['small', 'Small stocks', E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20'], ['large', 'Large caps', E.mode.large === 'live' ? '$10+ and $100M+' : '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks']].map(([t, l, sub]) =>
+    <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${[['small', 'Small stocks', E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20'], ['large', 'Large caps', E.mode.large === 'live' ? '$10+ and $100M+' : '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks'], ['etf', 'ETFs', '2x / 3x · bull / bear']].map(([t, l, sub]) =>
       `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
     <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + (D.d && D.d !== jrToday() ? ' · ' + jrShowMD(D.d) : '') : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(live ? D.d || jrToday() : D.d || rows.find(r => r.d)?.d ? jrDayAfter(D.d || rows.find(r => r.d).d) : next)}
       <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') + (live && !D.none ? ` · <span id="jr-eod-upd" title="Refreshes by itself every 60 seconds while this window is open">updated ${jrEodClock(D.at)}</span>` : '') : ''}</span></h3>
     ${D.rebuilt ? `<div id="jr-eod-rebuilt" style="font-size:11px;color:var(--amber);margin-bottom:4px;">Rebuilt from price history — after-hours, float rotation and phase line not available.</div>` : ''}
     <div style="font-size:11.5px;color:var(--text2);margin-bottom:8px;">${mag
       ? 'All 14 MAG 7+ stocks, ordered by today\'s change, highest first: the same <b>strength meter</b> as on Telegram (from 9:30 — 1 square = each stock\'s own step, 5 = one of its top-5% days), <b>volume pace</b> vs the 20-day average, and the odds of one more square.'
+      : tab === 'etf' ? (live ? 'Leveraged and inverse ETFs moving right now (from 4 AM), biggest % first. The <b>Underlying</b> column shows the stock or index each fund follows and how it is moving today. Quotes refresh every 5 minutes.' : 'Leveraged and inverse ETFs from the last close, ordered by that day\'s change, highest first, with the change of the stock or index each one follows.')
       : live && tab === 'large' ? 'Large caps moving right now: live % change, <b>volume pace</b> (today\'s volume vs the 20-day average at this time of day), $ traded and runner alerts — every match, biggest % first. Quotes refresh every 5 minutes.'
       : live ? 'Today\'s movers right now (from 4 AM): <b>today\'s volume so far vs yesterday\'s full day</b> — the morning tell — plus the live % change, $ traded, float rotation, runner alerts and multi-day runs — every match, biggest % first. After 4 PM <b>Change</b> is the day\'s move and the after-hours move is the <b>AH</b> chip.'
       : tab === 'mag' ? 'All 14 MAG 7+ stocks from the last close, ordered by that day\'s change, highest first: relative volume, where it closed, spike alerts and the after-hours move.'
@@ -22278,8 +22311,8 @@ function jrEodRender() {
     ${live && tab !== 'mag' ? jrLiveFBar() : ''}
     ${jrEodSpBox(tab)}
     <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}
-      ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { live, mag, best: tab === 'mag', flow: flags, tiers: live && tab !== 'mag' })).join('')
-        : `<tr><td colspan="${tab === 'mag' ? 12 : tab === 'large' ? 11 : 10}" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
+      ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { live, mag, best: tab === 'mag', flow: flags, tiers: live && tab !== 'mag' && tab !== 'etf', etf: tab === 'etf' })).join('')
+        : `<tr><td colspan="${tab === 'mag' ? 12 : tab === 'large' ? 11 : 10}" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live && tab === 'etf' ? 'No ETFs match these filters right now — try a smaller % or a lower $ traded.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
       <button class="jr-btn" onclick="jrEodClose()">Close</button>
       <button class="jr-btn g" ${E.sel.size ? '' : 'disabled'} onclick="jrEodAdd()">Add ${E.sel.size || ''} to the ${lk} list for ${jrShowMD(next)}</button></div></div>${jrEodPhone() ? '' : '<div class="eod-rs" title="Drag to resize" style="position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 55%,var(--green) 55%,var(--green) 63%,transparent 63%,transparent 75%,var(--green) 75%,var(--green) 83%,transparent 83%);border-bottom-right-radius:10px;"></div>'}`;

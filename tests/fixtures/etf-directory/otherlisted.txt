@@ -1,0 +1,19 @@
+ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol
+UPRO|ProShares UltraPro S&P500|P|UPRO|Y|100|N|UPRO
+SPXU|ProShares UltraPro Short S&P500|P|SPXU|Y|100|N|SPXU
+SH|ProShares Short S&P500|P|SH|Y|100|N|SH
+UDOW|ProShares UltraPro Dow30|P|UDOW|Y|100|N|UDOW
+URE|ProShares Ultra Real Estate|P|URE|Y|100|N|URE
+UCO|ProShares Ultra Bloomberg Crude Oil|P|UCO|Y|100|N|UCO
+SCO|ProShares UltraShort Bloomberg Crude Oil|P|SCO|Y|100|N|SCO
+UVXY|ProShares Ultra VIX Short-Term Futures ETF|Z|UVXY|Y|100|N|UVXY
+SVXY|ProShares Short VIX Short-Term Futures ETF|Z|SVXY|Y|100|N|SVXY
+NUGT|Direxion Daily Gold Miners Index Bull 2X Shares|P|NUGT|Y|100|N|NUGT
+JNUG|Direxion Daily Junior Gold Miners Index Bull 2X Shares|P|JNUG|Y|100|N|JNUG
+DUST|Direxion Daily Gold Miners Index Bear 2X Shares|P|DUST|Y|100|N|DUST
+SPY|SPDR S&P 500 ETF Trust|P|SPY|Y|100|N|SPY
+SHV|iShares Short Treasury Bond ETF|P|SHV|Y|100|N|SHV
+IBIT|iShares Bitcoin Trust ETF|Q|IBIT|Y|100|N|IBIT
+BRK.B|Berkshire Hathaway Inc. Class B|N|BRK.B|N|100|N|BRK.B
+FAKE.X|Example Bull 2X Dot Symbol ETF|P|FAKE.X|Y|100|N|FAKE.X
+File Creation Time: 1215202600:00|||||||

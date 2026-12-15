@@ -8,7 +8,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
 const migration = fs.readFileSync(new URL('../../supabase/migrations/20261219_scan_movers.sql', import.meta.url), 'utf8');
 const app = fs.readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 ok(!/Bearer [A-Za-z0-9]{8}|eyJ|https:\/\/[a-z0-9]{10,}\.supabase/.test(migration), 'no key or project address written in the migration');
-ok(/const JR_LIVE_N = 500;/.test(app) && (app.match(/p_n: JR_LIVE_N/g) || []).length === 2, 'the page asks for every match in both filtered Live lists (no 20-row cap)');
+ok(/const JR_LIVE_N = 500;/.test(app) && (app.match(/p_n: JR_LIVE_N/g) || []).length === 3, 'the page asks for every match in all three filtered Live lists (small, large, ETFs) (no 20-row cap)');
 
 const cache = path.join(os.homedir(), '.npm/_npx');
 const found = [new URL('../node_modules/@electric-sql/pglite/dist/index.js', import.meta.url).pathname,
