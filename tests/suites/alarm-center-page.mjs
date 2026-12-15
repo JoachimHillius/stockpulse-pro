@@ -170,7 +170,7 @@ async function run(bt, bname, ctxOpts, label) {
   const strip = page.locator('#wl-alarm-strip');
   ok(await strip.isVisible() || await page.evaluate(() => getComputedStyle(document.getElementById('wl-alarm-strip')).display === 'block'), `${tag}: the Alarms list is filled in`);
   const rows = await page.evaluate(() => [...document.querySelectorAll('#wl-alarm-strip .ac-item')].map(r => ({ id: r.dataset.acrule, sw: [...r.querySelectorAll('.ac-sw')].map(s => s.textContent.trim()).join('/'), del: !!r.querySelector('.ac-del') })));
-  ok(rows.length === db.rules.length && rows.every(r => r.sw === 'On/Telegram/Computer' || r.sw === 'Off/Telegram/Computer') && rows.every(r => r.del), `${tag}: every alarm has On/Off, Telegram, Computer and delete (${rows.length} alarms)`);
+  ok(rows.length === db.rules.length && rows.every(r => r.sw === 'On/Telegram/Computer/Repeat' || r.sw === 'Off/Telegram/Computer/Repeat') && rows.every(r => r.del), `${tag}: every alarm has On/Off, Telegram, Computer, Repeat (STEP 258) and delete (${rows.length} alarms)`);
   const rid = db.rules.find(r => r.symbols && r.symbols[0] === 'IBM').id;
   const sw = cls => page.locator(`#wl-alarm-strip [data-acrule="${rid}"] .ac-sw.${cls}`);
   await sw('tg').click(); await page.waitForTimeout(250);
@@ -256,7 +256,7 @@ async function run(bt, bname, ctxOpts, label) {
 
   // ── the 🔊 Test button: the sound and the voice, nothing saved ──
   await page.evaluate(() => { __audio.osc.length = 0; __speech.calls.length = 0; });
-  await page.evaluate(() => acOpen('TSLA')); await page.fill('#ac-level', '420'); const postsBefore = db.log.filter(l => l.method !== 'GET').length;
+  await page.evaluate(() => acOpen('TSLA', { type: 1 })); await page.fill('#ac-level', '420'); const postsBefore = db.log.filter(l => l.method !== 'GET').length;
   await page.locator('.ac-test').click(); await page.waitForTimeout(700);
   sp = await speech(); a = await audio();
   ok(sp.calls.length === 1 && sp.calls[0].text === 'TSLA crossed above 420 dollars' && a.osc.length === 2, `${tag}: Test with no Say text: the ding, then the automatic text "${sp.calls[0]?.text}"`);
@@ -280,7 +280,7 @@ async function run(bt, bname, ctxOpts, label) {
   await page.evaluate(async () => { await acPoll(); }); await page.waitForTimeout(500);
   ok(await page.locator('.ac-banner').count() === 1 && (await audio()).osc.length === 2 && (await speech()).calls.length === 0 && errs.length === errsBefore, `${tag}: no speechSynthesis: the banner and the ding still work, nothing is said, no error`);
   await page.evaluate(() => { document.querySelectorAll('.ac-banner').forEach(x => x.click()); });
-  await page.evaluate(() => acOpen('TSLA')); await page.fill('#ac-level', '420'); await page.locator('.ac-test').click(); await page.waitForTimeout(500);
+  await page.evaluate(() => acOpen('TSLA', { type: 1 })); await page.fill('#ac-level', '420'); await page.locator('.ac-test').click(); await page.waitForTimeout(500);
   ok(errs.length === errsBefore, `${tag}: the Test button without speechSynthesis does not break either`);
   await page.evaluate(() => acClose());
 
@@ -296,7 +296,7 @@ async function run(bt, bname, ctxOpts, label) {
 
   // ── asking for notification permission: once, from the Save click ──
   await page.evaluate(() => { window.__perm = 'default'; localStorage.removeItem('ac_notify_asked'); });
-  await page.evaluate(() => acOpen('MU')); await page.fill('#ac-level', '90'); await page.locator('.ac-save').click(); await page.waitForTimeout(300);
+  await page.evaluate(() => acOpen('MU', { type: 1 })); await page.fill('#ac-level', '90'); await page.locator('.ac-save').click(); await page.waitForTimeout(300);
   await page.fill('#ac-level', '91'); await page.locator('.ac-save').click(); await page.waitForTimeout(300);
   ok(await page.evaluate(() => window.__notes.asked) === 1, `${tag}: browser notification permission is asked once, from a click`);
   ok(errs.length === 0, `${tag}: no page errors${errs.length ? ' -> ' + errs[0].slice(0, 160) : ''}`);
