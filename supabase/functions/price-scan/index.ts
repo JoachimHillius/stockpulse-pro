@@ -57,7 +57,7 @@ async function pagedSymbols(supa: any, table: string): Promise<string[]> {
   return out;
 }
 
-async function loadUniverse(supa: any): Promise<{ all: string[]; watch: Set<string> }> {
+async function loadUniverse(supa: any): Promise<{ all: string[]; watch: Set<string>; etfs: Map<string, string | null>; legacy: Set<string> }> {
   const all = new Set<string>(BUILT_IN_WATCHLIST);
   const watch = new Set<string>(BUILT_IN_WATCHLIST);   // STEP 257: the Watchlist page = the built-in list + user_watchlist (priced right after the movers' lists)
   for (const table of ['user_watchlist', 'rsi_universe']) {
@@ -79,7 +79,19 @@ async function loadUniverse(supa: any): Promise<{ all: string[]; watch: Set<stri
       if (SYMBOL_RE.test(sym)) all.add(sym);
     }
   }
-  return { all: [...all].sort(), watch };
+  // The ETFs tab: the priced leveraged / inverse ETFs (etf_priced_symbols). Their quotes go to etf_live, never to price_live (see the write below).
+  const etfMap = new Map<string, string | null>();   // ETF → its underlying ticker
+  const legacy = new Set(all);   // already priced for other features (the nextday ETFs such as SQQQ): these keep going to price_live too
+  try {
+    const { data: priced, error: pricedError } = await supa.rpc('etf_priced_symbols');
+    if (pricedError) throw new Error(pricedError.message);
+    const wanted = new Set<string>((priced || []).map((r: any) => String(r.symbol)));
+    for (const raw of await pagedSymbols(supa, 'etf_symbols')) { const sym = String(raw ?? '').trim().toUpperCase(); if (wanted.has(sym)) etfMap.set(sym, null); }
+    const { data: under } = await supa.from('etf_symbols').select('symbol, underlying').eq('active', true).in('symbol', [...etfMap.keys()].slice(0, 1000));
+    for (const row of under || []) etfMap.set(String(row.symbol), row.underlying ? String(row.underlying).toUpperCase() : null);
+  } catch (e) { console.error('[price-scan] etf list failed:', String(e).slice(0, 120)); }   // the rest of the scan still runs
+  for (const sym of etfMap.keys()) if (!all.has(sym)) all.add(sym);
+  return { all: [...all].sort(), watch, etfs: etfMap, legacy };
 }
 
 const num = (value: unknown, decimals = 4): number | null => {
@@ -122,7 +134,7 @@ Deno.serve(guard(async (req: Request) => {
     if (!body.force && !insideWindow()) return json({ ran: false, skipped: 'outside window' });
 
     const supa = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-    const { all: symbols, watch } = await loadUniverse(supa);
+    const { all: symbols, watch, etfs: leveraged, legacy } = await loadUniverse(supa);
 
     // One handshake per run; a 401 triggers a (serialised) re-handshake, at most MAX_REHANDSHAKES times.
     let session: YahooSession | null = await yahooSession(FETCH_TIMEOUT_MS);
@@ -142,8 +154,11 @@ Deno.serve(guard(async (req: Request) => {
       if (error) console.error('[price-scan] priority list:', error.message);   // without it the scan simply runs in the old order
       else priority = (data || []).map((r: any) => String(r.symbol));
     } catch (e) { console.error('[price-scan] priority list failed:', String(e).slice(0, 80)); }
-    const inUniverse = new Set(symbols), g1 = priority.filter(sym => inUniverse.has(sym)), seen = new Set(g1);
-    const g2 = symbols.filter(sym => watch.has(sym) && !seen.has(sym)); g2.forEach(sym => seen.add(sym));
+    // An ETF is priced early (group 1) when its underlying is on the priority list — a mover's bull / bear ETFs move with it — and otherwise right after the Watchlist (group 2).
+    const prioritySet = new Set(priority);
+    const etfEarly = [...leveraged].filter(([sym, under]) => !prioritySet.has(sym) && under && prioritySet.has(under)).map(([sym]) => sym);
+    const inUniverse = new Set(symbols), g1 = [...priority, ...etfEarly].filter(sym => inUniverse.has(sym)), seen = new Set(g1);
+    const g2 = symbols.filter(sym => (watch.has(sym) || leveraged.has(sym)) && !seen.has(sym)); g2.forEach(sym => seen.add(sym));
     const g3 = symbols.filter(sym => !seen.has(sym));
 
     const nowIso = new Date().toISOString();
@@ -192,9 +207,12 @@ Deno.serve(guard(async (req: Request) => {
       if (!group.length) continue;
       const rows = await fetchGroup(group);
       // Symbols Yahoo didn't return (or returned without a price) are simply not written, so their previous row stays.
-      for (let i = 0; i < rows.length; i += 500) {
-        const { error } = await supa.from('price_live').upsert(rows.slice(i, i + 500), { onConflict: 'symbol' });
-        if (error) throw new Error('price_live upsert failed: ' + error.message);
+      // ETF quotes go to their own table so nothing that reads price_live (stock scans, alerts, meters, alarms) ever sees them
+      for (const [table, part] of [['price_live', rows.filter(row => !leveraged.has(row.symbol) || legacy.has(row.symbol))], ['etf_live', rows.filter(row => leveraged.has(row.symbol))]] as const) {
+        for (let i = 0; i < part.length; i += 500) {
+          const { error } = await supa.from(table).upsert(part.slice(i, i + 500), { onConflict: 'symbol' });
+          if (error) throw new Error(`${table} upsert failed: ` + error.message);
+        }
       }
       written += rows.length;
     }

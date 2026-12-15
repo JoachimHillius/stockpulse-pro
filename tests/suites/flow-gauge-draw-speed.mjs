@@ -132,7 +132,7 @@ for (const [type, name] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (co
 
   // ---- High call flow ----
   const view = () => page.evaluate(() => {
-    const tabs = Object.fromEntries([...document.querySelectorAll('#jr-eod [data-eod-drag] > button')].map((b) => [b.textContent.trim().split(/ \$| under | \d+ stocks/)[0], !!b.querySelector('.cf-flash')]));
+    const tabs = Object.fromEntries([...document.querySelectorAll('#jr-eod [data-eod-drag] > button')].map((b) => [b.textContent.trim().split(/ \$| under | \d+ stocks| 2x \/ 3x/)[0], !!b.querySelector('.cf-flash')]));
     const table = document.getElementById('jr-eod-tbl'), heads = [...table.querySelectorAll('th')].map((t) => t.textContent), at = heads.indexOf('High call flow');
     const rows = [...table.querySelectorAll('tr')].slice(1).map((r) => {
       let column = 0, cell = null;
@@ -147,7 +147,7 @@ for (const [type, name] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (co
   await page.evaluate(() => jrEodScan('small', 'live'));
   await page.waitForFunction(() => document.querySelector('#jr-eod .cf-flash'), null, { timeout: 15000 });
   let v = await view();
-  ok(v.tabs.join('|') === 'Small stocks|Large caps · 2 YES|MAG 7+ · 2 YES' && v.flashing.length === 2 && v.at < 0, `${tag} tabs with YES flash with the count; Small stocks has no column (${v.tabs.join(' / ')})`);
+  ok(v.tabs.join('|') === 'Small stocks|Large caps · 2 YES|MAG 7+ · 2 YES|ETFs' && v.flashing.length === 2 && v.at < 0, `${tag} tabs with YES flash with the count; Small stocks has no column (${v.tabs.join(' / ')})`);
   await page.evaluate(() => jrEodScan('mag', 'live'));
   await page.waitForSelector('#jr-eod .cf-yes');
   v = await view();
@@ -165,7 +165,7 @@ for (const [type, name] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (co
   await page.evaluate(() => jrEodScan('mag', 'live'));
   await page.evaluate(() => { const real = Date.now; window.__real = real; Date.now = () => Date.parse('2026-12-10T15:00:30Z'); cfTick(); });
   v = await view();
-  ok(v.tabs.join('|') === 'Small stocks|Large caps|MAG 7+' && v.flags.every((f) => f === ''), `${tag} 10:00 AM the next day: flags and counts are cleared`);
+  ok(v.tabs.join('|') === 'Small stocks|Large caps|MAG 7+|ETFs' && v.flags.every((f) => f === ''), `${tag} 10:00 AM the next day: flags and counts are cleared`);
   await page.evaluate(() => { Date.now = window.__real; jrEodClose(); });
 
   // ---- conviction gauge ----
