@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isUsTradingDay, etDateOfTimestamp } from "../_shared/market-days.ts";
 import { expectedSession } from "../_shared/sync-today.ts";
 import { guard } from '../_shared/guard.ts';
+import { sessionOHL, liveDayBar, writeLiveBar } from '../_shared/day-bar.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -144,17 +145,8 @@ async function fetchLiveQuote(symbol: string): Promise<{row: any, error?: string
     const res0 = data?.chart?.result?.[0];
     const meta = res0?.meta;
     if (!meta) return { row: null, error: 'no_meta' };
-    // The 1m chart meta has no regularMarketOpen, so take today's open / high / low from the regular-session 1m bars
-    // (otherwise open = current price and every intraday candle looks like a doji).
-    const regP = meta.currentTradingPeriod?.regular;
-    const ts1: number[] = res0?.timestamp || []; const q1 = res0?.indicators?.quote?.[0] || {};
-    let barOpen: number | null = null, barHigh = -Infinity, barLow = Infinity;
-    if (regP) for (let i = 0; i < ts1.length; i++) {
-      if (ts1[i] < regP.start || ts1[i] >= regP.end) continue;
-      if (barOpen == null && q1.open?.[i] != null) barOpen = Number(q1.open[i]);
-      if (q1.high?.[i] != null) barHigh = Math.max(barHigh, Number(q1.high[i]));
-      if (q1.low?.[i] != null) barLow = Math.min(barLow, Number(q1.low[i]));
-    }
+    // The 1m chart meta has no regularMarketOpen, so today's open / high / low come from the regular-session 1m bars (STEP 254: never from the price)
+    const session = sessionOHL(res0);
     const pre = meta.preMarketPrice;
     const reg = meta.regularMarketPrice;
     const prev = meta.previousClose ?? meta.chartPreviousClose;
@@ -166,21 +158,8 @@ async function fetchLiveQuote(symbol: string): Promise<{row: any, error?: string
     const etNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
     const trading_date = etNow.toISOString().slice(0, 10);
     if (!isUsTradingDay(trading_date)) return { row: null, error: 'market_closed' };   // STEP 294: a holiday gets no daily row
-    const dayOpen = meta.regularMarketOpen != null ? Number(meta.regularMarketOpen) : (barOpen ?? price);
-    const dayHigh = meta.regularMarketDayHigh != null ? Math.max(Number(meta.regularMarketDayHigh), isFinite(barHigh) ? barHigh : -Infinity) : (isFinite(barHigh) ? barHigh : price);
-    const dayLow  = meta.regularMarketDayLow  != null ? Math.min(Number(meta.regularMarketDayLow), isFinite(barLow) ? barLow : Infinity) : (isFinite(barLow) ? barLow : price);
-    const dayVol  = meta.regularMarketVolume  != null ? Number(meta.regularMarketVolume)  : null;
-    return {
-      row: {
-        symbol, trading_date,
-        open: Number(dayOpen.toFixed(4)),
-        high: Number(dayHigh.toFixed(4)),
-        low:  Number(dayLow.toFixed(4)),
-        close: Number(price.toFixed(4)),
-        volume: dayVol,
-      },
-      used,
-    };
+    const row = liveDayBar(symbol, trading_date, meta, session, price);
+    return { row, used };
   } catch (e) {
     return { row: null, error: 'live_' + String(e).slice(0,40) };
   }
@@ -289,17 +268,10 @@ Deno.serve(guard(async (req: Request) => {
       for (const symbol of todo) {
         const { row, error, used } = await fetchLiveQuote(symbol);
         if (error || !row) { results.push({ symbol, status: 'error', error }); continue; }
-        const { data: upd, error: updErr } = await supa.from('price_history')
-          .update({ open: row.open, high: row.high, low: row.low, close: row.close, volume: row.volume, fetched_at: nowIso })
-          .eq('symbol', row.symbol).eq('trading_date', row.trading_date)
-          .select('id');
-        if (updErr) { results.push({ symbol, status: 'error', error: 'update_' + updErr.message }); continue; }
-        let wrote = (upd && upd.length) ? upd.length : 0;
-        if (wrote === 0) {
-          const { error: insErr } = await supa.from('price_history').insert(row);
-          if (insErr) { results.push({ symbol, status: 'error', error: 'insert_' + insErr.message }); continue; }
-          wrote = 1;
-        }
+        const writeErr = await writeLiveBar(supa, row, nowIso);
+        if (writeErr === 'no_open') { results.push({ symbol, status: 'skipped', error: 'no_real_open' }); continue; }   // no real open yet: the row waits
+        if (writeErr) { results.push({ symbol, status: 'error', error: writeErr }); continue; }
+        const wrote = 1;
         const { error: liveStatusErr } = await supa.from('price_sync_status').upsert(
           { symbol: row.symbol, last_synced_at: nowIso, last_status: 'success',
             rows_loaded: 1, latest_date: row.trading_date, error_message: 'live_quote', fail_streak: 0 },
@@ -394,9 +366,13 @@ Deno.serve(guard(async (req: Request) => {
         ? await supa.from('price_history').upsert(rows, { onConflict: 'symbol,trading_date', ignoreDuplicates: false })
         : { error: null };
       if (!insErr && dailyOnlyRow) {
-        ({ error: insErr } = await supa.from('price_history')
-          .upsert({ ...dailyOnlyRow, source: 'yahoo_daily' }, { onConflict: 'symbol,trading_date', ignoreDuplicates: false }));
-        rows.push(dailyOnlyRow);
+        // STEP 254: this bar has open = close (Yahoo's partial daily bar) and the 1-minute lookup failed, so there is NO real open.
+        // A row that already exists keeps its stored open (only close / high / low / volume move); a missing row is left out until a real open exists.
+        const { data: kept, error: keepErr } = await supa.from('price_history')
+          .update({ high: dailyOnlyRow.high, low: dailyOnlyRow.low, close: dailyOnlyRow.close, volume: dailyOnlyRow.volume, fetched_at: new Date().toISOString() })
+          .eq('symbol', dailyOnlyRow.symbol).eq('trading_date', dailyOnlyRow.trading_date).select('id');
+        insErr = keepErr;
+        if (!keepErr && kept && kept.length) rows.push(dailyOnlyRow);
       }
       if (insErr) {
         const { error: dbStatusErr } = await supa.from('price_sync_status').upsert(

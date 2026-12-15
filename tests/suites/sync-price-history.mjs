@@ -36,12 +36,17 @@ at('2026-12-09T17:00:00Z');   // Wednesday 12:00 New York — the session has st
 const bars = sym => DB.tables.price_history.filter(r => r.symbol === sym);
 const status = sym => DB.tables.price_sync_status.find(r => r.symbol === sym);
 
-// 1) the one-minute lookup fails → today's daily bar is still stored, labelled, and the run is a success
+// 1) the one-minute lookup fails → STEP 254: there is no real open, so a NEW row is left out (never open = close); the symbol is "partial" and is retried
 reset(); oneMinuteUp = false; dailyThrough.SPY = '2026-12-09';
 let out = await run({ tickers: ['SPY'] });
-const spyToday = bars('SPY').find(r => r.trading_date === '2026-12-09');
-ok(spyToday && spyToday.close === 101 && spyToday.open === 101 && spyToday.high === 103 && spyToday.low === 98 && spyToday.volume === 1000 && spyToday.source === 'yahoo_daily', 'one-minute lookup fails → today\'s bar is kept from the daily chart (open/high/low/close/volume) with source "yahoo_daily"');
-ok(status('SPY').latest_date === '2026-12-09' && status('SPY').last_status === 'success' && out.run_status === 'success' && out.missing_today.length === 0, '… and the symbol is a normal success, latest date today');
+ok(!bars('SPY').some(r => r.trading_date === '2026-12-09'), 'one-minute lookup fails and no row exists → today\'s bar is left out (the close is never stored as the open)');
+ok(status('SPY').last_status === 'partial' && out.run_status === 'partial' && out.missing_today.includes('SPY'), '… and the symbol is "partial", so the next run retries it');
+// … but a row that already holds a real open keeps it: only close / high / low / volume move
+reset(); oneMinuteUp = false; dailyThrough.SPY = '2026-12-09';
+DB.tables.price_history.push({ symbol: 'SPY', trading_date: '2026-12-09', open: 99.5, high: 100, low: 99, close: 100, volume: 1 });
+out = await run({ tickers: ['SPY'] });
+const spyKept = bars('SPY').find(r => r.trading_date === '2026-12-09');
+ok(spyKept.open === 99.5 && spyKept.close === 101 && spyKept.high === 103 && spyKept.low === 98 && spyKept.volume === 1000 && status('SPY').last_status === 'success', 'an existing row keeps its real open (99.5) while close / high / low / volume are updated');
 
 // 2) the one-minute lookup works → the bar is repaired and keeps the normal source
 reset(); dailyThrough.AAPL = '2026-12-09';
@@ -51,12 +56,13 @@ ok(aapl && aapl.open === 99 && aapl.high === 103 && aapl.low === 98 && aapl.sour
 
 // 3) neither source has today → "partial", with the list of missing symbols; the finished ones stay "success"
 reset(); oneMinuteUp = false; dailyThrough.SPY = '2026-12-09'; dailyThrough.QQQ = '2026-12-08';
+DB.tables.price_history.push({ symbol: 'SPY', trading_date: '2026-12-09', open: 99.5, high: 100, low: 99, close: 100, volume: 1 });   // SPY already holds a real open
 out = await run({ tickers: ['SPY', 'QQQ'] });
 ok(status('QQQ').last_status === 'partial' && status('QQQ').latest_date === '2026-12-08' && status('QQQ').error_message === 'missing_2026-12-09' && status('SPY').last_status === 'success', 'no bar for today → QQQ is "partial" (missing_2026-12-09), SPY stays "success"');
 ok(out.run_status === 'partial' && JSON.stringify(out.missing_today) === '["QQQ"]' && out.partial === 1 && out.succeeded === 1 && out.failed === 0, `the run says "partial" and lists the missing symbol (${out.run_status} ${JSON.stringify(out.missing_today)})`);
 
 // 4) a partial symbol is retried on the next normal run (only "success" rows are skipped)
-status('SPY').last_synced_at = new Real().toISOString(); status('QQQ').last_synced_at = new Real().toISOString(); dailyThrough.QQQ = '2026-12-09';
+status('SPY').last_synced_at = new Real().toISOString(); status('QQQ').last_synced_at = new Real().toISOString(); dailyThrough.QQQ = '2026-12-09'; oneMinuteUp = true;
 out = await run({ tickers: ['SPY', 'QQQ'] });
 ok(out.processed === 1 && status('QQQ').last_status === 'success' && status('QQQ').latest_date === '2026-12-09', 'the partial symbol is picked up again by the next run and becomes a success once today\'s bar exists');
 
