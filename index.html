@@ -3913,6 +3913,7 @@ function mcfText(sym) {
 }
 function mcfPaint() {
   MCF.paintQueued = false;
+  if (typeof rrChips === 'function') { try { rrChips(); } catch (_) { /* the chip is optional */ } }   // STEP 274
   const missing = new Set();
   document.querySelectorAll('.wl-mcf:empty').forEach(el => {
     const text = mcfText(el.dataset.mcf);
@@ -17846,7 +17847,7 @@ function _spPopPanel(sym) {
   if (!mine) return '';
   const r = _spPopRows[sym] || {};
   const part = (id, html, style = '') => `<div id="${id}" data-sym="${_spEsc(sym)}"${style}>${html}</div>`;
-  return _ndPanel(sym, r) + `<div style="padding:10px 12px;border-bottom:1px solid var(--border2);">
+  return (JR_MAG.includes(sym) ? '' : (rrLoad(sym), `<div class="rr-box" data-rr-sym="${_spEsc(sym)}" style="padding:10px 12px;border-bottom:1px solid var(--border2);">${rrHtml(sym)}</div>`)) + _ndPanel(sym, r) + `<div style="padding:10px 12px;border-bottom:1px solid var(--border2);">
       <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin-bottom:6px;">SINGLE PATTERN · TRADE</div>${part('sp-pop-trade', _spPopTradeHtml(sym))}
       <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">RSI · LAST 10 DAYS</div>${part('sp-pop-rsi', _spPopRsiHtml(sym), ' style="font-size:10.5px;"')}
       <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">OPTIONS SPREAD</div>${part('sp-pop-spread', _spPopSpreadHtml(sym))}</div>`;
@@ -20040,7 +20041,7 @@ function jrTodayHtml() {
     </div>
   </div>
   ${jrDayResultHtml(JR.d)}
-  <!--jr-cards--><div style="margin-top:12px;">${cards || `<div class="jr-card" style="text-align:center;color:var(--text3);padding:22px;">No trades on this day yet — use <b>+ Stock trade</b> or <b>+ Options trade</b>.</div>`}</div>`;
+  <!--jr-cards--><div style="margin-top:12px;">${cards || `<div class="jr-card" style="text-align:center;color:var(--text3);padding:22px;">No trades on this day yet — use <b>+ Stock trade</b> or <b>+ Options trade</b>.</div>`}${exCardHtml()}</div>`;
 }
 
 async function jrSaveDay(field, val) {
@@ -20368,7 +20369,7 @@ function jrDayResultHtml(d) {
 }
 // STEP 69: a trade card is one line until you expand it (▸): ticker · session · shares / contracts · entry · exit · P&L.
 function jrCardToggle(k) { const e = JR.edit[k]; if (!e) return; e._open = !e._open; jrRender(); }
-function jrCardAll(open) { Object.values(JR.edit).forEach(e => { if ((e._origD || e.d) === JR.d) e._open = open; }); jrRender(); }
+function jrCardAll(open) { Object.values(JR.edit).forEach(e => { if ((e._origD || e.d) === JR.d) e._open = open; }); EX.open = open; exSaveOpen(); jrRender(); }   // STEP 274: the Examples / Charts card opens and folds with them
 // ⇄ Penny ↔ Options: everything typed so far stays; only the kind-specific defaults change.
 function jrCardSwitch(k) {
   const e = JR.edit[k]; if (!e) return;
@@ -21997,6 +21998,268 @@ async function mtLoad() {
   if (!MT.timer) MT.timer = setInterval(mtTick, 60000);
   if (MT.map.size) jrEodRender();
 }
+// STEP 274: run references in the Single Pattern pop-up (the blue 2-candle button): the stock's own runner history and the 3 most similar past runs of
+// other stocks (run_history / run_refs). Loaded when the pop-up opens, kept 5 minutes. A reference, not a forecast.
+const RR = { data: new Map(), flags: new Map(), flagBusy: false };
+const rrMD = d => String(d).slice(5, 7) + '/' + String(d).slice(8, 10);
+const rrPct = v => v == null ? '—' : (Number(v) > 0 ? '+' : '') + Math.round(Number(v)) + '%';
+async function rrLoad(sym) {
+  const hit = RR.data.get(sym); if (hit && (hit.busy || Date.now() - hit.at < 300000)) return;
+  const rec = { busy: true, at: Date.now(), hist: [], refs: null, err: null }; RR.data.set(sym, rec);
+  try {
+    const supa = await getSupabaseAsync();
+    const [h, r] = await Promise.all([supa.rpc('run_history', { p_symbol: sym }), supa.rpc('run_refs', { p_symbol: sym })]);
+    if (h.error) throw h.error; if (r.error) throw r.error;
+    rec.hist = Array.isArray(h.data) ? h.data : []; rec.refs = r.data && typeof r.data === 'object' ? r.data : null;
+  } catch (e) { rec.err = e.message; console.warn('Run references not loaded:', e.message); }
+  rec.busy = false; rec.at = Date.now();
+  document.querySelectorAll('[data-rr-sym]').forEach(el => { if (el.dataset.rrSym === sym) el.innerHTML = rrHtml(sym); });
+}
+const rrLink = (sym, d, text) => `<a href="#" class="rr-link" data-sym="${jrEsc(sym)}" data-d="${jrEsc(d)}" onclick="event.preventDefault();event.stopPropagation();jcOpenAt('${jrEsc(sym)}','${jrEsc(d)}')" title="Open the chart of ${jrEsc(sym)} at ${jrEsc(d)}" style="color:var(--cyan);text-decoration:underline;">${text}</a>`;
+function rrHtml(sym) {
+  const rec = RR.data.get(sym), head = (icon, t) => `<div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:0 0 4px;">${icon} ${t}</div>`, line = 'font-size:11px;color:#c0c8d4;line-height:1.5;';
+  if (!rec || rec.busy) return `${head('📜', 'OWN HISTORY')}<div style="${line}">${_spPopLoading}</div>`;
+  if (rec.err) return `<div style="${line}color:var(--text3);">Run references are not available right now.</div>`;
+  const hist = rec.hist, R = rec.refs || {}, refs = Array.isArray(R.refs) ? R.refs : [];
+  const own = hist.length
+    ? `${hist.length} run${hist.length === 1 ? '' : 's'} since 2024: ` + hist.slice(0, 8).map(h => `${rrLink(sym, h.d, rrMD(h.d))} ${rrPct(h.hi_pct)} ${h.held_half ? '<span style="color:var(--green);">held</span>' : '<span style="color:var(--red);">faded</span>'}`).join(' · ') + (hist.length > 8 ? ` · +${hist.length - 8} more` : '')
+    : 'no runner days since 2024';
+  const speed = R.speed_label ? `<b class="rr-speed" style="color:${R.speed === 'fast' ? 'var(--amber)' : 'var(--cyan)'};">${jrEsc(R.speed_label)}</b>` : '';
+  const sim = refs.length ? refs.map(r => `<div class="rr-ref" style="margin:1px 0;">${rrLink(r.symbol, r.d, `<b>${jrEsc(r.symbol)}</b> ${rrMD(r.d)}`)} · Day ${r.day_no} · float ${mcfFmt(r.float, false) || '?'}${r.speed === 'fast' ? ' ⚡' : r.speed === 'steady' ? ' · steady' : ''}${r.shape ? ' · ' + jrEsc(r.shape) : ''} <span style="color:var(--text3);">· high ${rrPct(r.hi_pct)}, close ${rrPct(r.close_pct)}</span></div>`).join('')
+    : 'no similar earlier runs to compare yet';
+  return `<div class="rr-own">${head('📜', 'OWN HISTORY')}<div style="${line}">${own}</div></div>
+    <div class="rr-sim" style="margin-top:8px;">${head('🔎', `LOOKS LIKE · Day ${R.day_no ?? 1}${R.float ? ' · float ' + (mcfFmt(R.float, false) || '') : ''}`)}${speed ? `<div style="font-size:10.5px;margin:-2px 0 3px;">${speed}</div>` : ''}<div style="${line}">${sim}</div></div>
+    <div class="rr-after" style="margin-top:8px;">${head('📊', 'WHAT HAPPENED AFTER')}<div style="${line}">${R.summary ? jrEsc(R.summary) : 'no summary yet'}</div><div style="font-size:9.5px;color:var(--text3);margin-top:2px;">Reference, not a forecast.</div></div>`;
+}
+// the small "ref" chip next to a ticker: up 10% or more today (from 4:00 AM) and at least one reference. Click opens the pop-up.
+function rrUpToday(sym, liveRows) {
+  const row = typeof _priceLive === 'object' && _priceLive ? _priceLive[sym] : null;
+  if (row && typeof _wlPriceLiveInfo === 'function' && _wlPriceLiveInfo(sym)) {
+    const pct = row.market_state === 'PRE' ? row.ext_change_pct : row.change_pct;
+    if (pct != null && Number.isFinite(Number(pct))) return Number(pct);
+  }
+  const r = liveRows && liveRows.get(sym); return r && r.chg != null ? Number(r.chg) : null;
+}
+function rrChips() {
+  const boxes = [...document.querySelectorAll('.wl-symbtns')]; if (!boxes.length) return;
+  let liveRows = null;
+  if (JR.eod && document.getElementById('jr-eod') && JR.eod.mode[JR.eod.tab] === 'live') { const D = JR.eod.data[jrEodKey()]; if (D && D.rows) liveRows = new Map(D.rows.map(r => [r.symbol, r])); }
+  const need = new Set();
+  boxes.forEach(box => {
+    const sym = box.querySelector('.wl-mcf')?.dataset.mcf; if (!sym) return;
+    const up = rrUpToday(sym, liveRows), f = RR.flags.get(sym), chip = box.querySelector('.rr-chip');
+    if (up == null || up < 10) { if (chip) chip.remove(); return; }
+    if (!f || Date.now() - f.at > 600000) need.add(sym);
+    if (f && f.n > 0 && !chip) box.insertAdjacentHTML('afterbegin', `<span class="rr-chip" title="${f.n} earlier run${f.n === 1 ? '' : 's'} to compare with — click for the run references" onclick="event.stopPropagation();openSymPattern('${sym}')" style="display:inline-block;margin-right:3px;padding:0 5px;border-radius:4px;font-size:10px;cursor:pointer;border:1px solid var(--cyan);color:var(--cyan);">ref</span>`);
+    else if (f && f.n === 0 && chip) chip.remove();
+  });
+  if (need.size && !RR.flagBusy) rrFlagsLoad([...need].slice(0, 60));
+}
+async function rrFlagsLoad(syms) {
+  RR.flagBusy = true;
+  try {
+    const supa = await getSupabaseAsync();
+    const { data, error } = await supa.rpc('run_ref_flags', { p_symbols: syms });
+    if (error) throw error;
+    const got = new Map((Array.isArray(data) ? data : []).map(r => [r.symbol, Number(r.n_refs) || 0]));
+    syms.forEach(s => RR.flags.set(s, { n: got.get(s) || 0, at: Date.now() }));
+  } catch (e) { console.warn('Run reference chips not loaded:', e.message); syms.forEach(s => RR.flags.set(s, { n: 0, at: Date.now() })); }
+  RR.flagBusy = false; rrChips();
+}
+// ══ EXAMPLES / CHARTS (STEP 274): your own chart pictures, kept in the app — a private Storage bucket + the chart_examples table (each user sees only their own).
+// Pictures are shown through short-lived signed addresses (never a public address). The same library is a card in the Journal (Today) and a pop-up in the Scan window.
+const EX_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }, EX_MAX = 10 * 1048576;
+const EX = { items: [], urls: new Map(), q: '', loaded: false, busy: false, err: '', at: 0, adding: 0, view: null, zoom: 1, panX: 0, panY: 0,
+  open: (() => { try { return localStorage.getItem('jr_ex_open') === '1'; } catch (_) { return false; } })() };
+function exCss() {
+  if (document.getElementById('ex-css')) return;
+  const st = document.createElement('style'); st.id = 'ex-css';
+  st.textContent = `.ex-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:8px}
+  .ex-tile{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--bg3);border:1px solid var(--border2);border-radius:8px;padding:6px;cursor:pointer;color:var(--text);font:inherit}
+  .ex-tile:hover{border-color:var(--cyan)} .ex-tile img{width:100%;height:96px;object-fit:cover;border-radius:5px;background:#000}
+  .ex-tile .ex-t{font-size:11.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .ex-tile .ex-d{font-size:10px;color:var(--text3)}
+  .ex-root.ex-drop{outline:2px dashed var(--cyan);outline-offset:4px}`;
+  document.head.appendChild(st);
+}
+async function exLoad(force) {
+  if (EX.busy || (!force && EX.loaded && Date.now() - EX.at < 480000)) return;
+  EX.busy = true; EX.err = ''; exPaint();
+  try {
+    const supa = await getSupabaseAsync();
+    const { data, error } = await supa.from('chart_examples').select('*').order('created_at', { ascending: false }).limit(500);
+    if (error) throw error;
+    EX.items = data || [];
+    await exSign(EX.items.map(i => i.file_path));
+    EX.loaded = true; EX.at = Date.now();
+  } catch (e) { EX.err = e.message || String(e); }
+  EX.busy = false; exPaint();
+}
+async function exSign(paths) {   // 10-minute addresses; one asked again a minute before it ends
+  const need = paths.filter(p => { const u = EX.urls.get(p); return !u || u.exp - Date.now() < 60000; });
+  if (!need.length) return;
+  const supa = await getSupabaseAsync();
+  const { data, error } = await supa.storage.from('chart-examples').createSignedUrls(need, 600);
+  if (error) throw error;
+  (data || []).forEach(r => { const url = r.signedUrl || r.signedURL; if (url && !r.error) EX.urls.set(r.path, { url, exp: Date.now() + 600000 }); });
+}
+let _exImgFix = 0;
+function exImgErr() { if (Date.now() - _exImgFix < 30000) return; _exImgFix = Date.now(); EX.urls.clear(); exLoad(true); }   // an address ran out: ask for new ones once
+const exFiltered = () => { const q = EX.q.trim().toLowerCase(); return !q ? EX.items : EX.items.filter(i => `${i.title} ${i.notes} ${(i.tags || []).join(' ')}`.toLowerCase().includes(q)); };
+const exDate = d => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+function exGridHtml() {
+  if (EX.err) return `<div class="ex-msg" style="color:var(--red);font-size:12px;padding:10px 2px;">Charts could not be loaded: ${jrEsc(EX.err)} <button class="jr-btn sm" onclick="exLoad(true)">Try again</button></div>`;
+  if (!EX.loaded) return `<div class="ex-msg" style="color:var(--text3);font-size:12px;padding:10px 2px;">Loading your charts…</div>`;
+  const list = exFiltered();
+  if (!list.length) return `<div class="ex-msg" style="color:var(--text3);font-size:12px;padding:10px 2px;">${EX.items.length ? 'No chart matches this search.' : 'No charts yet — use <b>+ Add chart</b> or drop pictures here.'}</div>`;
+  return `<div class="ex-grid">${list.map(i => { const u = EX.urls.get(i.file_path);
+    return `<button type="button" class="ex-tile" data-id="${jrEsc(i.id)}" onclick="exView('${jrEsc(i.id)}')" title="${jrEsc(i.title || 'Untitled')}">${u ? `<img src="${jrEsc(u.url)}" alt="" loading="lazy" onerror="exImgErr()">` : '<div style="height:96px;background:#000;border-radius:5px;"></div>'}<span class="ex-t">${jrEsc(i.title || 'Untitled')}</span><span class="ex-d">${exDate(i.created_at)}</span></button>`; }).join('')}</div>`;
+}
+function exRootHtml() {
+  exCss();
+  return `<div class="ex-root" ondragover="event.preventDefault();this.classList.add('ex-drop')" ondragleave="if(!this.contains(event.relatedTarget))this.classList.remove('ex-drop')" ondrop="event.preventDefault();this.classList.remove('ex-drop');exAdd(event.dataTransfer.files)">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <button type="button" class="jr-btn g sm ex-add" onclick="this.closest('.ex-root').querySelector('.ex-file').click()" title="PNG, JPG or WebP up to 10 MB — several at once">+ Add chart</button>
+      <input type="file" class="ex-file" multiple accept="image/png,image/jpeg,image/webp" style="display:none;" onchange="exAdd(this.files);this.value=''">
+      <input type="search" class="ex-q" value="${jrEsc(EX.q)}" placeholder="🔍 Search title, notes, tags" oninput="exSearch(this.value)" style="flex:1;min-width:140px;max-width:300px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;">
+      <span class="ex-count" style="font-size:11px;color:var(--text3);">${exCountText()}</span>
+      <span style="font-size:10.5px;color:var(--text3);">or drop pictures here</span></div>
+    <div class="ex-body">${exGridHtml()}</div></div>`;
+}
+const exCountText = () => EX.adding ? `adding ${EX.adding}…` : EX.loaded ? `${EX.items.length} chart${EX.items.length === 1 ? '' : 's'}` : '';
+function exPaint() {   // new data: redraw the pictures and the counts, never the search box (the cursor stays)
+  document.querySelectorAll('.ex-root').forEach(r => { const b = r.querySelector('.ex-body'), c = r.querySelector('.ex-count'); if (b) b.innerHTML = exGridHtml(); if (c) c.textContent = exCountText(); });
+  const t = document.getElementById('jr-ex-title'); if (t) t.textContent = exTitleText();
+  if (EX.view) exViewPaint();
+}
+const exTitleText = () => `${EX.open ? '▾' : '▸'} EXAMPLES / CHARTS${EX.loaded ? ' · ' + EX.items.length : ''}`;
+function exSearch(v) { EX.q = v; exPaint(); }
+function exToggle() { EX.open = !EX.open; exSaveOpen(); if (typeof jrRender === 'function') jrRender(); }
+function exSaveOpen() { try { localStorage.setItem('jr_ex_open', EX.open ? '1' : '0'); } catch (_) { /* the choice lasts until reload */ } }
+// the Journal card (below the Stock / Option trade cards)
+function exCardHtml() {
+  if (EX.open) exLoad();
+  return `<div id="jr-ex" style="margin-top:28px;">
+    <button type="button" id="jr-ex-title" onclick="exToggle()" aria-expanded="${EX.open}" title="${EX.open ? 'Fold' : 'Open'} the chart library" style="display:block;width:100%;text-align:left;background:none;border:none;border-bottom:2px solid var(--cyan);padding:0 0 4px;margin:0 0 10px;font:inherit;font-size:13px;font-weight:700;letter-spacing:1px;color:var(--cyan);cursor:pointer;">${exTitleText()}</button>
+    ${EX.open ? exRootHtml() : ''}</div>`;
+}
+// the Scan window's pop-up
+function exPopupOpen() {
+  document.getElementById('ex-pop')?.remove(); exCss();
+  const m = document.createElement('div'); m.id = 'ex-pop';
+  m.style.cssText = 'position:fixed;inset:0;z-index:9700;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;';
+  m.innerHTML = `<div role="dialog" aria-label="Examples / Charts" style="background:var(--bg2);border:1px solid var(--cyan);border-radius:10px;width:min(960px,96vw);max-height:88vh;display:flex;flex-direction:column;padding:14px 16px;box-shadow:0 8px 30px rgba(0,0,0,.55);">
+    <div style="display:flex;align-items:center;margin-bottom:8px;"><h3 style="margin:0;color:var(--cyan);letter-spacing:1px;font-size:14px;">📊 EXAMPLES / CHARTS</h3><button type="button" class="jr-btn sm" onclick="exPopupClose()" title="Close (Esc)" aria-label="Close" style="margin-left:auto;">✕</button></div>
+    <div style="overflow:auto;flex:1;">${exRootHtml()}</div></div>`;
+  m.addEventListener('click', e => { if (e.target === m) exPopupClose(); });
+  document.body.appendChild(m); exLoad();
+}
+function exPopupClose() { document.getElementById('ex-pop')?.remove(); }
+// add
+const exDims = f => new Promise((ok, no) => { const u = URL.createObjectURL(f), im = new Image(); im.onload = () => { URL.revokeObjectURL(u); ok({ w: im.naturalWidth, h: im.naturalHeight }); }; im.onerror = () => { URL.revokeObjectURL(u); no(new Error('not a readable picture')); }; im.src = u; });
+async function exAdd(list) {
+  const files = [...(list || [])]; if (!files.length) return;
+  const good = files.filter(f => EX_TYPES[f.type] && f.size > 0 && f.size <= EX_MAX), bad = files.filter(f => !good.includes(f));
+  if (bad.length) showToast('Charts', `${bad.length} file${bad.length > 1 ? 's' : ''} skipped — only PNG, JPG or WebP up to 10 MB: ${bad.map(f => f.name).join(', ')}`, 'error');
+  if (!good.length) return;
+  EX.adding = good.length; exPaint();
+  let done = 0;
+  try {
+    const supa = await getSupabaseAsync(), uid = (await supa.auth.getSession()).data?.session?.user?.id;
+    if (!uid) throw new Error('you are not signed in');
+    for (const f of good) {
+      try {
+        const dims = await exDims(f), path = `${uid}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${EX_TYPES[f.type]}`;
+        const up = await supa.storage.from('chart-examples').upload(path, f, { contentType: f.type, upsert: false });
+        if (up.error) throw up.error;
+        const ins = await supa.from('chart_examples').insert({ title: f.name.replace(/\.[^.]+$/, '').slice(0, 200), file_path: path, width: dims.w, height: dims.h }).select().single();
+        if (ins.error) { await supa.storage.from('chart-examples').remove([path]); throw ins.error; }
+        EX.items.unshift(ins.data); done++;
+      } catch (e) { showToast('Charts', `${f.name}: ${e.message || e}`, 'error'); }
+      EX.adding--; exPaint();
+    }
+    EX.items.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    await exSign(EX.items.map(i => i.file_path));
+  } catch (e) { showToast('Charts', 'Could not add: ' + (e.message || e), 'error'); }
+  EX.adding = 0; EX.loaded = true; exPaint();
+  if (done) showToast('Charts', `${done} chart${done > 1 ? 's' : ''} added`, 'success');
+}
+// viewer: zoom, prev / next, Esc closes; title, notes and tags are editable
+function exView(id) {
+  const ids = exFiltered().map(i => i.id), i = ids.indexOf(id); if (i < 0) return;
+  EX.view = { ids, i }; EX.zoom = 1; EX.panX = EX.panY = 0;
+  let v = document.getElementById('ex-viewer');
+  if (!v) { v = document.createElement('div'); v.id = 'ex-viewer'; v.style.cssText = 'position:fixed;inset:0;z-index:9800;background:rgba(0,0,0,.92);display:flex;flex-direction:column;'; document.body.appendChild(v); }
+  exViewPaint(true);
+}
+const exCur = () => EX.view && EX.items.find(x => x.id === EX.view.ids[EX.view.i]);
+function exViewPaint(full) {
+  const v = document.getElementById('ex-viewer'), it = exCur(); if (!v) return; if (!it) { exViewClose(); return; }
+  const u = EX.urls.get(it.file_path), n = EX.view.ids.length;
+  if (full || !v.querySelector('.ex-stage')) {
+    v.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:8px 12px;flex-wrap:wrap;">
+        <input class="ex-vt" aria-label="Title" value="${jrEsc(it.title)}" maxlength="200" placeholder="Title" onchange="exSave('title',this.value)" style="flex:1;min-width:160px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font:inherit;font-weight:700;">
+        <span class="ex-pos" style="font-size:11px;color:#9fb0c2;">${EX.view.i + 1} / ${n}</span>
+        <button type="button" class="jr-btn sm" onclick="exZoom(1/1.25)" title="Zoom out (−)">−</button><span class="ex-zl" style="font-size:11px;color:#9fb0c2;min-width:38px;text-align:center;">${Math.round(EX.zoom * 100)}%</span><button type="button" class="jr-btn sm" onclick="exZoom(1.25)" title="Zoom in (+)">+</button><button type="button" class="jr-btn sm" onclick="exZoom(0)" title="Fit to the window (0)">Fit</button>
+        <button type="button" class="jr-btn sm ex-close" onclick="exViewClose()" title="Close (Esc)" aria-label="Close the viewer">✕</button></div>
+      <div class="ex-stage" style="flex:1;min-height:0;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:grab;">
+        <button type="button" class="jr-btn ex-prev" onclick="exNav(-1)" title="Previous (←)" aria-label="Previous chart" style="position:absolute;left:10px;z-index:2;font-size:20px;">‹</button>
+        <img class="ex-img" alt="" draggable="false" style="max-width:100%;max-height:100%;transform-origin:center;user-select:none;">
+        <button type="button" class="jr-btn ex-next" onclick="exNav(1)" title="Next (→)" aria-label="Next chart" style="position:absolute;right:10px;z-index:2;font-size:20px;">›</button></div>
+      <div style="display:flex;gap:8px;align-items:flex-start;padding:8px 12px;flex-wrap:wrap;">
+        <textarea class="ex-vn" aria-label="Notes" rows="2" maxlength="5000" placeholder="Notes" onchange="exSave('notes',this.value)" style="flex:2;min-width:200px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font:inherit;resize:vertical;">${jrEsc(it.notes)}</textarea>
+        <input class="ex-vg" aria-label="Tags" value="${jrEsc((it.tags || []).join(', '))}" placeholder="Tags, separated by commas" onchange="exSave('tags',this.value)" style="flex:1;min-width:140px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font:inherit;">
+        <span class="ex-vd" style="font-size:10.5px;color:#9fb0c2;align-self:center;">${exDate(it.created_at)}${it.width ? ` · ${it.width}×${it.height}` : ''}</span>
+        <button type="button" class="jr-btn r sm ex-del" onclick="exDelete()" title="Delete this chart">Delete</button></div>`;
+    const st = v.querySelector('.ex-stage');
+    st.addEventListener('wheel', e => { e.preventDefault(); exZoom(e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+    st.addEventListener('dblclick', () => exZoom(EX.zoom > 1 ? 0 : 2));
+    let drag = null;
+    st.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; drag = { x: e.clientX, y: e.clientY, px: EX.panX, py: EX.panY }; st.setPointerCapture(e.pointerId); st.style.cursor = 'grabbing'; });
+    st.addEventListener('pointermove', e => { if (!drag || EX.zoom <= 1) return; EX.panX = drag.px + e.clientX - drag.x; EX.panY = drag.py + e.clientY - drag.y; exApplyZoom(); });
+    st.addEventListener('pointerup', () => { drag = null; st.style.cursor = 'grab'; });
+  } else {
+    v.querySelector('.ex-pos').textContent = `${EX.view.i + 1} / ${n}`;
+  }
+  const img = v.querySelector('.ex-img'); if (u && img.getAttribute('src') !== u.url) { img.src = u.url; img.onerror = exImgErr; }
+  v.querySelector('.ex-prev').style.display = v.querySelector('.ex-next').style.display = n > 1 ? '' : 'none';
+  exApplyZoom();
+}
+function exApplyZoom() { const v = document.getElementById('ex-viewer'); if (!v) return; const img = v.querySelector('.ex-img'); if (img) img.style.transform = `translate(${EX.panX}px,${EX.panY}px) scale(${EX.zoom})`; const l = v.querySelector('.ex-zl'); if (l) l.textContent = Math.round(EX.zoom * 100) + '%'; }
+function exZoom(f) { if (!f) { EX.zoom = 1; EX.panX = EX.panY = 0; } else { EX.zoom = Math.min(8, Math.max(0.25, EX.zoom * f)); if (EX.zoom <= 1) EX.panX = EX.panY = 0; } exApplyZoom(); }
+function exNav(d) { if (!EX.view) return; const n = EX.view.ids.length; EX.view.i = (EX.view.i + d + n) % n; EX.zoom = 1; EX.panX = EX.panY = 0; exSign(EX.items.map(i => i.file_path)).then(() => exViewPaint(true), () => exViewPaint(true)); exViewPaint(true); }
+function exViewClose() { document.getElementById('ex-viewer')?.remove(); EX.view = null; }
+async function exSave(field, raw) {
+  const it = exCur(); if (!it) return;
+  const val = field === 'tags' ? [...new Set(String(raw).split(/[,;]+/).map(t => t.trim()).filter(Boolean))].slice(0, 20) : String(raw).slice(0, field === 'title' ? 200 : 5000);
+  const before = it[field]; it[field] = val;
+  try {
+    const supa = await getSupabaseAsync(), { error } = await supa.from('chart_examples').update({ [field]: val }).eq('id', it.id);
+    if (error) throw error;
+  } catch (e) { it[field] = before; showToast('Charts', 'Not saved: ' + (e.message || e), 'error'); }
+  exPaint();
+}
+async function exDelete() {
+  const it = exCur(); if (!it) return;
+  if (!confirm(`Delete "${it.title || 'Untitled'}"? The picture is removed for good.`)) return;
+  try {
+    const supa = await getSupabaseAsync();
+    const rm = await supa.storage.from('chart-examples').remove([it.file_path]); if (rm.error) throw rm.error;
+    const del = await supa.from('chart_examples').delete().eq('id', it.id); if (del.error) throw del.error;
+    EX.items = EX.items.filter(x => x.id !== it.id); EX.urls.delete(it.file_path);
+    EX.view.ids = EX.view.ids.filter(x => x !== it.id);
+    if (!EX.view.ids.length) exViewClose(); else EX.view.i = Math.min(EX.view.i, EX.view.ids.length - 1);
+    exPaint(); if (EX.view) exViewPaint(true);
+  } catch (e) { showToast('Charts', 'Not deleted: ' + (e.message || e), 'error'); }
+}
+document.addEventListener('keydown', e => {   // capture: while the viewer / pop-up is open its keys win over the Scan window's and the chart's
+  const v = document.getElementById('ex-viewer'), pop = document.getElementById('ex-pop');
+  if (!v && !pop) return;
+  const typing = e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName);
+  if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (v) exViewClose(); else exPopupClose(); return; }
+  if (!v || typing) return;
+  if (e.key === 'ArrowLeft') { e.stopPropagation(); exNav(-1); } else if (e.key === 'ArrowRight') { e.stopPropagation(); exNav(1); }
+  else if (e.key === '+' || e.key === '=') exZoom(1.25); else if (e.key === '-') exZoom(1 / 1.25); else if (e.key === '0') exZoom(0);
+}, true);
 const mtMin = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 function mtLabel(w) {   // "9:30–10:00"; outside regular hours AM / PM is added, because 4:00 happens twice
   const h = t => `${(Number(t.slice(0, 2)) % 12) || 12}:${t.slice(3, 5)}`, a = mtMin(w.window_start), b = mtMin(w.window_end);
@@ -22284,7 +22547,7 @@ function jrEodRender() {
       }).join('')}</table></div></div>` : '';
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;width:100%;height:100%;box-sizing:border-box;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.55);display:flex;flex-direction:column;padding:16px 18px;">
     <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${[['small', 'Small stocks', E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20'], ['large', 'Large caps', E.mode.large === 'live' ? '$10+ and $100M+' : '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks'], ['etf', 'ETFs', '2x / 3x · bull / bear']].map(([t, l, sub]) =>
-      `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
+      `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm ex-open-btn" onclick="exPopupOpen()" title="Your saved chart examples (add, view, delete)">📊 Charts</button><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
     <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + (D.d && D.d !== jrToday() ? ' · ' + jrShowMD(D.d) : '') : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(live ? D.d || jrToday() : D.d || rows.find(r => r.d)?.d ? jrDayAfter(D.d || rows.find(r => r.d).d) : next)}
       <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') + (live && !D.none ? ` · <span id="jr-eod-upd" title="Refreshes by itself every 60 seconds while this window is open">updated ${jrEodClock(D.at)}</span>` : '') : ''}</span></h3>
     ${D.rebuilt ? `<div id="jr-eod-rebuilt" style="font-size:11px;color:var(--amber);margin-bottom:4px;">Rebuilt from price history — after-hours, float rotation and phase line not available.</div>` : ''}
@@ -24715,6 +24978,17 @@ async function jcPop(sym, tf, yrs) {
   JC.chart = await jcDraw(document.getElementById('jc-pop-box'), sym, _jcPopTf, _jcPopY, false);
 }
 // ---- full view: covers the page below the top banner ----
+// STEP 274: open the full chart on a past day (a run date from the references): daily candles, as many years back as needed, centred on that day
+async function jcOpenAt(sym, date) {
+  if (typeof hideHoverPopup === 'function') hideHoverPopup();
+  const was = [_jcPopTf, _jcPopY], years = Math.max(1, Math.ceil((Date.now() - Date.parse(date + 'T12:00:00Z')) / (366 * 864e5)));
+  JC.focus = date; _jcPopTf = 'D'; _jcPopY = years;
+  try { await jcOpenFull(sym); } finally { [_jcPopTf, _jcPopY] = was; }
+}
+function jcFocusDay(H, date) {
+  const i = H.rows.findIndex(r => r.time >= date); if (i < 0) return;
+  H.ch.timeScale().setVisibleLogicalRange({ from: Math.max(-2, i - 25), to: Math.min(H.rows.length + 2, i + 25) });
+}
 async function jcOpenFull(sym) {
   jcToolsClose();
   await jcDrawLoad(sym); JC.vmax = 0; JC.pz = 1; JC.pbox = null; JC.pman = false;
@@ -24801,7 +25075,7 @@ function jcFullRender() {
     if (tfs && act && tfs.scrollWidth > tfs.clientWidth + 1) tfs.scrollLeft = Math.max(0, act.getBoundingClientRect().left - tfs.getBoundingClientRect().left + tfs.scrollLeft - 24); }
   if (JC.full) { try { JC.full.remove(); } catch (_) {} JC.full = null; }
   jcBarRefresh(); jcToolApply(); phPop(JC.sym); jcPriceHead(JC.sym);
-  jcDraw(document.getElementById('jc-full-box'), JC.sym, JC.tf, JC.yrs, true).then(c => { JC.full = c; jcToolApply(); if (c) { jcPboxSync(c); c.ch.timeScale().subscribeVisibleLogicalRangeChange(() => { if (JC.full === c) jcPboxSync(c); }); } });
+  jcDraw(document.getElementById('jc-full-box'), JC.sym, JC.tf, JC.yrs, true).then(c => { JC.full = c; jcToolApply(); if (c && JC.focus) { jcFocusDay(c, JC.focus); JC.focus = null; } if (c) { jcPboxSync(c); c.ch.timeScale().subscribeVisibleLogicalRangeChange(() => { if (JC.full === c) jcPboxSync(c); }); } });
 }
 function jcVisMax(H) {   // highest volume bar in view
   const r = H.vc.timeScale().getVisibleLogicalRange(); const a = Math.max(0, Math.floor(r ? r.from : 0)), b = Math.min(H.rows.length - 1, Math.ceil(r ? r.to : H.rows.length - 1));
