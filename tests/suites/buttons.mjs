@@ -140,7 +140,7 @@ async function run(bt, bname, opts, label) {
     await page.mouse.click(4, R.vh - 40); await page.waitForTimeout(150);
     ok(outside && await page.evaluate(() => !!document.getElementById('jr-eod')), `${tag}: the app is under the pointer outside the window, and a click there does NOT close it`);
     // ---- drag
-    const bar = await rect(page, '#jr-eod [data-eod-drag]'); const gap = await page.evaluate(() => { const b = document.querySelector('#jr-eod [data-eod-drag]'), last = [...b.querySelectorAll(':scope > button')].pop(), pop = b.querySelector('.pop-btn'); return Math.round((last.getBoundingClientRect().right + pop.getBoundingClientRect().left) / 2); });   // the empty stretch between the last tab and Pop out (a tab button does not drag)
+    const bar = await rect(page, '#jr-eod [data-eod-drag]'); const gap = await page.evaluate(() => { const b = document.querySelector('#jr-eod [data-eod-drag]'), last = [...b.querySelectorAll(':scope > button:not(.pop-btn):not(.ex-open-btn)')].pop(), pop = b.querySelector('.ex-open-btn') || b.querySelector('.pop-btn'); return Math.round((last.getBoundingClientRect().right + pop.getBoundingClientRect().left) / 2); });   // the empty stretch between the last tab and Pop out (a tab button does not drag)
     const gx = gap, gy = bar.t + Math.round(bar.h / 2);
     await page.mouse.move(gx, gy); await page.mouse.down(); await page.mouse.move(gx - 100, gy + 30, { steps: 6 }); await page.mouse.up();
     const R1 = await rect(page); ok(near(R1.l, R.l - 100) && near(R1.t, R.t + 30) && R1.w === R.w, `${tag}: dragging the top bar moves the window (${R.l},${R.t} → ${R1.l},${R1.t})`);
