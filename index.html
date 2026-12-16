@@ -17849,7 +17849,8 @@ function _spPopPanel(sym) {
   const part = (id, html, style = '') => `<div id="${id}" data-sym="${_spEsc(sym)}"${style}>${html}</div>`;
   return (JR_MAG.includes(sym) ? '' : (rrLoad(sym), `<div class="rr-box" data-rr-sym="${_spEsc(sym)}" style="padding:10px 12px;border-bottom:1px solid var(--border2);">${rrHtml(sym)}</div>`)) + _ndPanel(sym, r) + `<div style="padding:10px 12px;border-bottom:1px solid var(--border2);">
       <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin-bottom:6px;">SINGLE PATTERN · TRADE</div>${part('sp-pop-trade', _spPopTradeHtml(sym))}
-      <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">RSI · LAST 10 DAYS</div>${part('sp-pop-rsi', _spPopRsiHtml(sym), ' style="font-size:10.5px;"')}
+      ${JR_MAG.includes(sym) ? (mrLoad(), `<div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">RSI 4D</div><div data-mr-sym="${_spEsc(sym)}">${mrPopHtml(sym)}</div>`) : ''}
+      <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;" title="Daily RSI with a 14-day period, one value per trading day, newest on the right">RSI 14 · LAST 10 DAYS</div>${part('sp-pop-rsi', _spPopRsiHtml(sym), ' style="font-size:10.5px;"')}
       <div style="font-size:9px;letter-spacing:1px;color:#e0e0e0;margin:10px 0 6px;">OPTIONS SPREAD</div>${part('sp-pop-spread', _spPopSpreadHtml(sym))}</div>`;
 }
 function _spPopRsiHtml(sym) { return _spPopBusy[sym]?.has('trade') ? _spPopLoading : _spRsi10(_spPopRows[sym] || {}); }
@@ -21855,6 +21856,7 @@ async function jrEodScan(tab, mode, run, auto) {
       const res = await jrEodRun(k, t, null);
       if (E.kind === k && E.mode[t] === 'live' && !E.date) show({ at: Date.now(), rows: res.rows, d: res.d, auto: true });   // only if the window is still on the same list
       if (t !== 'mag' && t !== 'etf') jrEodSpPxEnsure(false);
+      if (t === 'mag') mrLoad(true);   // STEP 273: the RSI 4D numbers follow the same 60-second refresh
     } catch (e) { console.warn('[scan] auto refresh failed:', e.message); }   // the list on screen stays as it was
     finally { E.autoBusy = false; }
     jrEodRender();
@@ -21879,6 +21881,7 @@ async function jrEodScan(tab, mode, run, auto) {
         show(d);
       }
     } catch (e) { showToast('Scan', 'Scan failed: ' + e.message, 'error'); if (!E.data[key] || E.data[key].none) E.data[key] = { at: 0, rows: [], err: e.message }; }
+    if (t === 'mag') mrLoad(true);
     if (live && t !== 'mag' && t !== 'etf') jrEodSpPxEnsure(true);   // Rescan also refreshes the prices in the Single Pattern box
   }
   jrEodRender();
@@ -22260,6 +22263,45 @@ document.addEventListener('keydown', e => {   // capture: while the viewer / pop
   if (e.key === 'ArrowLeft') { e.stopPropagation(); exNav(-1); } else if (e.key === 'ArrowRight') { e.stopPropagation(); exNav(1); }
   else if (e.key === '+' || e.key === '=') exZoom(1.25); else if (e.key === '-') exZoom(1 / 1.25); else if (e.key === '0') exZoom(0);
 }, true);
+// STEP 273: MAG 7+ RSI 4D — today's RSI 4D, the day status ("3rd down day") and the Dip / Bounce score, from mag_rsi_today (one row per MAG 7+ stock).
+// The last close is the live price during the session. Loaded when the MAG 7+ tab or the pop-up needs it, at most once a minute.
+const MR = { map: new Map(), at: 0, busy: false, sig: '' };
+async function mrLoad(force) {
+  if (MR.busy || (!force && MR.at && Date.now() - MR.at < 55000)) return;
+  MR.busy = true; let changed = false;
+  try {
+    const supa = await getSupabaseAsync();
+    const { data, error } = await supa.rpc('mag_rsi_today');
+    if (error) throw error;
+    const list = Array.isArray(data) ? data : [], sig = JSON.stringify(list);
+    changed = sig !== MR.sig; MR.sig = sig; MR.map = new Map(list.map(r => [r.symbol, r]));
+  } catch (e) { console.warn('RSI 4D not loaded:', e.message); }
+  MR.busy = false; MR.at = Date.now();
+  if (changed) mrPaint();
+}
+function mrPaint() {   // new numbers: redraw what shows them (the MAG 7+ list, the pop-up block)
+  if (JR.eod && JR.eod.tab === 'mag' && document.getElementById('jr-eod')) jrEodRender();
+  document.querySelectorAll('[data-mr-sym]').forEach(el => { el.innerHTML = mrPopHtml(el.dataset.mrSym); });
+}
+const mrTip = r => `RSI 4D ${r.rsi4}${r.rsi14 != null ? ' · RSI 14 ' + r.rsi14 : ''} — ${r.status || '—'} (${r.live ? 'live price' : 'last close'})${r.stats_line ? '\n' + (r.signal === 'dip' ? 'Dip' : 'Bounce') + ': ' + r.stats_line : ''}`;
+function mrBadge(r) {
+  if (r.signal !== 'dip' && r.signal !== 'bounce') return '';
+  const dip = r.signal === 'dip', col = dip ? 'var(--green)' : '#3b82f6';
+  return ` <span class="mr-badge ${dip ? 'mr-dip' : 'mr-bounce'}" style="display:inline-block;padding:0 5px;border-radius:4px;font-size:10px;white-space:nowrap;border:1px solid ${col};color:${col};">${dip ? 'Dip' : 'Bounce'}${r.score_pct == null ? '' : ' ' + Math.round(r.score_pct) + '%'}</span>`;
+}
+function mrCell(sym) {
+  const r = MR.map.get(sym);
+  if (!r || r.rsi4 == null) return `<td class="mr-cell" data-mr="${sym}" style="color:var(--text3);">${MR.at ? '—' : '…'}</td>`;
+  const low = Number(r.rsi4) <= 15;
+  return `<td class="mr-cell" data-mr="${sym}" title="${jrEsc(mrTip(r))}" style="white-space:nowrap;"><b class="mr-val${low ? ' mr-low' : ''}" style="color:${low ? 'var(--green)' : 'var(--text3)'};">${Number(r.rsi4)}</b>${mrBadge(r)}</td>`;
+}
+function mrPopHtml(sym) {
+  const r = MR.map.get(sym);
+  if (!r || r.rsi4 == null) return MR.at ? '<span style="font-size:11px;color:#8090a0;">no RSI 4D yet</span>' : _spPopLoading;
+  const low = Number(r.rsi4) <= 15, sigCol = r.signal === 'dip' ? 'var(--green)' : '#3b82f6';
+  return `<div style="display:flex;gap:6px;flex-wrap:wrap;">${_spPopBox('RSI 4D', Number(r.rsi4), low ? 'var(--green)' : '', r.rsi14 != null ? 'RSI 14 ' + Number(r.rsi14) : '')}${_spPopBox('STATUS', jrEsc(r.status || '—'), '', r.live ? 'live price' : 'last close')}${r.signal ? _spPopBox(r.signal === 'dip' ? 'DIP' : 'BOUNCE', r.score_pct == null ? '—' : Math.round(r.score_pct) + '%', sigCol, r.signal === 'dip' ? 'next day closes higher' : 'trades above that close next day') : ''}</div>`
+    + (r.stats_line ? `<div style="font-size:10.5px;color:#c0c8d4;margin-top:4px;">${jrEsc(r.stats_line)}</div>` : '');
+}
 const mtMin = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 function mtLabel(w) {   // "9:30–10:00"; outside regular hours AM / PM is added, because 4:00 happens twice
   const h = t => `${(Number(t.slice(0, 2)) % 12) || 12}:${t.slice(3, 5)}`, a = mtMin(w.window_start), b = mtMin(w.window_end);
@@ -22378,7 +22420,7 @@ function jrEodRowHtml(r, i, opt) {
   const pick = opt.one
     ? `<button class="jr-btn g sm" ${onList || room <= 0 ? 'disabled' : ''} onclick="jrWatchAdd('${lk}',['${r.symbol}'],false,'${next}').then(ok=>ok&&jrEodRender())" title="${onList ? 'Already on the list for ' + jrShowMD(next) : room <= 0 ? 'The ' + lk + ' list is full' : 'Add to the ' + lk + ' list for ' + jrShowMD(next)}">${onList ? '✓ on list' : '+ Add'}</button>`
     : `<input type="checkbox" ${on || onList ? 'checked' : ''} ${dis ? 'disabled' : ''} title="${onList ? 'Already on the list for ' + jrShowMD(next) : dis ? 'The list is full' : 'Add to the list for ' + jrShowMD(next)}" onchange="jrEodTog('${r.symbol}')">`;
-  if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${_wlSymBtns(r.symbol)}</td><td colspan="6" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}
+  if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${_wlSymBtns(r.symbol)}</td><td colspan="${opt.mag ? 7 : 6}" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}
     <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart">📈 Chart</button></td></tr>`;
   if (opt.etf) {   // STEP 270: leveraged / inverse ETF — leverage chip, and the underlying with its own % change today. No list checkbox: ETFs never go on the stock lists
     const lev = r.leverage == null ? null : Math.abs(Number(r.leverage)), bear = r.direction === 'bear', bull = r.direction === 'bull';
@@ -22399,7 +22441,7 @@ function jrEodRowHtml(r, i, opt) {
     return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
     <td>${pick}</td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${wmMarks(r.symbol, { noMeter: true })}${_wlSymBtns(r.symbol)}</td><td>${px(r.close)}</td>
     <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
-    <td style="white-space:nowrap;letter-spacing:-1px;" title="1 square = ${r.step ?? '?'}% for ${r.symbol} (5 squares = one of its top-5% days)">${sq}</td>
+    <td style="white-space:nowrap;letter-spacing:-1px;" title="1 square = ${r.step ?? '?'}% for ${r.symbol} (5 squares = one of its top-5% days)">${sq}</td>${mrCell(r.symbol)}
     <td title="Volume today ÷ (20-day average × the share of a normal day done by now)">${r.rv == null ? '—' : r.rv + '×'}${r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
     <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
     <td title="Odds of one more square, by volume pace (12 months of MAG 7+)">${r.odds == null ? '—' : '<b>' + r.odds + '%</b>'}${r.sess && r.sess !== 'regular' ? `<div style="font-size:9.5px;color:var(--text3);">${r.sess}</div>` : ''}</td>
@@ -22506,12 +22548,12 @@ function jrEodRender() {
   const TAB = { small: 'Small stocks', large: 'Large caps', mag: 'MAG 7+', etf: 'ETFs' }[tab];
   const room = JR_WCAP[lk] - (JR.watch || []).filter(w => w.d === next && w.kind === lk).length;
   const keep = document.getElementById('jr-eod-sym')?.value || '';
-  const headMag = `<tr><th></th><th>#</th><th>Ticker</th><th>Price</th><th>Change</th><th title="The Telegram strength meter">Meter</th><th title="Volume today ÷ (20-day average × share of a normal day done by now)">Vol. pace</th><th>$ traded</th><th title="Odds of one more square">Odds</th><th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>`;
+  const headMag = `<tr><th></th><th>#</th><th>Ticker</th><th>Price</th><th>Change</th><th title="The Telegram strength meter">Meter</th><th title="RSI of the last 4 days (Wilder). Green at 15 or lower. Dip / Bounce badge = the signal and how often it worked on MAG 7+ since 2024. Hover for the day status">RSI 4D</th><th title="Volume today ÷ (20-day average × share of a normal day done by now)">Vol. pace</th><th>$ traded</th><th title="Odds of one more square">Odds</th><th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>`;
   const head = `<tr><th></th><th>#</th><th>Ticker</th><th>${live ? 'Price' : 'Close'}</th><th>Change</th><th title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">Rel. vol</th><th>$ traded</th><th>Why</th><th title="Higher = more signals lined up">Score</th><th></th></tr>`;
   const etfHead = `<tr><th></th><th>#</th><th>Ticker</th><th>${live ? 'Price' : 'Close'}</th><th>Change</th><th title="The stock or index the fund follows, and its own change today">Underlying</th><th title="${live ? 'Volume today so far (incl. pre-market) ÷ the 20-day average at this time of day' : 'That day\'s volume ÷ the 20-day average'}">Rel. vol</th><th>$ traded</th><th>Why</th><th title="Higher = more signals lined up">Score</th><th></th></tr>`;
   const baseHead = tab !== 'mag' ? head : mag ? headMag : head.replace('<th></th></tr>', '<th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>');
   const mainHead = tab === 'etf' ? etfHead : tab === 'small' ? baseHead : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
-  if (tab === 'mag') mtLoad();
+  if (tab === 'mag') { mtLoad(); mrLoad(); }
   if (live && tab !== 'mag' && tab !== 'etf') jrEodSpPxEnsure(false);
   if (tab !== 'mag' && tab !== 'etf' && _spRows === null && !_spLoading) jrEodSpLoad();   // the box reads the Single Pattern data; load it once if nothing has yet
   cfLoad(); CF.shown = cfSig(); if (tab !== 'etf') cfMarkSeen(tab);
@@ -24139,7 +24181,19 @@ function jcColorApply() { document.querySelectorAll('#jc-full .jc-col').forEach(
 const JC_MA = [[3, '#facc15'], [8, '#a855f7'], [15, '#22c55e'], [50, '#3b82f6'], [100, null], [200, '#ef4444']];
 const jcMaColor = (c) => c || (document.body.classList.contains('light-mode') ? '#111111' : '#ffffff');
 JC.ma = jcPref('ma', { 3: 1, 8: 1, 15: 1, 50: 1, 100: 1, 200: 1 }); JC.sr = jcPref('sr', true); JC.vsplit = jcPref('vsplit', 0.24);
+JC.rsi = jcPref('rsi', true); JC.rsiN = jcPref('rsin', 4) === 14 ? 14 : 4;   // STEP 273: RSI panel under the volume (shown by default), RSI 4D or RSI 14
 JC.tool = null; JC.draw = {};
+// STEP 273: Wilder RSI of the closes (the same steps as the database's rsi_series / rsi_series_n): null until n changes have been seen
+function jcRsi(all, n) {
+  const out = new Array(all.length).fill(null); let ag = 0, al = 0;
+  for (let i = 1; i < all.length; i++) {
+    const g = Math.max(all[i].close - all[i - 1].close, 0), l = Math.max(all[i - 1].close - all[i].close, 0);
+    if (i <= n) { ag += g / n; al += l / n; } else { ag = (ag * (n - 1) + g) / n; al = (al * (n - 1) + l) / n; }
+    if (i >= n) out[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  }
+  return out;
+}
+const JC_RSI_LINES = { 4: [15, 85], 14: [30, 70] };
 const jcSec = t => typeof t === 'string' ? Date.UTC(+t.slice(0, 4), +t.slice(5, 7) - 1, +t.slice(8, 10)) / 1000 : t;
 async function jcDaily(supa, sym, from) {
   let out = [];
@@ -24358,8 +24412,10 @@ async function jcDraw(el, sym, tf, yrs, big) {
       <div class="jc-sep" title="${big ? 'Drag up or down to make the volume taller or shorter' : ''}" style="flex:0 0 ${big ? 12 : 6}px;position:relative;${big ? 'cursor:row-resize;touch-action:none;' : ''}">
         <div style="position:absolute;left:0;right:0;top:50%;height:2px;margin-top:-1px;background:${light ? 'rgba(0,0,0,.25)' : 'rgba(0,212,255,.35)'};"></div>
         ${big ? `<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:0 8px;font-size:10px;line-height:10px;border-radius:6px;background:${light ? '#dfe7ee' : '#183a57'};color:${light ? '#33475b' : '#9fd8ec'};border:1px solid ${light ? 'rgba(0,0,0,.2)' : 'rgba(0,212,255,.45)'};">⇕ volume</div>` : ''}</div>
-      <div class="jc-vol" style="flex:0 0 ${(split * 100).toFixed(1)}%;min-height:40px;position:relative;"></div></div>`;
-  const wrap = el.querySelector('.jc-wrap'), top = el.querySelector('.jc-top'), vol = el.querySelector('.jc-vol'), sep = el.querySelector('.jc-sep');
+      <div class="jc-vol" style="flex:0 0 ${(split * 100).toFixed(1)}%;min-height:40px;position:relative;"></div>
+      ${big && JC.rsi ? `<div class="jc-rsisep" style="flex:0 0 6px;position:relative;"><div style="position:absolute;left:0;right:0;top:50%;height:2px;margin-top:-1px;background:${light ? 'rgba(0,0,0,.25)' : 'rgba(0,212,255,.35)'};"></div></div>
+      <div class="jc-rsi" style="flex:0 0 ${(Math.min(0.3, split) * 100).toFixed(1)}%;min-height:70px;position:relative;"></div>` : ''}</div>`;
+  const wrap = el.querySelector('.jc-wrap'), top = el.querySelector('.jc-top'), vol = el.querySelector('.jc-vol'), sep = el.querySelector('.jc-sep'), rsiEl = el.querySelector('.jc-rsi');
   const LC = window.LightweightCharts, px = rows[rows.length - 1].close < 1;
   const base = {
     autoSize: true,
@@ -24370,7 +24426,10 @@ async function jcDraw(el, sym, tf, yrs, big) {
     timeScale: { visible: false, rightOffset: 3 } });
   const vc = LC.createChart(vol, { ...base,   // volume: no free axis drag (it could push 0 off the bottom) — the axis drag below changes VOL MAX instead, always anchored at 0
     handleScale: big ? { axisPressedMouseMove: { time: true, price: false }, axisDoubleClickReset: { time: true, price: false }, mouseWheel: true, pinch: true } : false, rightPriceScale: { borderVisible: false, minimumWidth: big ? 84 : 62, scaleMargins: { top: 0.12, bottom: 0.04 } },
-    timeScale: { borderVisible: false, timeVisible: !!JC_INTRA[tf], secondsVisible: false, rightOffset: 3 } });
+    timeScale: { visible: !rsiEl, borderVisible: false, timeVisible: !!JC_INTRA[tf], secondsVisible: false, rightOffset: 3 } });   // with the RSI panel the date axis is the bottom one
+  const rc = rsiEl ? LC.createChart(rsiEl, { ...base, handleScale: big ? { axisPressedMouseMove: { time: true, price: false }, axisDoubleClickReset: { time: true, price: false }, mouseWheel: true, pinch: true } : false,
+    rightPriceScale: { borderVisible: false, minimumWidth: big ? 84 : 62, scaleMargins: { top: 0.1, bottom: 0.1 } },
+    timeScale: { borderVisible: false, timeVisible: !!JC_INTRA[tf], secondsVisible: false, rightOffset: 3 } }) : null;
   const HH = {};   // STEP 303: the chart object, filled in below (the price-scale provider needs its candles)
   const f = p => p < 0 ? '' : (px ? p.toFixed(4) : p.toFixed(2));
   const cs = ch.addCandlestickSeries({ upColor: '#22c55e', downColor: '#ef4444', borderUpColor: '#22c55e', borderDownColor: '#ef4444', wickUpColor: '#22c55e', wickDownColor: '#ef4444',
@@ -24383,10 +24442,31 @@ async function jcDraw(el, sym, tf, yrs, big) {
   const vs = vc.addHistogramSeries({ priceFormat: { type: 'custom', formatter: vfmt, minMove: 1 }, priceLineVisible: false,
     autoscaleInfoProvider: orig => JC.vmax ? { priceRange: { minValue: 0, maxValue: JC.vmax } } : orig() });
   vs.setData(rows.map(jcVolBar));
-  const H = { ch, vc, cs, vs, rows, all, start, big, sym, tf, top, lines: [], ma: {}, alive: true, lv: null, pats: [],
+  const H = { ch, vc, rc, cs, vs, rows, all, start, big, sym, tf, top, lines: [], ma: {}, alive: true, lv: null, pats: [],
     timeScale: () => ch.timeScale(),
-    remove() { this.alive = false; clearInterval(this.liveTimer); try { ch.remove(); } catch (_) {} try { vc.remove(); } catch (_) {} } };
+    remove() { this.alive = false; clearInterval(this.liveTimer); try { ch.remove(); } catch (_) {} try { vc.remove(); } catch (_) {} try { rc && rc.remove(); } catch (_) {} } };
   H.lastPx = lastPx; H.mag = isMag; HH.h = H;
+  // STEP 273: RSI panel (RSI 4D or RSI 14 of the same candles, whatever the time frame); the warm-up candles before the visible range are used too
+  const rsiTimeKey = r => typeof r.time === 'object' ? JSON.stringify(r.time) : r.time;
+  H.rsiMap = new Map();
+  const rsiFill = () => { const vals = jcRsi(H.all, JC.rsiN); H.rsiMap = new Map(H.all.map((r, i) => [rsiTimeKey(r), vals[i]])); return vals; };
+  if (rc) {
+    const lineCol = light ? '#7c3aed' : '#c084fc';
+    H.rs = rc.addLineSeries({ color: lineCol, lineWidth: 2, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: true,
+      priceFormat: { type: 'custom', formatter: v => v.toFixed(0), minMove: 1 }, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) });
+    const rsiSet = () => { const vals = rsiFill(), off = H.all.length - H.rows.length; H.rs.setData(H.rows.map((r, i) => ({ time: r.time, value: vals[off + i] })).filter(x => x.value != null));
+      (H.rsiLines || []).forEach(l => { try { H.rs.removePriceLine(l); } catch (_) {} });
+      const [lo, hi] = JC_RSI_LINES[JC.rsiN]; H.rsiLines = [[lo, '#22c55e'], [hi, '#ef4444']].map(([price, color]) => H.rs.createPriceLine({ price, color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '' }));
+      const lab = rsiEl.querySelector('.jc-rsi-val'); if (lab) lab.dataset.last = String(Math.round((vals[vals.length - 1] ?? NaN) * 10) / 10); };
+    H.rsiSet = rsiSet; rsiSet();
+    rsiEl.insertAdjacentHTML('beforeend', `<div class="jc-rsi-bar" style="position:absolute;left:6px;top:4px;z-index:5;display:flex;gap:4px;align-items:center;font-size:10.5px;white-space:nowrap;padding:3px 6px;border-radius:6px;background:${light ? 'rgba(255,255,255,.92)' : 'rgba(13,34,56,.9)'};border:1px solid ${light ? 'rgba(0,0,0,.15)' : 'rgba(0,212,255,.3)'};color:${light ? '#33475b' : '#9fb0c2'};">
+      ${[4, 14].map(n => `<button class="fbtn jc-rsi-n${JC.rsiN === n ? ' active' : ''}" data-n="${n}" onclick="jcRsiSet(${n})" title="${n === 4 ? 'RSI of the last 4 days: lines at 15 (oversold) and 85' : 'The usual RSI of the last 14 days: lines at 30 and 70'}" style="padding:0 6px;font-size:10.5px;line-height:16px;">RSI ${n}${n === 4 ? 'D' : ''}</button>`).join('')}
+      <span class="jc-rsi-val" title="The RSI at the candle under the pointer (the last one when the pointer is away)" style="min-width:34px;text-align:right;font-weight:700;"></span></div>`);
+    const showVal = key => { const el = rsiEl.querySelector('.jc-rsi-val'); if (!el) return; const v = key == null ? null : H.rsiMap.get(key); const last = H.rsiMap.get(rsiTimeKey(H.rows[H.rows.length - 1])); const x = v == null && key == null ? last : v; el.textContent = x == null ? '' : x.toFixed(1); };
+    H.rsiShow = showVal; showVal(null);
+    rc.subscribeCrosshairMove(p => showVal(p && p.time != null ? (typeof p.time === 'object' ? JSON.stringify(p.time) : p.time) : null));
+    ch.subscribeCrosshairMove(p => showVal(p && p.time != null ? (typeof p.time === 'object' ? JSON.stringify(p.time) : p.time) : null));
+  }
   // STEP 286: "Live" label + refresh of today's candle as price_live updates (price-scan writes it every 5 minutes)
   const liveLabel = r => { let el = top.querySelector('.jc-live'); if (!r || !r.live) { if (el) el.remove(); return; }
     if (!el) { el = document.createElement('div'); el.className = 'jc-live'; el.style.cssText = 'position:absolute;left:6px;bottom:4px;z-index:3;font-size:9.5px;pointer-events:none;color:#facc15;opacity:.9;'; top.appendChild(el); }
@@ -24401,7 +24481,7 @@ async function jcDraw(el, sym, tf, yrs, big) {
       if (cur.time === nl.time) { delete cur.live; delete cur.at; Object.assign(cur, nl); }   // same candle: update it (or turn it final when price_history now has it)
       else if (nl.live) { H.all.push(nl); H.rows.push(nl); byTime.set(nl.time, nl); if (H.times) H.times.push(jcSec(nl.time)); }
       else return;
-      cs.update(jcCandle(nl)); vs.update(jcVolBar(nl)); liveLabel(nl.live ? nl : null);
+      cs.update(jcCandle(nl)); vs.update(jcVolBar(nl)); liveLabel(nl.live ? nl : null); if (H.rsiSet) H.rsiSet();
       if (wasLive && !nl.live && cur.time === nl.time) clearInterval(H.liveTimer);   // final candle is in: nothing more to refresh
     } catch (_) { /* next tick */ }
   }, 60e3);
@@ -24416,21 +24496,24 @@ async function jcDraw(el, sym, tf, yrs, big) {
   let lock = false;
   const sync = (a, b) => a.timeScale().subscribeVisibleLogicalRangeChange(r => { if (lock || !r) return; lock = true; try { b.timeScale().setVisibleLogicalRange(r); } catch (_) {} lock = false; });
   sync(ch, vc); sync(vc, ch);
+  if (rc) { sync(ch, rc); sync(rc, ch); sync(vc, rc); sync(rc, vc); }
   const byTime = new Map(rows.map(r => [typeof r.time === 'object' ? JSON.stringify(r.time) : r.time, r]));
   // hover date label at the bottom shows the volume of that candle too
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  vc.applyOptions({ localization: { timeFormatter: t => {
+  const timeFmt = t => {
     let key, dt;
     if (typeof t === 'object') { key = `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`; dt = new Date(Date.UTC(t.year, t.month - 1, t.day)); }
     else if (typeof t === 'string') { key = t; dt = new Date(t + 'T00:00:00Z'); }
     else { key = t; dt = new Date(t * 1000); }
     const r = byTime.get(key), intra = typeof t === 'number';
     const ds = `${DOW[dt.getUTCDay()]} ${dt.getUTCDate()} ${MON[dt.getUTCMonth()]} '${String(dt.getUTCFullYear()).slice(2)}${intra ? ' ' + String(dt.getUTCHours()).padStart(2, '0') + ':' + String(dt.getUTCMinutes()).padStart(2, '0') : ''}`;
-    return r ? `${ds} · Vol ${_spFmtVol(r.value)}` : ds; } } });
+    return r ? `${ds} · Vol ${_spFmtVol(r.value)}` : ds; };
+  vc.applyOptions({ localization: { timeFormatter: timeFmt } }); if (rc) rc.applyOptions({ localization: { timeFormatter: timeFmt } });
   const xh = (src, dst, ser, val) => src.subscribeCrosshairMove(p => { try {
     if (p && p.time != null && p.point) { const r = byTime.get(p.time); if (r && dst.setCrosshairPosition) dst.setCrosshairPosition(val(r), p.time, ser); }
     else if (dst.clearCrosshairPosition) dst.clearCrosshairPosition(); } catch (_) {} });
   xh(ch, vc, vs, r => r.value); xh(vc, ch, cs, r => r.close);
+  if (rc) { const rv = r => H.rsiMap.get(rsiTimeKey(r)); xh(ch, rc, H.rs, rv); xh(vc, rc, H.rs, rv); xh(rc, ch, cs, r => r.close); xh(rc, vc, vs, r => r.value); }
   // intraday: start on the latest ~1 day of bars so candles are readable; Day/Week/Month: the whole range
   const show = { '1m': 390, '5m': 160, '15m': 110, '30m': 80, '1h': 120, '3h': 90, '4h': 90, '6h': 80, '12h': 60 }[tf];
   if (show && rows.length > show) ch.timeScale().setVisibleLogicalRange({ from: rows.length - show, to: rows.length + 2 }); else ch.timeScale().fitContent();
@@ -24922,7 +25005,14 @@ function jcClearDraw() {
 }
 function jcMaToggle(n) { JC.ma[n] = JC.ma[n] ? 0 : 1; jcSave('ma', JC.ma); if (JC.full && JC.full.ma[n]) JC.full.ma[n].applyOptions({ visible: !!JC.ma[n] }); jcBarRefresh(); }
 function jcSrToggle() { JC.sr = !JC.sr; jcSave('sr', JC.sr); if (JC.full) jcSrApply(JC.full); jcBarRefresh(); }
+function jcRsiToggle() { JC.rsi = !JC.rsi; jcSave('rsi', JC.rsi); jcBarRefresh(); jcFullRender(); }   // a new panel changes the layout: the chart is drawn again
+function jcRsiSet(n) {
+  JC.rsiN = n === 14 ? 14 : 4; jcSave('rsin', JC.rsiN);
+  const H = JC.full; if (H && H.rsiSet) { H.rsiSet(); if (H.rsiShow) H.rsiShow(null); }
+  document.querySelectorAll('#jc-full .jc-rsi-n').forEach(b => b.classList.toggle('active', +b.dataset.n === JC.rsiN));
+}
 function jcBarRefresh() {
+  const rb = document.getElementById('jc-rsi-btn'); if (rb) { rb.classList.toggle('active', !!JC.rsi); rb.textContent = JC.rsi ? '◉ RSI' : '○ RSI'; }
   document.querySelectorAll('#jc-full .jc-ma').forEach(b => { const on = !!JC.ma[b.dataset.n]; b.style.opacity = on ? 1 : 0.35; b.style.textDecoration = on ? 'none' : 'line-through'; });
   const s = document.getElementById('jc-sr-btn'); if (s) { s.classList.toggle('active', JC.sr); s.textContent = JC.sr ? '◉ Support / resistance' : '○ Support / resistance'; }
 }
@@ -24930,14 +25020,15 @@ function jcBarRefresh() {
 async function jcExport(fmt) {
   const H = JC.full; if (!H) return;
   try {
-    const a = H.ch.takeScreenshot(), b = H.vc.takeScreenshot(), k = a.width / H.top.clientWidth;
+    const a = H.ch.takeScreenshot(), b = H.vc.takeScreenshot(), r = H.rc ? H.rc.takeScreenshot() : null, k = a.width / H.top.clientWidth;   // r = the RSI panel, when it is shown
     const light = document.body.classList.contains('light-mode'), bg = light ? '#ffffff' : '#0d2238', fg = light ? '#0f172a' : '#e6eef5';
     const hdr = Math.round(44 * k), gap = Math.round(10 * k), c = document.createElement('canvas');
-    c.width = a.width; c.height = hdr + a.height + gap + b.height;
+    c.width = a.width; c.height = hdr + a.height + gap + b.height + (r ? gap + r.height : 0);
     const x = c.getContext('2d'); x.fillStyle = bg; x.fillRect(0, 0, c.width, c.height);
     x.drawImage(a, 0, hdr); if (H.canvas) x.drawImage(H.canvas, 0, hdr, a.width, a.height);
     x.fillStyle = light ? 'rgba(0,0,0,.3)' : 'rgba(0,212,255,.45)'; x.fillRect(0, hdr + a.height + gap / 2 - k, c.width, 2 * k);
     x.drawImage(b, 0, hdr + a.height + gap);
+    if (r) { x.fillStyle = light ? 'rgba(0,0,0,.3)' : 'rgba(0,212,255,.45)'; x.fillRect(0, hdr + a.height + gap + b.height + gap / 2 - k, c.width, 2 * k); x.drawImage(r, 0, hdr + a.height + gap + b.height + gap); }
     const tfl = (JC_TF.find(t => t[0] === JC.tf) || [])[1] || JC.tf, now = new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: '2-digit', day: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
     x.fillStyle = fg; x.font = `bold ${Math.round(18 * k)}px sans-serif`; x.fillText(JC.sym, 12 * k, 27 * k);
     let cx = 12 * k + x.measureText(JC.sym).width + 14 * k;
@@ -25044,6 +25135,7 @@ function jcFullRender() {
         ${JC_MA.map(([n, c]) => `<button class="fbtn jc-ma" data-n="${n}" onclick="jcMaToggle(${n})" title="${n}-period moving average — click to show / hide" style="color:${jcMaColor(c)};border-color:${jcMaColor(c)};font-weight:700;padding:3px 7px;">${n}</button>`).join('')}
         <span style="font-size:10px;letter-spacing:1px;color:#8090a0;margin-left:4px;" title="Candle patterns: ▲ bullish · ▼ bearish · ● indecision — click a marker for what it is and what to watch next">PATTERNS</span>
         ${[['off', 'Off'], ['strong', 'Strong'], ['all', 'All']].map(([v, l]) => `<button class="fbtn jc-pat${JC.pat === v ? ' active' : ''}" data-v="${v}" onclick="jcPatSet('${v}')" style="padding:3px 7px;">${l}</button>`).join('')}
+        <button id="jc-rsi-btn" class="fbtn" onclick="jcRsiToggle()" title="RSI panel under the volume: RSI 4D (lines at 15 and 85) or RSI 14 (30 and 70) — switch inside the panel. Show / hide, remembered"></button>
         <button id="jc-sr-btn" class="fbtn" onclick="jcSrToggle()" title="Support (green), resistance (magenta) and the major long-term level (thick orange) from 2 years of daily candles"></button>
         <button class="fbtn" onclick="jcExport('png')" title="Save the chart as a picture">⬇ PNG</button>
         <button class="fbtn" onclick="jcExport('pdf')" title="Save the chart as a one-page PDF to print">⬇ PDF</button></span>
@@ -25060,6 +25152,7 @@ function jcFullRender() {
       • <b>Zoom:</b> ＋ / − buttons, mouse wheel or trackpad pinch · <b>Move:</b> drag left / right · <b>Reset</b> shows the whole range · hover a candle to see open, high, low, close and volume.<br>
       • <b>Volume:</b> its own panel under the candles with its scale on the right (K = thousands, M = millions). Drag the <b>⇕ volume</b> bar up or down to make it taller or shorter — it's remembered. <b>VOL MAX</b> sets the top of the volume scale: Auto = the highest bar in view; pick a lower max (or ▲), or drag the volume scale on the right, to see small volume — bars above it are cut off, and 0 always stays at the bottom (double-click the scale = Auto). Hover a candle: the date at the bottom shows its volume.<br>
       • <b>Moving averages:</b> 3 yellow · 8 purple · 15 green · 50 blue · 100 white (black in light mode) · 200 red (simple averages of the close). Click a number to show / hide it.<br>
+      • <b>RSI panel:</b> under the volume, drawn from the same candles on every timeframe. <b>RSI 4D</b> (default) is the RSI of the last 4 candles with lines at 15 and 85; <b>RSI 14</b> is the usual one with lines at 30 and 70 — switch inside the panel. Hover a candle to read its value. Turn the panel on / off with the RSI button (remembered).<br>
       • <b>Support / resistance:</b> levels where price turned at least twice in the last 2 years of daily candles — green = support below the price, magenta = resistance above, <b style="color:#ff8c00;">thick orange = the major level</b> (most turns over the longest time). The label shows how many times it turned there. Same levels on every timeframe; turn them on / off with the button.<br>
       • <b>Doji rules:</b> a doji has a body of no more than 10% of the day's range. Body in the middle = <b>doji</b> (or <b>long-legged doji</b> on a much wider day than usual) · body at the very top with a long lower wick = <b>dragonfly</b> · at the very bottom with a long upper wick = <b>gravestone</b>. A body of 10–25% in the middle = <b>spinning top</b>. A body up to 30% with wicks of 25%+ on both sides (they can be uneven) = <b>indecision candle</b> — the card says which way its wicks lean and gives 3 levels: top of the body, the high and the low.<br>
       • <b>Patterns:</b> markers on candles from the Candlestick Cheat Sheet — <b style="color:#22c55e;">▲</b> bullish (hammer, engulfing, morning star, breakout candle, 3–5 down days then a reversal …) · <b style="color:#ef4444;">▼</b> bearish (shooting star, hanging man, evening star … — only on red candles, never on a green one) · <b style="color:#facc15;">●</b> indecision (doji, spinning top, indecision candle — a red one leans down, a green one is about a coin flip; the card shows the probability). <b>Strong</b> shows only the ones that fit their place (after a run up / down or at a support / resistance line) with at least average volume; <b>All</b> shows every one. Click a marker: what it is, what it means here, what to watch next (confirmation / fail level) and how this ticker moved after the same pattern before.<br>
