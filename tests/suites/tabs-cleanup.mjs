@@ -24,6 +24,7 @@ const SP_VOL = { SA: 100, SB: 700, SC: 300, SD: 900, SE: 200, SF: 500, SG: 800, 
 async function run(bt, bname, ctxOpts, label) {
   const tag = `${bname}/${label}`;
   const browser = await bt.launch(); const ctx = await browser.newContext(ctxOpts); const page = await ctx.newPage(); const errs = [], writes = [];
+  await page.addInitScript(() => { try { localStorage.setItem('jr_eod_info', '1'); } catch (_) { /* phone: show the info and filters the test looks at */ } });
   page.setDefaultTimeout(8000);
   page.on('pageerror', e => errs.push(e.message));
   let trades = mkTrades(), sp = SPROWS, vols = SP_VOL;

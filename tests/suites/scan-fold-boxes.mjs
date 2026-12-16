@@ -12,6 +12,7 @@ const SP = [...['SA', 'SB', 'SC'].map(s => spRow(s, 'penny')), ...['LA', 'LB'].m
 
 async function open(bt, ctxOpts, { blockFoldStorage = false } = {}) {
   const browser = await bt.launch(); const ctx = await browser.newContext(ctxOpts); const page = await ctx.newPage(); const errs = [];
+  await page.addInitScript(() => { try { localStorage.setItem('jr_eod_info', '1'); } catch (_) { /* phone: show the info and filters the test looks at */ } });
   page.setDefaultTimeout(8000);
   page.on('pageerror', e => errs.push(e.message));
   if (blockFoldStorage) await page.addInitScript(() => {   // the fold keys cannot be read or written (private mode, full disk, blocked storage)

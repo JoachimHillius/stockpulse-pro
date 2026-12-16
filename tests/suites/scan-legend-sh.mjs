@@ -17,6 +17,7 @@ const LARGE_SERVER = [mk('LA', 5, 9), mk('LB', 3, 8), mk('LC', 1, 7), mk('LD', -
 async function run(bt, bname, ctxOpts, lab) {
   const tag = `${bname}/${lab}`;
   const browser = await bt.launch(), ctx = await browser.newContext(ctxOpts), page = await ctx.newPage(), errs = [];
+  await page.addInitScript(() => { try { localStorage.setItem('jr_eod_info', '1'); } catch (_) { /* phone: show the info and filters the test looks at */ } });
   page.setDefaultTimeout(10000);
   page.on('pageerror', e => errs.push(e.message));
   let magRows = MAG_SERVER;
