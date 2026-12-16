@@ -105,7 +105,7 @@ async function run(bt, bname, ctxOpts, lab) {
   ok(pos1 !== pos2, `${tag}: next moves on (${pos1} → ${pos2})`);
   await page.locator('#ex-viewer .ex-prev').click(); await settle(page);
   ok(await page.evaluate(() => document.querySelector('#ex-viewer .ex-pos').textContent) === pos1, `${tag}: prev goes back`);
-  await page.evaluate(() => exZoom(2)); ok(await page.evaluate(() => /scale\(2\)/.test(document.querySelector('#ex-viewer .ex-img').style.transform)), `${tag}: zoom in`);
+  await page.evaluate(() => exZoom(1)); ok(await page.evaluate(() => /scale\(2\)/.test(document.querySelector('#ex-viewer .ex-img').style.transform)), `${tag}: zoom in`);
   await page.evaluate(() => exZoom(0)); ok(await page.evaluate(() => /scale\(1\)/.test(document.querySelector('#ex-viewer .ex-img').style.transform)), `${tag}: zoom reset`);
   await page.locator('#ex-viewer .ex-vt').fill('Gap and go v2'); await page.locator('#ex-viewer .ex-vn').fill('new note'); await page.locator('#ex-viewer .ex-vg').fill('a, b ,a'); await page.locator('#ex-viewer .ex-vg').blur(); await settle(page);
   ok(st.patches.some(p => p.b.title === 'Gap and go v2') && st.patches.some(p => p.b.notes === 'new note') && st.patches.some(p => Array.isArray(p.b.tags) && p.b.tags.join() === 'a,b'), `${tag}: title, notes and tags are saved (${JSON.stringify(st.patches.map(p => p.b))})`);
