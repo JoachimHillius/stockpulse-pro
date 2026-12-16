@@ -19,6 +19,9 @@ async function run(bt, bname, ctxOpts, label) {
   const browser = await bt.launch(); const ctx = await browser.newContext(ctxOpts); const page = await ctx.newPage(); const errs = [], writes = [];
   const tag = `${bname}/${label}`;
   page.on('pageerror', e => errs.push(e.message));
+  // STEP 282: waits follow the app, not the clock — count fetches in the page and wait until they are done (fixed sleeps made this suite flaky under load)
+  await page.addInitScript(() => { window.__net = 0; const f = window.fetch; window.fetch = function (...a) { window.__net++; return f.apply(this, a).finally(() => { window.__net--; }); }; });
+  const idle = async ms => { await page.waitForTimeout(ms); for (let r = 0; r < 2; r++) { for (let i = 0; i < 200 && (await page.evaluate(() => window.__net || 0)); i++) await page.waitForTimeout(50); await page.waitForTimeout(120); } };
   const trades = mk(), prices = { TSTM: 1.75, TSTN: 2.2, TSTS: 1.75, TSTA: 1.1 }, optq = [{ symbol: 'TSTO', expiry: '2027-01-15', opt_type: 'call', strike: 5, price: 0.9, updated_at: NOW }];
   await page.route('**/*', async route => {
     const u = new URL(route.request().url()), m = route.request().method();
@@ -44,10 +47,12 @@ async function run(bt, bname, ctxOpts, label) {
   const txt = sel => page.locator(sel).first().innerText().then(s => s.replace(/\s+/g, ' ').trim());
   const typeInto = async (sel, text) => { await page.locator(sel).first().evaluate(el => { el.focus(); el.select(); }); if (text === '') await page.keyboard.press('Backspace'); else await page.keyboard.type(text, { delay: 70 }); };
   const cells = id => page.evaluate(i => { const tr = document.querySelector(`tr[data-open-id="${i}"]`); return tr ? [...tr.children].map(c => c.innerText.replace(/\s+/g, ' ').trim()) : null; }, id);
-  const missSave = async () => { await page.waitForTimeout(150); if (await page.locator('#jr-miss').count()) { await page.fill('#jr-miss-0', 'lots test'); await js('#jr-miss button.g'); await page.waitForTimeout(400); } };
+  const missSave = async () => { await idle(150); if (await page.locator('#jr-miss').count()) { await page.fill('#jr-miss-0', 'lots test'); await js('#jr-miss button.g'); await idle(400); } };
   await page.waitForSelector('#jr-open-card');
 
   // ---- Open positions rows use the total and the average
+  // the live price arrives a moment after the table: wait for it instead of guessing a delay
+  await page.waitForFunction(() => { const tr = document.querySelector('tr[data-open-id="1700"]'); return tr && tr.children[5] && /\$/.test(tr.children[5].innerText); }, null, { timeout: 20000 });
   let c = await cells(1700);
   ok(c[2] === '350' && c[3] === '$1.52' && c[5] === '+$80.50', `${tag}: row total ${c[2]} @ ${c[3]}, P&L ${c[5]} ((1.75 − 1.52) × 350)`);
   c = await cells(1750);
@@ -73,7 +78,7 @@ async function run(bt, bname, ctxOpts, label) {
   await typeInto('#jr-cm-card input[oninput*="\'exit\'"]', '');
   // save
   await page.locator('#jr-cm-card textarea').first().fill('buy 1 changed');
-  await js('#jr-cm-card button[onclick^="jrSaveCard"]'); await page.waitForTimeout(700); await missSave();
+  await js('#jr-cm-card button[onclick^="jrSaveCard"]'); await idle(700); await missSave();
   const w = writes.find(x => x.id === 1700);
   ok(w && w.body.qty === 400 && w.body.entry === 1.5338 && w.body.buys.length === 3 && w.body.buys[0].qty === 250 && w.body.buys[0].price === 1.63 && w.body.buys[1].qty === 50 && w.body.buys[2].price === 1.3, `${tag}: saved qty ${w?.body.qty}, entry ${w?.body.entry}, buys ${JSON.stringify(w?.body.buys)}`);
   ok(await val('#jr-f-t1700-qty') === '400' && await ro('#jr-f-t1700-qty'), `${tag}: window still open, SHARES 400 read-only after Save`);
@@ -82,7 +87,7 @@ async function run(bt, bname, ctxOpts, label) {
   ok(await val('#jr-f-t1700-qty') === '150' && await val('#jr-f-t1700-entry') === '1.3733' && (await page.locator('#jr-adds-t1700 input').evaluateAll(e => e.slice(0, 2).map(x => x.value))).join('|') === '50|1.52', `${tag}: Buy 1 removed → Buy 1 is now 50 @ 1.52, SHARES ${await val('#jr-f-t1700-qty')}, ENTRY ${await val('#jr-f-t1700-entry')}`);
   await js('#jr-adds-t1700 button[onclick^="jrCardAddDel"]');
   ok(!(await ro('#jr-f-t1700-qty')) && !(await ro('#jr-f-t1700-entry')) && await val('#jr-f-t1700-qty') === '50' && await val('#jr-f-t1700-entry') === '1.52' && await txt('#jr-fn-t1700-qty') === '', `${tag}: one lot left → SHARES / ENTRY editable again (50 / 1.52), note gone`);
-  await page.evaluate(() => { JR.edit.t1700._dirty = false; }); await js('#jr-cm button[onclick="jrCmClose(false)"]'); await page.waitForTimeout(150);
+  await page.evaluate(() => { JR.edit.t1700._dirty = false; }); await js('#jr-cm button[onclick="jrCmClose(false)"]'); await idle(150);
 
   // ---- single-buy trade: SHARES / ENTRY directly editable; the box follows when a second lot is added
   await page.locator('tr[data-open-id="1720"] td').nth(2).evaluate(el => el.click()); await page.waitForSelector('#jr-f-t1720-qty');
@@ -90,20 +95,20 @@ async function run(bt, bname, ctxOpts, label) {
   await typeInto('#jr-f-t1720-qty', '120');
   ok(await txt('#jr-total-t1720') === 'Total: 120 shares @ $2.00 avg', `${tag}: typing SHARES 120 directly → "${await txt('#jr-total-t1720')}"`);
   const ad = n => page.locator('#jr-adds-t1720 input').nth(n);
-  await ad(0).evaluate(el => el.focus()); await page.keyboard.type('80', { delay: 60 }); await ad(1).evaluate(el => el.focus()); await page.keyboard.type('3', { delay: 60 }); await page.keyboard.press('Tab'); await page.clock.runFor(30); await page.waitForTimeout(200);
+  await ad(0).evaluate(el => el.focus()); await page.keyboard.type('80', { delay: 60 }); await ad(1).evaluate(el => el.focus()); await page.keyboard.type('3', { delay: 60 }); await page.keyboard.press('Tab'); await page.clock.runFor(30); await idle(200);
   ok(await ro('#jr-f-t1720-qty') && await val('#jr-f-t1720-qty') === '200' && await val('#jr-f-t1720-entry') === '2.40' && await txt('#jr-fn-t1720-qty') === 'total of 2 buys', `${tag}: second lot added → SHARES ${await val('#jr-f-t1720-qty')} / ENTRY ${await val('#jr-f-t1720-entry')} read-only, "${await txt('#jr-fn-t1720-qty')}"`);
-  await page.evaluate(() => { JR.edit.t1720._dirty = false; }); await js('#jr-cm button[onclick="jrCmClose(false)"]'); await page.waitForTimeout(150);
+  await page.evaluate(() => { JR.edit.t1720._dirty = false; }); await js('#jr-cm button[onclick="jrCmClose(false)"]'); await idle(150);
 
   // ---- option in contracts
   await page.locator('tr[data-open-id="1770"] td').nth(2).evaluate(el => el.click()); await page.waitForSelector('#jr-f-t1770-qty');
   ok(await val('#jr-f-t1770-qty') === '4' && await val('#jr-f-t1770-entry') === '0.75' && await ro('#jr-f-t1770-qty') && await txt('#jr-total-t1770') === 'Total: 4 contracts @ $0.75 avg', `${tag}: option SHARES→contracts ${await val('#jr-f-t1770-qty')} / premium ${await val('#jr-f-t1770-entry')} (3 @ 0.70 + 1 @ 0.90), read-only`);
-  await js('#jr-cm button[onclick="jrCmClose(false)"]'); await page.waitForTimeout(150);
+  await js('#jr-cm button[onclick="jrCmClose(false)"]'); await idle(150);
 
   // ---- partial sales use the total and the average
   await page.locator('tr[data-open-id="1750"] td').nth(2).evaluate(el => el.click()); await page.waitForSelector('#jr-sells-t1750');
   const sl = await txt('#jr-sells-t1750');
   ok(/−100 @ \$1\.80 · Dec 1 9:45 · \+\$28\.00/.test(sl) && /Open: 250 of 350 shares/.test(sl) && await val('#jr-f-t1750-qty') === '350', `${tag}: sale P&L on the average (+$28.00), "Open: 250 of 350" → "${sl.slice(0, 140)}"`);
-  await js('#jr-cm button[onclick="jrCmClose(false)"]'); await page.waitForTimeout(150);
+  await js('#jr-cm button[onclick="jrCmClose(false)"]'); await idle(150);
 
   // ---- Today: expanded and the one-line card
   await page.evaluate(() => { JR.tab = 'today'; JR.d = '2026-12-01'; jrRender(); });

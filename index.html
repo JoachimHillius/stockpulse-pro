@@ -19588,17 +19588,95 @@ async function jrFetchAll(build) {
   }
   return { data: out, error: null };
 }
+// ── STEP 282: undo for deletes. A delete sets deleted_at (the row stays 30 days, nightly job removes it); every read skips those rows.
+// JR.softDel is true only once the migration has added the column — until then every delete is the old hard delete and nothing else changes.
+JR.softDel = false;
+async function jrSoftProbe(supa) {
+  try { const a = await supa.from('jr_trades').select('deleted_at').limit(1), b = await supa.from('jr_plans').select('deleted_at').limit(1); JR.softDel = !a.error && !b.error; } catch (_) { JR.softDel = false; }
+}
+const jrAlive = q => JR.softDel ? q.is('deleted_at', null) : q;
+// delete rows of jr_trades / jr_plans → { error, soft }
+async function jrRemoveRows(table, ids) {
+  if (!ids.length) return { error: null, soft: JR.softDel };
+  const supa = await getSupabaseAsync();
+  if (JR.softDel) { const { error } = await supa.from(table).update({ deleted_at: new Date().toISOString() }).in('id', ids); return { error, soft: true }; }
+  const { error } = await supa.from(table).delete().in('id', ids); return { error, soft: false };
+}
+async function jrRestoreRows(table, ids) { const supa = await getSupabaseAsync(); return supa.from(table).update({ deleted_at: null }).in('id', ids).select(); }
+const jrNumRow = x => ({ ...x, qty: jrNum(x.qty), entry: jrNum(x.entry), exit: jrNum(x.exit), pnl: jrNum(x.pnl) });
+const jrSortTrades = () => { JR.trades.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.id - b.id); };
+// the toast with an Undo button (10 seconds)
+function jrUndoToast(label, onUndo) {
+  const wrap = document.getElementById('toasts'); if (!wrap) return;
+  const t = document.createElement('div'); t.className = 'toast info'; t.dataset.undo = '1';
+  t.innerHTML = `<button class="toast-x" onclick="this.parentElement.remove()">×</button><div class="toast-sym">${jrEsc(label)} deleted</div><div class="toast-msg"><button class="jr-btn sm g" data-undo-btn style="margin-top:2px;">Undo</button></div>`;
+  t.querySelector('[data-undo-btn]').onclick = async e => { e.target.disabled = true; try { await onUndo(); } finally { t.remove(); } };
+  wrap.prepend(t); if (wrap.children.length > 5) wrap.lastChild.remove();
+  setTimeout(() => t.remove(), 10000);
+}
+// delete trades (soft when possible) and offer Undo. Returns true when the database accepted it.
+async function jrDeleteTrades(ids, label) {
+  const snap = JR.trades.filter(t => ids.includes(t.id));
+  const { error, soft } = await jrRemoveRows('jr_trades', ids);
+  if (error) { showToast('Journal', 'Not deleted: ' + error.message, 'error'); return false; }
+  const dl = new Set(ids); JR.trades = JR.trades.filter(t => !dl.has(t.id));
+  if (soft) jrUndoToast(label, async () => {
+    const { data, error: er } = await jrRestoreRows('jr_trades', ids);
+    if (er) { showToast('Journal', 'Not restored: ' + er.message, 'error'); return; }
+    JR.trades = JR.trades.filter(t => !dl.has(t.id)).concat((data && data.length ? data.map(jrNumRow) : snap.map(t => ({ ...t, deleted_at: null })))); jrSortTrades();
+    snap.forEach(t => { delete JR.edit['t' + t.id]; if (t.scalp_group) delete JR.edit['g' + t.scalp_group]; });
+    jrRender(); showToast(label, 'Restored ✓', 'info');
+  });
+  return true;
+}
+// ── STEP 282: "Recently deleted" — trades and plans deleted in the last 30 days, each with Restore (a restored row goes back on its own day)
+async function jrDeletedOpen() {
+  document.getElementById('jr-del')?.remove();
+  const m = document.createElement('div'); m.className = 'jr-modal'; m.id = 'jr-del';
+  m.innerHTML = `<div class="jr-card" style="width:min(820px,96vw);max-height:86vh;overflow:auto;"><h3>Recently deleted <span class="jr-sp"></span><button class="jr-btn sm" onclick="document.getElementById('jr-del').remove()">✕</button></h3>
+    <div id="jr-del-body" style="color:var(--text2);font-size:12px;">Loading…</div></div>`;
+  document.body.appendChild(m);
+  await jrDeletedPaint();
+}
+async function jrDeletedPaint() {
+  const el = document.getElementById('jr-del-body'); if (!el) return;
+  if (!JR.softDel) { el.innerHTML = 'Undo and this list switch on after the journal update has been applied to the database. Until then a delete is permanent.'; return; }
+  const supa = await getSupabaseAsync(), since = new Date(Date.now() - 30 * 864e5).toISOString();
+  const [t, pl] = await Promise.all([
+    supa.from('jr_trades').select('*').not('deleted_at', 'is', null).gte('deleted_at', since).order('deleted_at', { ascending: false }).limit(500),
+    supa.from('jr_plans').select('*').not('deleted_at', 'is', null).gte('deleted_at', since).order('deleted_at', { ascending: false }).limit(500)]);
+  if (t.error || pl.error) { el.innerHTML = '<span style="color:var(--red);">Could not load: ' + jrEsc((t.error || pl.error).message) + '</span>'; return; }
+  const rows = [...(t.data || []).map(x => ({ tbl: 'jr_trades', type: 'Trade', x })), ...(pl.data || []).map(x => ({ tbl: 'jr_plans', type: 'Plan', x }))].sort((a, b) => a.x.deleted_at < b.x.deleted_at ? 1 : -1);
+  if (!rows.length) { el.innerHTML = 'Nothing deleted in the last 30 days.'; return; }
+  const when = iso => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const money = v => v == null ? '—' : (v >= 0 ? '+' : '−') + '$' + Math.abs(v).toFixed(2);
+  el.innerHTML = `<table class="jr-tbl" style="width:100%;"><tr><th>Day</th><th></th><th>Ticker</th><th>Kind</th><th>Entry</th><th>Exit</th><th>P&amp;L</th><th>Deleted</th><th></th></tr>${rows.map(({ tbl, type, x }) => {
+    const tr = type === 'Trade', entry = tr ? jrNum(x.entry) : jrNum(x.price), exit = tr ? jrNum(x.exit) : jrNum(x.exit_price), pnl = tr ? jrNum(x.pnl) : null;
+    return `<tr data-del-row="${tbl}:${x.id}"><td>${jrShowMD(x.d)}</td><td>${type}</td><td><b>${jrEsc(x.symbol || '—')}</b></td><td>${x.kind === 'penny' ? 'Stock' : 'Option'}</td><td>${entry == null ? '—' : jrPx2(entry)}</td><td>${exit == null ? '—' : jrPx2(exit)}</td>
+      <td class="${pnl == null ? '' : pnl >= 0 ? 'jr-pos' : 'jr-neg'}">${money(pnl)}</td><td style="white-space:nowrap;">${when(x.deleted_at)}</td>
+      <td><button class="jr-btn g sm" onclick="jrRestoreDeleted('${tbl}',${x.id})">Restore</button></td></tr>`; }).join('')}</table>`;
+}
+async function jrRestoreDeleted(tbl, id) {
+  const { data, error } = await jrRestoreRows(tbl, [id]);
+  if (error || !data || !data[0]) { showToast('Journal', 'Not restored: ' + (error ? error.message : 'not found'), 'error'); return; }
+  const x = data[0];
+  if (tbl === 'jr_trades') { JR.trades = (JR.trades || []).filter(t => t.id !== x.id).concat(jrNumRow(x)); jrSortTrades(); delete JR.edit['t' + x.id]; if (x.scalp_group) delete JR.edit['g' + x.scalp_group]; }
+  else { JR.plans = (JR.plans || []).filter(p => p.id !== x.id).concat(x).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.id - b.id); }
+  showToast(String(x.symbol || 'Restored'), 'Restored on ' + jrShowMD(x.d) + ' ✓', 'info');
+  jrRender(); await jrDeletedPaint();
+}
 async function jrLoad() {
   const supa = await getSupabaseAsync();
   if (!supa) { document.getElementById('jr-root').innerHTML = '<div style="color:var(--red);padding:20px;">Database unavailable</div>'; return; }
+  await jrSoftProbe(supa);
   const [t, d, r, au] = await Promise.all([
-    jrFetchAll(() => supa.from('jr_trades').select('*').order('d').order('id')),
+    jrFetchAll(() => jrAlive(supa.from('jr_trades').select('*')).order('d').order('id')),
     jrFetchAll(() => supa.from('jr_days').select('*').order('d')),
     jrFetchAll(() => supa.from('jr_risk').select('*').order('week_start')),
     jrFetchAll(() => supa.from('jr_audit').select('*').order('week_start'))]);
   JR.audit = Object.fromEntries(((au && au.data) || []).map(x => [x.week_start, x]));
   try { const rp = await jrFetchAll(() => supa.from('jr_reports').select('*').order('period_start', { ascending: false })); JR.reports = (rp && rp.data) || []; } catch (_) { JR.reports = []; }
-  try { const pl = await jrFetchAll(() => supa.from('jr_plans').select('*').order('d').order('id')); JR.plans = (pl && pl.data) || []; } catch (_) { JR.plans = []; }
+  try { const pl = await jrFetchAll(() => jrAlive(supa.from('jr_plans').select('*')).order('d').order('id')); JR.plans = (pl && pl.data) || []; } catch (_) { JR.plans = []; }
   jrPlanDraftsApply();
   if (t.error || d.error || r.error) { showToast('Journal', 'Load failed: ' + (t.error || d.error || r.error).message, 'error'); return; }
   JR.trades = (t.data || []).map(x => ({ ...x, qty: jrNum(x.qty), entry: jrNum(x.entry), exit: jrNum(x.exit), pnl: jrNum(x.pnl) }));
@@ -19624,7 +19702,7 @@ function jrRender() {
   if (JR.tab === 'today') { const cut = body.indexOf('<!--jr-cards-->'); if (cut >= 0) { rest = body.slice(cut); body = body.slice(0, cut); rest = rest.replace('<!--jr-cards-->', '<!--jr-cards-->' + lgHtml('jr')); } }
   else if (JR.tab === 'open' || JR.tab === 'audit') body = lgHtml('jr') + body;   // STEP 302: what the rule ticks / colours mean
   if (typeof _syncStickyOffset === 'function') _syncStickyOffset();
-  root.innerHTML = `<div class="${JR.tab === 'today' ? 'jr-sticky' : ''}"><div class="jr-hd"><h2>JOURNAL</h2>${tabs}${JR.tab === 'plan' ? `<span class="jr-sp"></span>
+  root.innerHTML = `<div class="${JR.tab === 'today' ? 'jr-sticky' : ''}"><div class="jr-hd"><h2>JOURNAL</h2>${tabs}<button class="jr-btn sm" id="jr-deleted-btn" onclick="jrDeletedOpen()" title="Trades and plans you deleted in the last 30 days — restore them here">↩ Recently deleted</button>${JR.tab === 'plan' ? `<span class="jr-sp"></span>
     <input type="date" value="${JR.d}" onchange="JR.d=this.value||JR.d;jrRender()" style="background:var(--bg3);border:1px solid var(--border2);border-radius:5px;color:var(--text);padding:4px 7px;font-family:inherit;">
     <button class="jr-btn g" onclick="jrPlanAddMenu('penny',this)" title="Plan a stock trade: pick one from today's watch list or type a ticker">+ Stock plan ▾</button><button class="jr-btn" style="border-color:var(--orange);color:var(--orange);" onclick="jrPlanAddMenu('option',this)" title="Plan an options trade on a large cap from today's watch list">+ Options plan ▾</button>
     <button class="jr-btn" onclick="jrPlanAll(true)" title="Open every plan: add-on line, rules, notes">▸ Expand all</button><button class="jr-btn" onclick="jrPlanAll(false)" title="Fold every plan to its first line">▾ Collapse all</button>
@@ -19856,7 +19934,7 @@ async function jrOpenCardModal(id) {
   const t = (JR.trades || []).find(x => x.id === id); if (!t) return;
   jrCmClose(true);
   const k = jrCmKey(t), sym = String(t.symbol).toUpperCase();
-  JR._cm = { k, id, group: t.scalp_group || null, sym, chart: null };
+  JR._cm = { k, id, group: t.scalp_group || null, sym, chart: null, keep: t.exit != null };   // STEP 282: opened on a closed trade (from the Plan tab) → do not auto-close
   const w = document.createElement('div'); w.id = 'jr-cm';
   w.style.cssText = 'position:fixed;inset:0;z-index:9300;background:rgba(0,0,0,.55);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:12px;';
   // no click-outside close: a drag that ends outside the box (selecting a number) used to count as one. Closed only with ✕, Close trade, or a saved exit.
@@ -19867,7 +19945,7 @@ async function jrOpenCardModal(id) {
       <button class="fbtn jc-symbtn" title="News" onclick="event.stopPropagation();openSymNews('${jrEsc(sym)}')">${SYM_ICO.news}News</button>
       <button class="fbtn jc-symbtn" title="Single Pattern" onclick="event.stopPropagation();openSymPattern('${jrEsc(sym)}')">${SYM_ICO.pattern}Single Pattern</button>
       <button class="jr-btn" onclick="jcOpenFull('${jrEsc(sym)}')" title="Full chart: zoom, drawings, volume">⤢ Full chart</button>
-      ${t.scalp_group ? '' : `<button class="jr-btn" onclick="jrSellPop(${t.id})" title="Sell part of the position">Sell part</button><button class="jr-btn" onclick="jrClosePop(${t.id})">Close trade</button>`}
+      ${t.scalp_group || t.exit != null ? '' : `<button class="jr-btn" onclick="jrSellPop(${t.id})" title="Sell part of the position">Sell part</button><button class="jr-btn" onclick="jrClosePop(${t.id})">Close trade</button>`}
       <button class="jr-btn" onclick="jrCmClose(false)">✕</button></div>
     <div id="jr-cm-chart" style="height:220px;margin-bottom:8px;"></div>
     <div id="jr-cm-card"></div></div>`;
@@ -19879,7 +19957,8 @@ async function jrOpenCardModal(id) {
 function jrCmPaint() {
   const m = JR._cm; if (!m) return; const el = document.getElementById('jr-cm-card'); if (!el) return;
   const stillOpen = (JR.trades || []).some(x => (m.group ? x.scalp_group === m.group : x.id === m.id) && x.exit == null);
-  if (!stillOpen) { jrCmClose(true); return; }
+  const exists = (JR.trades || []).some(x => m.group ? x.scalp_group === m.group : x.id === m.id);
+  if (!stillOpen && !(m.keep && exists)) { jrCmClose(true); return; }   // STEP 282: a card opened from a closed trade stays open until ✕
   const t = JR.trades.find(x => x.id === m.id) || JR.trades.find(x => x.scalp_group === m.group); if (!t) { jrCmClose(true); return; }
   const k = jrCmKey(t); m.k = k;
   // STEP 289: while a box is being typed in, a background redraw must not replace the card — unless the card's data was just replaced by a save
@@ -20208,7 +20287,7 @@ async function jrSaveScalp(k, sym) {
     if (error) { showToast('Journal', 'Not saved: ' + error.message, 'error'); return false; }
     const t = data[0]; x.r.id = t.id; saved.push({ ...t, qty: n(t.qty), entry: n(t.entry), exit: n(t.exit), pnl: n(t.pnl) });
   }
-  if (drop.length) { const { error } = await supa.from('jr_trades').delete().in('id', drop); if (error) showToast('Journal', 'A removed round was not deleted: ' + error.message, 'error'); }
+  if (drop.length) await jrDeleteTrades(drop, sym + ' round');   // STEP 282: soft delete + Undo
   const ids = new Set(saved.map(t => t.id).concat(drop));
   JR.trades = JR.trades.filter(t => !ids.has(t.id)).concat(saved).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.id - b.id);
   const wasOpen = e._open; delete JR.edit[k]; delete JR.edit['g' + group];
@@ -20724,7 +20803,7 @@ async function jrSaveCard(k) {
   if (e.scalp) return jrSaveScalp(k, sym);
   const n = jrNum, wasNew = !e.id, row = jrTradeRow(e, v, sym, quick);
   const supa = await getSupabaseAsync();
-  if (e._delIds && e._delIds.length) { await supa.from('jr_trades').delete().in('id', e._delIds); const dl = new Set(e._delIds); JR.trades = JR.trades.filter(t => !dl.has(t.id)); }
+  if (e._delIds && e._delIds.length) await jrDeleteTrades(e._delIds, sym + ' row');   // STEP 282: soft delete + Undo
   const q = e.id ? supa.from('jr_trades').update(row).eq('id', e.id).select() : supa.from('jr_trades').insert(row).select();
   return jrSaveCardDone(k, e, v, sym, wasNew, q);
 }
@@ -20773,12 +20852,14 @@ async function jrTradeToPlan(t, buys, wasNew) {
     if (!p && !wasNew) return;
     const bs = buys && buys.length ? buys : (t.qty && t.entry != null ? [{ qty: jrNum(t.qty), price: jrNum(t.entry) }] : []);
     const f = { d: t.d, kind: t.kind, symbol: t.symbol, price: bs[0] ? bs[0].price : jrNum(t.entry), qty: bs[0] ? bs[0].qty : jrNum(t.qty), adds: bs.slice(1),
-      exit_price: jrNum(t.exit), stop_pct: jrNum(t.plan_stop_pct) ?? (p ? p.stop_pct : null), stop_usd: jrNum(t.plan_stop_usd), target_usd: jrNum(t.plan_target_usd), notes: t.notes || null, session: t.session || null, plan_tol: jrNum(t.plan_tol),
+      stop_pct: jrNum(t.plan_stop_pct) ?? (p ? p.stop_pct : null), stop_usd: jrNum(t.plan_stop_usd), target_usd: jrNum(t.plan_target_usd), notes: t.notes || null, session: t.session || null, plan_tol: jrNum(t.plan_tol),
       opt_type: t.opt_type || null, expiry: t.expiry || null, strike: t.strike || null, stock_price: jrNum(t.stock_entry), updated_at: new Date().toISOString() };
     if (t.plan_target_pct != null) f.target = String(t.plan_target_pct);
     else if (t.kind === 'penny' && t.plan_target != null && jrNum(t.entry)) f.target = String(Math.round((t.plan_target / t.entry - 1) * 1000) / 10);
     const supa = await getSupabaseAsync();
     if (p) {
+      // STEP 282: the plan keeps what was planned (entry, shares, add-ons); the trade card owns what really happened
+      if (jrNum(p.price) != null) { delete f.price; delete f.qty; delete f.adds; }
       const { error } = await supa.from('jr_plans').update(f).eq('id', p.id);
       if (error) { showToast('Journal', 'Trade saved, but the plan was not updated: ' + error.message, 'error'); return; }
       Object.assign(p, f);
@@ -20797,19 +20878,18 @@ async function jrDeleteCard(k) {
     const ids = (e.rounds || []).map(r => r.id).filter(Boolean).concat(e._delIds || []);
     if (!ids.length) { delete JR.edit[k]; jrRender(); return; }
     if (!confirm(`Delete this ${e.symbol} scalping card — all ${ids.length} round${ids.length > 1 ? 's' : ''}?`)) return;
-    const supa = await getSupabaseAsync();
-    const { error } = await supa.from('jr_trades').delete().in('id', ids);
-    if (error) { showToast('Journal', 'Not deleted: ' + error.message, 'error'); return; }
-    const dl = new Set(ids); JR.trades = JR.trades.filter(t => !dl.has(t.id)); delete JR.edit[k]; jrRender(); return;
+    if (!(await jrDeleteTrades(ids, String(e.symbol || 'Trade').toUpperCase()))) return;
+    delete JR.edit[k]; jrRender(); return;
   }
   if (!e.id) { delete JR.edit[k]; jrRender(); return; }
   if (!confirm(`Delete this ${e.symbol} trade from the journal?`)) return;
   const supa = await getSupabaseAsync();
-  const { error } = await supa.from('jr_trades').delete().eq('id', e.id);
-  if (error) { showToast('Journal', 'Not deleted: ' + error.message, 'error'); return; }
-  JR.trades = JR.trades.filter(t => t.id !== e.id); delete JR.edit[k];
-  const lp = (JR.plans || []).find(p => p.trade_id === e.id);   // the plan stays, unlinked (✓ Taken → Today sends it again)
-  if (lp) { lp.trade_id = null; supa.from('jr_plans').update({ trade_id: null }).eq('id', lp.id).then(() => {}); }
+  const soft = JR.softDel;
+  if (!(await jrDeleteTrades([e.id], String(e.symbol || 'Trade').toUpperCase()))) return;
+  delete JR.edit[k];
+  // old hard delete: the plan is unlinked (✓ Taken → Today sends it again). Soft delete keeps the link, so Undo / Restore puts the trade back on its plan.
+  const lp = (JR.plans || []).find(p => p.trade_id === e.id);
+  if (lp && !soft) { lp.trade_id = null; supa.from('jr_plans').update({ trade_id: null }).eq('id', lp.id).then(() => {}); }
   jrRender();
 }
 
@@ -21646,7 +21726,7 @@ async function jrWatchCopy() {
 }
 async function jrWatchToPlan(id, kindIn) {
   const w = JR.watch.find(x => x.id === id); if (!w) return; const x = (JR.q || {})[w.symbol] || {}, kind = kindIn || (w.kind === 'penny' ? 'penny' : 'option');
-  if ((JR.plans || []).some(p => p.d === JR.d && p.kind === kind && p.symbol === w.symbol)) { JR.tab = 'plan'; jrRender(); showToast(w.symbol, 'Already on the Plan tab', 'info'); return; }
+  // STEP 282: the same ticker can be planned as often as you like (a 2nd, 3rd trade on it later the same day)
   const supa = await getSupabaseAsync();
   const { data, error } = await supa.from('jr_plans').insert({ d: JR.d, kind, symbol: w.symbol, stop_pct: kind === 'penny' ? 15 : 20, price: kind === 'penny' ? x.close : null, stock_price: kind === 'option' ? x.close : null, notes: w.note }).select();
   if (error) { showToast('Journal', 'Plan not added: ' + error.message, 'error'); return; }
@@ -22754,13 +22834,13 @@ function jrPlanNotesRow(p) {   // the plan's notes: full width under the plan so
 }
 function jrPlanAddMenu(kind, btn) {   // + plan: pick a ticker from today's watch list (or an empty plan)
   const old = document.getElementById('jr-padd'); if (old) { const same = old.dataset.k === kind; old.remove(); if (same) return; }
-  const planned = new Set((JR.plans || []).filter(p => p.d === JR.d && p.kind === kind).map(p => p.symbol));
+  const planned = {}; (JR.plans || []).filter(p => p.d === JR.d && p.kind === kind).forEach(p => { planned[p.symbol] = (planned[p.symbol] || 0) + 1; });   // STEP 282: how many plans each ticker already has today
   const list = (JR.watch || []).filter(w => w.d === JR.d && w.kind === (kind === 'penny' ? 'penny' : 'large'));
   const m = document.createElement('div'); m.id = 'jr-padd'; m.dataset.k = kind; m.className = 'jr-dd';
   const r = btn.getBoundingClientRect();
   m.style.cssText = `display:block;position:fixed;left:${r.left}px;top:${r.bottom + 4}px;right:auto;min-width:220px;z-index:9700;`;
-  m.innerHTML = list.map(w => planned.has(w.symbol) ? `<div style="opacity:.45;cursor:default;"><b>${jrEsc(w.symbol)}</b> — already planned</div>`
-      : `<div onclick="document.getElementById('jr-padd').remove();jrWatchToPlan(${w.id},'${kind}')"><b>${jrEsc(w.symbol)}</b> ${w.note ? '— ' + jrEsc(w.note.slice(0, 40)) : ''}</div>`).join('')
+  m.innerHTML = list.map(w => { const nth = (planned[w.symbol] || 0) + 1;
+      return `<div onclick="document.getElementById('jr-padd').remove();jrWatchToPlan(${w.id},'${kind}')"><b>${jrEsc(w.symbol)}</b> ${nth > 1 ? `<span style="color:var(--text3);font-size:10.5px;">${nth === 2 ? '2nd' : nth === 3 ? '3rd' : nth + 'th'} plan</span> ` : ''}${w.note ? '— ' + jrEsc(w.note.slice(0, 40)) : ''}</div>`; }).join('')
     + `<div onclick="document.getElementById('jr-padd').remove();jrPlanAdd('${kind}')" style="color:var(--text2);border-top:1px solid var(--border2);">Empty plan (type the ticker)</div>`;
   document.body.appendChild(m);
   setTimeout(() => document.addEventListener('click', function off(e) { if (!m.contains(e.target) && e.target !== btn) { m.remove(); document.removeEventListener('click', off); } }), 0);
@@ -22827,9 +22907,10 @@ function jrPlanHtml() {
   const inp = (p, f, ph, w = 80, extra = '') => `<input value="${jrEsc(f === 'price' ? jrPx2(p[f]) : (p[f] ?? ''))}" placeholder="${ph}" data-pid="${p.id}" data-pf="${f}" style="width:${w}px;${extra}" oninput="jrPlanDirty(${p.id})" onchange="jrPlanSet(${p.id},'${f}',this.value)">`;
   const sec = (kind, title, color) => {
     const rows = ps.filter(p => p.kind === kind), b = c[kind], P = kind === 'penny';
-    const body = rows.map((p, i) => { const x = c[p.id] || {}, open = jrPlanOpen(p.id);
+    const body = rows.map((p, i) => { const x = c[p.id] || {}, tr = jrPlanTrade(p), open = !tr && jrPlanOpen(p.id);   // STEP 282: with a trade, rules / notes / add-ons / exit live in the trade card
+      const nth = ps.filter(q => q.symbol && q.symbol === p.symbol && q.id <= p.id).length;
       return `<tbody class="jr-pgrp" id="jr-pg-${p.id}"><tr>
-        <td>${i + 1}</td><td>${inp(p, 'symbol', 'TICKER', 80, 'text-transform:uppercase;font-weight:700;')}<div>${_symBoxBtns(`[data-pid="${p.id}"][data-pf="symbol"]`, p.symbol)}</div>${!P && (p.strike || p.expiry || p.entry_trigger) ? `<div style="font-size:10px;color:var(--text2);margin-top:2px;white-space:nowrap;">${jrEsc([p.strike ? p.strike + (p.opt_type === 'put' ? ' P' : p.opt_type === 'call' ? ' C' : '') : '', p.expiry ? 'exp ' + jrShowMD(p.expiry) : '', p.entry_trigger ? 'entry ' + p.entry_trigger : '', p.status || ''].filter(Boolean).join(' · '))}</div>` : ''}${P && p.session ? `<div style="font-size:10px;color:var(--text2);margin-top:2px;">${{ pre: 'Pre-market', reg: 'Regular', post: 'After-hours' }[p.session] || ''}</div>` : ''}</td>
+        <td>${i + 1}</td><td>${tr ? `<b>${jrEsc(p.symbol || '')}</b>` : `${inp(p, 'symbol', 'TICKER', 80, 'text-transform:uppercase;font-weight:700;')}<div>${_symBoxBtns(`[data-pid="${p.id}"][data-pf="symbol"]`, p.symbol)}</div>`}${nth > 1 ? `<div class="jr-nth" style="font-size:10px;color:var(--text3);">${nth === 2 ? '2nd' : nth === 3 ? '3rd' : nth + 'th'} plan</div>` : ''}${!P && (p.strike || p.expiry || p.entry_trigger) ? `<div style="font-size:10px;color:var(--text2);margin-top:2px;white-space:nowrap;">${jrEsc([p.strike ? p.strike + (p.opt_type === 'put' ? ' P' : p.opt_type === 'call' ? ' C' : '') : '', p.expiry ? 'exp ' + jrShowMD(p.expiry) : '', p.entry_trigger ? 'entry ' + p.entry_trigger : '', p.status || ''].filter(Boolean).join(' · '))}</div>` : ''}${P && p.session ? `<div style="font-size:10px;color:var(--text2);margin-top:2px;">${{ pre: 'Pre-market', reg: 'Regular', post: 'After-hours' }[p.session] || ''}</div>` : ''}</td>
         <td>${inp(p, 'price', P ? '2.00' : '2.21', 70)}</td><td>${stopCell(p)}</td><td>${px(x.adds ? x.stop1 : x.stop)}</td>
         <td style="font-weight:700;color:var(--cyan);font-size:13px;">${x.max == null ? '—' : x.max.toLocaleString('en-US')}${P && x.ruleSize != null ? `<div style="font-size:10px;color:var(--text3);font-weight:400;">rule ⅓: ${x.ruleSize.toLocaleString('en-US')}</div>` : ''}</td>
         <td>${inp(p, 'qty', '0', 60)}</td>
@@ -22837,15 +22918,15 @@ function jrPlanHtml() {
         ${P ? '' : `<td class="${x.must != null && x.stop != null && x.stop < x.must ? 'jr-neg' : 'jr-amb'}" style="font-weight:700;">${x.must == null ? '—' : x.must > 0 ? '$' + x.must.toFixed(2) : '<span title="Even a total loss of these contracts stays inside the budget">any</span>'}</td>`}
         <td>${money(x.left == null ? null : Math.max(0, x.left - Math.min(x.risk || 0, x.left)))}</td>`}
         <td>${tgtCell(p, x, P)}</td>
-        <td>${inp(p, 'exit_price', 'exit', 64)}${p.trade_id ? `<div style="font-size:10px;margin-top:2px;white-space:nowrap;"><a href="#" onclick="jrTab('today');return false;" style="color:var(--green);">✓ on Today</a>${(() => { const t = (JR.trades || []).find(t => t.id === p.trade_id); return t && t.pnl != null ? ` <b class="${t.pnl >= 0 ? 'jr-pos' : 'jr-neg'}">${t.pnl >= 0 ? '+' : '−'}$${Math.abs(t.pnl).toFixed(2)}</b>` : ''; })()}</div>` : ''}</td>
-        <td style="white-space:nowrap;">${!p.trade_id && p.symbol && jrNum(p.price) != null && jrNum(p.qty) ? `<button class="jr-btn g sm" onclick="jrPlanTaken(${p.id})" title="You took this trade: put it on Today now (open until you fill in the exit). After that, the plan and Today stay the same.">✓ Taken → Today</button> ` : ''}${p.symbol ? `<button class="jr-btn sm" onclick="jcOpenFull('${jrEsc(p.symbol)}')" title="Full chart with your drawings">📈 Chart</button> ` : ''}<button class="jr-btn g sm" onmousedown="jrPlanSaveNow(${p.id},event)" onclick="jrPlanSaveNow(${p.id},event)" title="Save everything on this plan now — the note you are typing, the add-ons and the rules — and update its Today trade">💾 Save</button> <span class="jr-psv" id="jr-psv-${p.id}" style="margin-right:4px;">${jrPlanSvHtml(p.id)}</span><button class="jr-btn sm" onclick="jrPlanSwitch(${p.id})" title="Wrong kind? Move this plan to ${P ? 'Options' : 'Stocks'} — everything stays">⇄ ${P ? 'Options' : 'Stock'}</button>
-          <button class="jr-btn sm" onclick="jrPlanToggle(${p.id})" title="${open ? 'Fold to the first line' : 'Show the add-on line, rules and notes'}">${open ? '▾' : '▸'}</button>
+        <td>${tr ? jrPlanStatusHtml(tr) : inp(p, 'exit_price', 'exit', 64)}</td>
+        <td style="white-space:nowrap;">${tr ? `<button class="jr-btn g sm" onclick="jrOpenCardModal(${tr.id})" title="Open the trade card — the same card as on Today: buys, Sell part, Close trade, rules, notes, delete">Open trade</button> ${tr.exit != null ? `<button class="jr-btn sm" onclick="jrPlanAgain(${p.id})" title="Plan another trade on ${jrEsc(p.symbol || 'this ticker')}: same settings and rules, no prices or shares">Trade it again</button> ` : ''}` : ''}${!tr && p.symbol && jrNum(p.price) != null && jrNum(p.qty) ? `<button class="jr-btn g sm" onclick="jrPlanTaken(${p.id})" title="You took this trade: put it on Today now (open until you fill in the exit). After that, the plan and Today stay the same.">✓ Taken → Today</button> ` : ''}${p.symbol ? `<button class="jr-btn sm" onclick="jcOpenFull('${jrEsc(p.symbol)}')" title="Full chart with your drawings">📈 Chart</button> ` : ''}<button class="jr-btn g sm" onmousedown="jrPlanSaveNow(${p.id},event)" onclick="jrPlanSaveNow(${p.id},event)" title="Save everything on this plan now — the note you are typing, the add-ons and the rules — and update its Today trade">💾 Save</button> <span class="jr-psv" id="jr-psv-${p.id}" style="margin-right:4px;">${jrPlanSvHtml(p.id)}</span>${tr ? '' : `<button class="jr-btn sm" onclick="jrPlanSwitch(${p.id})" title="Wrong kind? Move this plan to ${P ? 'Options' : 'Stocks'} — everything stays">⇄ ${P ? 'Options' : 'Stock'}</button>
+          <button class="jr-btn sm" onclick="jrPlanToggle(${p.id})" title="${open ? 'Fold to the first line' : 'Show the add-on line, rules and notes'}">${open ? '▾' : '▸'}</button>`}
           <button class="jr-btn del sm" onclick="jrPlanDel(${p.id})" title="Remove this plan">✕</button></td></tr>
         ${jrPlanAddRows(p, x, P, money, px, open)}
         ${open && !P && x.scale && x.scale.length ? `<tr><td></td><td colspan="11" style="font-size:10.5px;color:var(--text2);padding-bottom:8px;white-space:normal;line-height:1.7;">Scale up: ${x.scale.map(s => `<span style="white-space:nowrap;margin-right:10px;"><b>${s.n}</b> ct → must stop <b>${s.must > 0 ? '$' + s.must.toFixed(2) : 'any'}</b>${s.risk != null ? ` · loss at your stop $${s.risk}` : ''}</span>`).join(' ')}</td></tr>` : ''}${open ? jrPlanNotesRow(p) + jrPlanRulesRow(p) : ''}</tbody>`; }).join('');
     return `<div class="jr-card" style="margin-top:12px;"><h3 style="color:${color};">${title}
         <span class="jr-sp"></span><span style="text-transform:none;letter-spacing:0;color:var(--text2);font-weight:400;">${b.lost && b.budget < b.cap ? `Budget $${b.budget} (only this much left today — already −$${b.lost} of $${b.limit})` : P ? `Budget $${b.budget} (day's penny risk)` : `Budget $${b.budget} (80% of $${b.limit} daily${b.lost ? ` · −$${b.lost} lost today` : ''})`} · planned at stop $${Math.round(b.used)} · <b class="${b.left > 0 ? 'jr-pos' : 'jr-neg'}">left $${Math.round(b.left)}</b></span></h3>
-      ${rows.length ? `<table class="jr-tbl jr-plan" style="width:100%;"><tr><th>#</th><th>Ticker</th><th>${P ? 'Entry price' : 'Premium in'}</th><th>Stop % / $</th><th>Stop at</th><th>Max ${P ? 'shares' : 'contracts'}</th><th>Planned ${P ? 'shares' : 'contracts'}</th><th>Loss at stop</th>${P ? '' : '<th>Must stop</th>'}<th title="What's left of the day's budget after this plan's loss at the stop">Budget left</th><th title="Target as % above ${P ? 'the entry' : 'premium in'}, or $ profit for the planned ${P ? 'shares' : 'contracts'}">Target</th><th title="Fill in when you're out — the trade goes to Today automatically">${P ? 'Exit price' : 'Premium out'}</th><th></th></tr>${body}</table>`
+      ${rows.length ? `<table class="jr-tbl jr-plan" style="width:100%;"><tr><th>#</th><th>Ticker</th><th>${P ? 'Entry price' : 'Premium in'}</th><th>Stop % / $</th><th>Stop at</th><th>Max ${P ? 'shares' : 'contracts'}</th><th>Planned ${P ? 'shares' : 'contracts'}</th><th>Loss at stop</th>${P ? '' : '<th>Must stop</th>'}<th title="What's left of the day's budget after this plan's loss at the stop">Budget left</th><th title="Target as % above ${P ? 'the entry' : 'premium in'}, or $ profit for the planned ${P ? 'shares' : 'contracts'}">Target</th><th title="Only for a plan with no trade yet: typing the exit makes the trade on Today. Once there is a trade, the status shows here and Open trade opens its card">${P ? 'Exit price' : 'Premium out'}</th><th></th></tr>${body}</table>`
         : `<div style="color:var(--text3);padding:8px 0;">No ${P ? 'stock' : 'options'} plans for this day yet — use <b>+ ${P ? 'Stock' : 'Options'} plan</b> or <b>→ Plan</b> on the Watchlist tab.</div>`}</div>`;
   };
   // Step 1 is the watch list: a section only shows when the day's watch list has that kind (large caps → options), or plans of it already exist
@@ -22862,6 +22943,7 @@ function jrPlanHtml() {
 }
 // Add-on lines under a plan: each filled line opens the next empty one (up to 5 add-ons); Total = all lines at the average price.
 function jrPlanAddRows(p, x, P, money, px, open = true) {
+  if (jrPlanTrade(p)) return '';   // STEP 282: with a trade the buys live in the trade card
   if (jrNum(p.price) == null || !jrNum(p.qty)) return '';                       // the first line comes first
   const adds = Array.isArray(p.adds) ? p.adds : [], full = a => a && jrNum(a.qty) && jrNum(a.price) != null;
   const show = !open ? adds.filter(full) : adds.length < 5 && (!adds.length || full(adds[adds.length - 1])) ? adds.concat([{}]) : adds;   // folded: only filled add-ons
@@ -23007,15 +23089,44 @@ async function jrPlanSet(id, f, v) {
   jrPlanSv(id, 'saved');
   if (f === 'exit_price' ? val != null || p.trade_id : p.trade_id && ['symbol', 'price', 'qty', 'stop_pct', 'notes', 'session', 'strike', 'expiry', 'stock_price', 'target', 'plan_tol', 'stop_usd', 'target_usd'].includes(f)) jrPlanToToday(p);
 }
-// Plan → Today: once the plan has an exit, it becomes the day's trade on Today (created once, kept in step after that — the plan is the place to edit it).
+// Plan → Today (STEP 282): the plan creates the Today trade ONCE ("✓ Taken → Today", or when an exit price is typed on a plan with no trade).
+// From then on the trade card is the only place a trade is edited: the plan never writes entry, exit, qty, buys, sells, times, rules or notes to it again —
+// only the plan's own levels (planned entry, tolerance, stop, target) keep the trade's plan_* columns in step.
+const jrPlanTrade = p => p && p.trade_id ? (JR.trades || []).find(t => t.id === p.trade_id) || null : null;   // the live (not deleted) trade of a plan
+function jrPlanStatusHtml(t) {   // live status of the plan's trade: open / closed + P&L
+  const pnl = jrNum(t.pnl), open = t.exit == null;
+  return `<div style="font-size:11px;white-space:nowrap;line-height:1.5;" data-plan-status="${open ? 'open' : 'closed'}"><span style="color:${open ? 'var(--amber)' : 'var(--green)'};font-weight:700;">${open ? '● open' : '✓ closed'}</span>
+    ${pnl != null ? `<div><b class="${pnl >= 0 ? 'jr-pos' : 'jr-neg'}">${pnl >= 0 ? '+' : '−'}$${Math.abs(pnl).toFixed(2)}</b></div>` : ''}</div>`;
+}
 function jrPlanToToday(p, quiet) {   // one at a time per plan, so quick edits never create the trade twice (quiet = no redraw: used while a note is being typed)
   JR._ptt ||= {}; const prev = JR._ptt[p.id] || Promise.resolve();
   return (JR._ptt[p.id] = prev.then(() => _jrPlanToToday(p, quiet)).catch(e => console.warn('[plan→today]', e)));
 }
+async function jrPlanSyncTrade(p, tr, quiet) {   // levels only (see above)
+  const n = jrNum, mult = tr.kind === 'option' ? 100 : 1, entry = n(tr.entry), qty = n(tr.qty);
+  const su = n(p.stop_usd), sp = su != null ? (entry && qty ? Math.round(su / (entry * qty * mult) * 1000) / 10 : null) : n(p.stop_pct);
+  const tgRaw = String(p.target ?? '').replace(/[%$\s]/g, ''), tu = n(p.target_usd);
+  let tgN = tgRaw === '' || isNaN(+tgRaw) ? null : +tgRaw, tgPx = tgN != null && entry ? Math.round(entry * (1 + tgN / 100) * 10000) / 10000 : null;
+  if (tu != null && entry && qty) { const tp = entry + tu / (qty * mult); tgPx = Math.round(tp * 10000) / 10000; tgN = Math.round((tp / entry - 1) * 1000) / 10; }
+  const upd = { plan_entry: n(p.price) != null ? n(p.price) : tr.plan_entry ?? null, plan_tol: n(p.plan_tol),
+    plan_stop_pct: sp, plan_stop: sp != null && entry ? Math.round(entry * (1 - sp / 100) * 10000) / 10000 : null, plan_stop_usd: su,
+    plan_target_pct: tgN, plan_target: tgPx, plan_target_usd: tu, updated_at: new Date().toISOString() };
+  const supa = await getSupabaseAsync();
+  const { data, error } = await supa.from('jr_trades').update(upd).eq('id', tr.id).select();
+  if (error) { showToast('Journal', 'Plan saved, but the trade was not updated: ' + error.message, 'error'); return; }
+  if (data && data[0]) {
+    const saved = jrNumRow(data[0]); JR.trades = JR.trades.filter(x => x.id !== saved.id).concat(saved); jrSortTrades();
+    const ed = JR.edit['t' + saved.id]; if (ed && !ed._dirty) delete JR.edit['t' + saved.id];   // an untouched card is re-read; one being edited keeps the typing
+  }
+  if (!quiet) jrRender();
+}
 async function _jrPlanToToday(p, quiet) {
+  const lk = jrPlanTrade(p);
+  if (lk) return jrPlanSyncTrade(p, lk, quiet);
   const n = jrNum, kind = p.kind === 'penny' ? 'penny' : 'option', sym = String(p.symbol || '').trim().toUpperCase();
   const T = jrPlanTot(p), multi = T.n > 1;
   const entry = multi ? T.avg : n(p.price), qty = multi ? T.q : n(p.qty), exit = n(p.exit_price), sp = jrPlanSp(p);
+  if (exit == null && !p._send) return;   // no trade yet and nothing taken: edits just save on the plan
   const buys = T.lines.map(l => ({ qty: l.qty, price: l.price }));
   if (!sym || entry == null || !qty) { if (exit != null || p._send) showToast('Journal', `To send it to Today, fill in the ticker, ${kind === 'penny' ? 'entry price and planned shares' : 'premium in and planned contracts'} first.`, 'error'); return; }
   const tg = String(p.target ?? '').replace(/[%$\s]/g, ''), tgN = tg === '' || isNaN(+tg) ? null : +tg;
@@ -23026,40 +23137,49 @@ async function _jrPlanToToday(p, quiet) {
     opt_type: p.opt_type || null, expiry: p.expiry || null, strike: p.strike ? String(p.strike) : null, stock_entry: n(p.stock_price),
     buys: buys.length ? buys : null, rules: { ...(p.rules || {}) }, notes: p.notes || null, source: 'plan', updated_at: new Date().toISOString() };
   if (row.plan_target_usd != null) { const tp = entry + row.plan_target_usd / (qty * (kind === 'option' ? 100 : 1)); row.plan_target = Math.round(tp * 10000) / 10000; row.plan_target_pct = Math.round((tp / entry - 1) * 1000) / 10; }
-  const linked = p.trade_id && (JR.trades || []).find(t => t.id === p.trade_id);
-  JR_CARD_ONLY.forEach(k => { if (linked && linked.rules && linked.rules[k] !== undefined) row.rules[k] = linked.rules[k]; });
   const ec = jrExpiryCheck(row); if (ec) row.rules.expiry = ec.ok;
   row.result = jrAutoResult(row);
   const supa = await getSupabaseAsync();
-  let data = null, error = null;
   // STEP 130: a past-day plan never stamps the clock; the marks make the Today card's Save ask for the missing times
   const past = jrPastDay(row);
-  if (linked?.rules?._askEntry) row.rules._askEntry = true;
-  if (exit != null && (linked?.rules?._askExit || (past && linked && linked.exit == null))) row.rules._askExit = true;
-  if (p.trade_id) {
-    const cur = (JR.trades || []).find(t => t.id === p.trade_id);
-    const upd = !past && row.exit != null && cur && !cur.exit_time ? { ...row, exit_time: jrNowHM() } : row;   // the exit filled on the plan → exit time now
-    ({ data, error } = await supa.from('jr_trades').update(upd).eq('id', p.trade_id).select());
-  }
-  if (!error && !(data && data.length)) {   // new (or the Today trade was deleted): create it and link the plan to it
-    const ins = past ? { ...row, rules: { ...row.rules, _askEntry: true, ...(row.exit != null ? { _askExit: true } : {}) } }
-      : { ...row, entry_time: jrNowHM(), exit_time: row.exit != null ? jrNowHM() : null };
-    ({ data, error } = await supa.from('jr_trades').insert(ins).select());
-    if (!error && data && data[0]) { p.trade_id = data[0].id; const lk = await supa.from('jr_plans').update({ trade_id: p.trade_id }).eq('id', p.id);
-      if (lk.error) showToast('Journal', 'Trade is on Today, but the plan could not be linked: ' + lk.error.message, 'error');
-      showToast(sym, exit == null ? 'On Today now ✓ — open position (fill in the exit when you are out)' : `On Today now ✓ — ${row.result.toUpperCase()}${row.result === 'fail' ? ' (check the rules / add a note)' : ''}`, 'info'); }
-  }
+  const ins = past ? { ...row, rules: { ...row.rules, _askEntry: true, ...(row.exit != null ? { _askExit: true } : {}) } }
+    : { ...row, entry_time: jrNowHM(), exit_time: row.exit != null ? jrNowHM() : null };
+  const { data, error } = await supa.from('jr_trades').insert(ins).select();   // always a NEW trade: an earlier trade on this ticker is never reused or overwritten
   if (error) { showToast('Journal', 'Could not send it to Today: ' + error.message, 'error'); return; }
-  const t = data[0], saved = { ...t, qty: n(t.qty), entry: n(t.entry), exit: n(t.exit), pnl: n(t.pnl) };
-  JR.trades = (JR.trades || []).filter(x => x.id !== saved.id).concat(saved).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.id - b.id);
+  if (data && data[0]) { p.trade_id = data[0].id; const lkr = await supa.from('jr_plans').update({ trade_id: p.trade_id }).eq('id', p.id);
+    if (lkr.error) showToast('Journal', 'Trade is on Today, but the plan could not be linked: ' + lkr.error.message, 'error');
+    showToast(sym, exit == null ? 'On Today now ✓ — open position (use Open trade on the plan, or the Today card, to add, sell or close)' : `On Today now ✓ — ${row.result.toUpperCase()}${row.result === 'fail' ? ' (check the rules / add a note)' : ''}`, 'info'); }
+  const t = data[0], saved = jrNumRow(t);
+  JR.trades = (JR.trades || []).filter(x => x.id !== saved.id).concat(saved); jrSortTrades();
   delete JR.edit['t' + saved.id];
   if (!quiet) jrRender();
 }
-async function jrPlanDel(id) {
+// "Trade it again": a fresh plan for the same ticker with the same settings and rules — no prices, no shares, no notes. The earlier trade is never touched.
+async function jrPlanAgain(id) {
+  const p = (JR.plans || []).find(x => x.id === id); if (!p) return;
+  if (Date.now() - (JR._againAt || 0) < 700) return; JR._againAt = Date.now();
   const supa = await getSupabaseAsync();
-  const { error } = await supa.from('jr_plans').delete().eq('id', id);
+  const row = { d: p.d, kind: p.kind, symbol: p.symbol, session: p.session || null, stop_pct: p.stop_pct ?? null, stop_usd: p.stop_usd ?? null, target: p.target ?? null, target_usd: p.target_usd ?? null,
+    plan_tol: p.plan_tol ?? null, opt_type: p.opt_type || null, rules: { ...(p.rules || {}) } };
+  const { data, error } = await supa.from('jr_plans').insert(row).select();
+  if (error) { showToast('Journal', 'Plan not added: ' + error.message, 'error'); return; }
+  JR.plans = (JR.plans || []).concat(data || []); JR.tab = 'plan'; JR.d = p.d;
+  if (data && data[0]) jrPlanOpenSet([data[0].id], true);
+  jrRender();
+  if (data && data[0]) setTimeout(() => { const el = document.getElementById('jr-pg-' + data[0].id); if (el) el.scrollIntoView({ block: 'center' }); }, 30);
+  showToast(String(p.symbol || 'Plan'), 'New plan ready — fill in the entry and shares', 'info');
+}
+async function jrPlanDel(id) {
+  const p = (JR.plans || []).find(x => x.id === id); if (!p) return;
+  const { error, soft } = await jrRemoveRows('jr_plans', [id]);
   if (error) { showToast('Journal', 'Not removed: ' + error.message, 'error'); return; }
-  JR.plans = JR.plans.filter(p => p.id !== id); jrRender();
+  JR.plans = JR.plans.filter(x => x.id !== id); jrRender();
+  if (soft) jrUndoToast(String(p.symbol || 'Plan') + ' plan', async () => {
+    const { data, error: er } = await jrRestoreRows('jr_plans', [id]);
+    if (er) { showToast('Journal', 'Not restored: ' + er.message, 'error'); return; }
+    JR.plans = (JR.plans || []).filter(x => x.id !== id).concat(data && data[0] ? data : [{ ...p, deleted_at: null }]).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.id - b.id);
+    jrRender(); showToast(String(p.symbol || 'Plan'), 'Plan restored ✓', 'info');
+  });
 }
 function jrPlanCsv() {
   const d = JR.d, c = jrPlanCalc(d), ps = (JR.plans || []).filter(p => p.d === d);
@@ -25567,7 +25687,7 @@ const SPA_GUIDE = [
     <h4>What it does</h4>
     <p>Your trading routine, in the order you use it:</p>
     <ol><li><b>Watchlist</b> — the day's short list: up to <b>20 large caps</b> and <b>20 penny stocks</b>, picked from your main Watchlist (or typed), or added from the 🔎 Scan window. It starts empty every day; <b>Copy previous day</b> carries yesterday's over. Columns show the last close, change, volume and the 4 days before.</li>
-      <li><b>Plan</b> — <b>→ Plan</b> on a watch-list row creates a penny or options plan: entry price, stop %, size from your daily budget (budget left is shown), the trading rules (fold them with ▸) and notes. Bought more? Fill in the <b>Add-on</b> line under the plan (price + shares / contracts).</li>
+      <li><b>Plan</b> — <b>→ Plan</b> on a watch-list row creates a penny or options plan: entry price, stop %, size from your daily budget (budget left is shown), the trading rules (fold them with ▸) and notes. Planning more than one lot? Fill in the <b>Add-on</b> line under the plan (price + shares / contracts). Once you tap <b>Taken → Today</b> the trade has its own card: <b>Open trade</b> on the plan opens the same card as on Today (buys, Sell part, Close trade, rules, notes, delete). The same ticker can be planned again and again — <b>Trade it again</b> on a closed plan starts a fresh one. Deleted a trade or plan by mistake? Tap <b>Undo</b> in the message, or <b>Recently deleted</b> at the top of the Journal (30 days).</li>
       <li><b>Today</b> — your trades for the day, market open/close (SPY, VIX) and your daily risk limits. Each trade is one line — ticker, session, shares, entry, exit; <b>▸ Expand</b> shows dates, plan levels, add-ons, rules and notes (a trade saved before any rule is ticked shows NOT REVIEWED). Below the trade cards sits the <b>Examples / Charts</b> library.</li>
       <li><b>Open positions</b> — open trades by age: <b>Open positions</b> (under 7 days, plus every option), <b>Swing trades 1 week+</b> and <b>Swing trades 1 month+</b>, and the closed-sales log.</li>
       <li><b>Calendar</b> — every day's result at a glance; click a day to open it.</li>

@@ -32,6 +32,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) {
     if (p.includes('/rpc/') || !DATA[table]) return route.fulfill({ json: [] });
     if (m !== 'GET') { errs.push('WRITE ' + m + ' ' + table); return route.fulfill({ json: [] }); }
     const off = +(u.searchParams.get('offset') || 0), lim = Math.min(+(u.searchParams.get('limit') || 1000), 1000);
+    if (u.searchParams.get('select') === 'deleted_at') return route.fulfill({ json: [] });   // STEP 282: the one-row check for the soft-delete column is not a data batch
     reqs.push({ table, off, order: u.searchParams.get('order') });
     if (failPage && table === 'jr_trades' && off >= 1000) return route.fulfill({ status: 500, json: { message: 'boom' } });
     return route.fulfill({ json: DATA[table].slice(off, off + lim) });
