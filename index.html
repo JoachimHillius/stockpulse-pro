@@ -64,15 +64,20 @@ body{font-family:var(--font);background:var(--bg);color:var(--text);font-size:13
 /* STEP 296: the status chips sit in .hdr-chips and the ⓘ button opens them. On desktop the wrapper is invisible to the layout (display:contents), so nothing moves. */
 .hdr-chips{display:contents;}
 #hdr-info-btn{display:none;}
+#hiw-btn .hiw-q{display:none;}
+#hiw-btn{background:var(--bg3);border:1px solid var(--border2);color:var(--cyan);border-radius:4px;padding:5px 10px;font-family:inherit;font-size:12px;cursor:pointer;white-space:nowrap;}
 /* STEP 296: phones / narrow screens (under 600px): header = row 1 logo + user menu + ⓘ, row 2 the page tabs as ONE swipeable row. Desktop is untouched. */
 @media(max-width:599px){
   .header{padding:0 10px;}
-  .brand{font-size:22px;letter-spacing:3px;margin-right:0;}
-  .brand span{font-size:14px;letter-spacing:1.5px;}
-  .header-right{gap:8px;padding:4px 0;}
+  .brand{font-size:20px;letter-spacing:2px;margin-right:0;}   /* STEP 275: a little smaller so the ? button fits on the same row */
+  .brand span{font-size:13px;letter-spacing:1px;}
+  .header-right{gap:5px;padding:4px 0;}
   #hdr-info-btn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:28px;background:var(--bg3);border:1px solid var(--border2);color:var(--cyan);border-radius:4px;font-size:15px;line-height:1;cursor:pointer;padding:0;}
   .header.chips-open #hdr-info-btn{background:var(--cyan);color:var(--bg);}
   .hdr-chips{display:none;}
+  #hiw-btn{padding:0;width:32px;height:28px;font-size:15px;line-height:1;font-weight:700;}   /* phones: a compact ? (the logo, ⓘ and your name already fill the row) */
+  #hiw-btn .hiw-t{display:none;}
+  #hiw-btn .hiw-q{display:inline;}
   .header.chips-open .hdr-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;position:absolute;left:0;right:0;top:100%;padding:10px 12px;background:var(--bg2);border-bottom:1px solid var(--border);box-shadow:0 8px 16px rgba(0,0,0,.4);z-index:210;}
   .nav{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;padding:0;row-gap:0;-webkit-overflow-scrolling:touch;scrollbar-width:none;overscroll-behavior-x:contain;}
   .nav::-webkit-scrollbar{display:none;}
@@ -774,6 +779,7 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
     <div id="hdr-datetime" style="color:#ffffff;font-size:13px;font-weight:700;letter-spacing:0.3px;white-space:nowrap;">—</div>
     </div>
     <button id="hdr-info-btn" type="button" onclick="hdrChipsToggle(event)" aria-expanded="false" aria-label="Status: market, VIX, Finnhub, date" title="Status: light/dark, market, VIX, Finnhub, date">ⓘ</button>
+      <button id="hiw-btn" type="button" onclick="hiwOpen()" aria-label="How it works" title="How it works — the guide, opened at this page"><span class="hiw-t">ⓘ How it works</span><span class="hiw-q" aria-hidden="true">?</span></button>
   </div>
 </div>
 
@@ -21694,6 +21700,7 @@ function jrLiveFBar() {
 //  Last close still splits by price ($0.10–$20 / $10+) — it is the same list the Telegram digest uses.
 //  STEP 119: every scan run is saved (jr_eod_snaps). Opening, switching tab / mode, reload and pop-out show the newest saved row;
 //  a scan runs only on ↻ Rescan, a live-filter change, or when nothing is saved yet. The date box shows saved or rebuilt past days.
+const JR_EOD_TABS = [['small', 'Small stocks'], ['large', 'Large caps'], ['mag', 'MAG 7+'], ['etf', 'ETFs']];   // the Scan window's tabs; the User guide has a section for each
 const JR_MAG = ['TSLA', 'META', 'MSFT', 'AMZN', 'AAPL', 'GOOGL', 'NVDA', 'MU', 'AMD', 'AVGO', 'SNDK', 'TSM', 'SPCX', 'ANT'];
 function jrEodKind(tab, mode) {   // cache key per tab × mode ('live' / 'penny' kept from before)
   const E = JR.eod; tab = tab || E.tab; mode = mode || (E.mode[tab] || 'live');
@@ -22588,7 +22595,7 @@ function jrEodRender() {
           + (it.rows.some(r => r._mode === 'live') ? '' : `<tr><td></td><td colspan="9" style="font-size:10.5px;color:var(--text3);padding-top:0;">${it.sym}: no live row — no live quote or volume for it today yet.</td></tr>`);
       }).join('')}</table></div></div>` : '';
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;width:100%;height:100%;box-sizing:border-box;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.55);display:flex;flex-direction:column;padding:16px 18px;">
-    <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${[['small', 'Small stocks', E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20'], ['large', 'Large caps', E.mode.large === 'live' ? '$10+ and $100M+' : '$10+'], ['mag', 'MAG 7+', JR_MAG.length + ' stocks'], ['etf', 'ETFs', '2x / 3x · bull / bear']].map(([t, l, sub]) =>
+    <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${JR_EOD_TABS.map(([t, l]) => [t, l, { small: E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20', large: E.mode.large === 'live' ? '$10+ and $100M+' : '$10+', mag: JR_MAG.length + ' stocks', etf: '2x / 3x · bull / bear' }[t]]).map(([t, l, sub]) =>
       `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm ex-open-btn" onclick="exPopupOpen()" title="Your saved chart examples (add, view, delete)">📊 Charts</button><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
     <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + (D.d && D.d !== jrToday() ? ' · ' + jrShowMD(D.d) : '') : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(live ? D.d || jrToday() : D.d || rows.find(r => r.d)?.d ? jrDayAfter(D.d || rows.find(r => r.d).d) : next)}
       <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') + (live && !D.none ? ` · <span id="jr-eod-upd" title="Refreshes by itself every 60 seconds while this window is open">updated ${jrEodClock(D.at)}</span>` : '') : ''}</span></h3>
@@ -23610,6 +23617,13 @@ const LG_ITEMS = {
   c_sr: { s: '<span style="color:#22c55e;">━</span><span style="color:#d946ef;">━</span><span style="color:#ff8c00;">━</span>', t: 'support / resistance / major', m: 'Support green (below price) · resistance magenta (above) · the major level thick orange.', h: 'Levels where price turned at least twice in the last 2 years of daily candles; the label = number of turns.', d: 'Watch price at a level.' },
   c_pat: { s: '<span style="color:#22c55e;">▲</span> <span style="color:#ef4444;">▼</span> <span style="color:#facc15;">●</span>', t: 'pattern markers', m: 'Candlestick patterns: ▲ green bullish · ▼ red bearish · ● yellow indecision (doji, spinning top).', h: 'From the Candlestick Cheat Sheet rules (bearish ones only on red candles).', d: 'Click a marker for its card.' },
   c_50: { s: '<span style="color:#fb923c;">●</span>', t: '50-50 candle', m: 'Orange dot: a 50-50 candle after a run (same rule as 🟠).', h: 'Daily chart only — this stock\'s 50-50 candles of the last 2 years; click it for the odds.', d: 'Watch above its high, stop below its low.' },
+  rsi4: { s: 'RSI 4D', col: true, m: 'RSI of the last 4 daily candles (MAG 7+): a fast read of how stretched the stock is after a few down or up days.', h: 'The usual (Wilder) RSI worked out on 4 closes instead of 14, one decimal. Today\'s value uses the live price during the session. Under 15 is very oversold (shown green); the chart panel draws lines at 15 and 85.', d: 'Use it with the Dip / Bounce badge, not alone.' },
+  dipbounce: { s: '<span style="color:var(--green);">Dip</span> <span style="color:#3b82f6;">Bounce</span>', col: true, m: 'Dip = RSI 4D has just fallen under 15 on a down close after at least 2 down closes. Bounce = the first up close after at least 2 down closes.', h: 'Back-tested on each stock\'s own history; the score line says how often it worked. An unchanged close ends a streak. The Telegram alert is 🟢 Dip / 🔵 Bounce, sent at 4:25 PM ET.', d: 'A reference for the next session, not a forecast.' },
+  refchip: { s: '<span style="color:var(--cyan);">ref</span>', col: true, m: 'A small chip next to a ticker that is up 10% or more today (from 4:00 AM) and has at least one earlier run to compare with.', h: 'Shown when earlier runs of other stocks with a similar day number and float exist to compare with.', d: 'Click it to open the 2-candle pop-up with the run references.' },
+  runspeed: { s: '⚡', col: true, m: '⚡ fast mover = float under 2M shares · steady climber = float 6M+ (in between: no label).', h: 'Float drives speed: low-float runs are faster and fade faster. The label sits under "Looks like" in the pop-up.', d: 'Compare with references of the same group.' },
+  etflev: { s: '<span style="color:var(--green);">2x Bull</span> <span style="color:var(--red);">3x Bear</span>', col: true, m: 'The leverage chip of an ETF: 2x / 3x, Bull (green) or Bear (red). Underlying = the stock or index the fund follows and how it moves today.', h: 'From the ETF list the nightly sync keeps (leveraged and inverse funds).', d: 'A bear fund goes up when its underlying falls.' },
+  callflow: { s: 'YES', col: true, m: 'High call flow: unusually heavy short-dated call buying late on the last upload day (MAG 7+ and Large caps).', h: 'From the options upload (admin). Each row is valid until 10:00 AM of the next trading day.', d: 'Interest in calls is not a forecast.' },
+  besttime: { s: '9:30–10:00', col: true, m: 'Best time (MAG 7+): the 30-minute window of the day with the biggest typical (median) move.', h: 'Last 60 trading days; the arrow shows how often the window ended up (55%+ ↑, 45% or less ↓). The yellow box marks the window running now.', d: 'Click it for the top windows.' },
   c_live: { s: '<span style="color:#facc15;">● Live</span>', t: 'live candle', m: 'The last candle is built from the live quote (time shown).', h: 'Updated while the market is open; a settled day shows no label.', d: '—' },
 };
 // which symbols each page uses: line = the one-line key (symbols only), the drop-down shows every id listed
@@ -23624,13 +23638,22 @@ const LG_PAGES = {
   wl: ['earn', 'opts', 'alarm', 'phase', 'vol'],
   jr: ['jr_rules', 'jr_pl', 'jr_res'],
   chart: ['c_pat', 'c_50', 'c_live', 'c_ma', 'c_sr'],
+  // guide-only keys: the User guide shows these; no page mounts them, so the screens are unchanged
+  'g-mag': ['rsi4', 'dipbounce', 'besttime', 'callflow'],
+  'g-large': ['callflow'],
+  'g-etf': ['etflev'],
+  'g-pop': ['rsi4', 'dipbounce', 'runspeed', 'refchip'],
 };
 const lgOpenState = () => { try { return JSON.parse(localStorage.getItem('lg_open') || '{}'); } catch (_) { return {}; } };
+function lgRowHtml(i) {   // one legend row — used by every legend drop-down and by the User guide, so the words are the same everywhere
+  const x = LG_ITEMS[i];
+  return `<div class="lg-row" data-lg-id="${i}"><div class="lg-s">${x.s}</div><div class="lg-t"><b>${x.m}</b>${x.h && x.h !== '—' ? `<div><i>How it is worked out:</i> ${x.h}</div>` : ''}${x.d && x.d !== '—' ? `<div><i>What to do:</i> ${x.d}</div>` : ''}</div></div>`;
+}
 function lgHtml(page) {
   const ids = LG_PAGES[page]; if (!ids) return '';
   const open = !!lgOpenState()[page];
   const line = ids.filter(i => !LG_ITEMS[i].col).map(i => `<span class="lg-i">${LG_ITEMS[i].s} ${LG_ITEMS[i].t}</span>`).join('');
-  const rows = ids.map(i => { const x = LG_ITEMS[i]; return `<div class="lg-row"><div class="lg-s">${x.s}</div><div class="lg-t"><b>${x.m}</b>${x.h && x.h !== '—' ? `<div><i>How it is worked out:</i> ${x.h}</div>` : ''}${x.d && x.d !== '—' ? `<div><i>What to do:</i> ${x.d}</div>` : ''}</div></div>`; }).join('');
+  const rows = ids.map(lgRowHtml).join('');
   return `<div class="lg${open ? ' open' : ''}" data-lg="${page}"><div class="lg-line">${line}<button type="button" class="fbtn lg-btn" onclick="lgToggle('${page}')" aria-expanded="${open}" title="What the symbols mean, how they are worked out and what to do">▾ Legend</button></div>
     <div class="lg-panel" role="region" aria-label="Legend"><div class="lg-head"><b>Legend</b><button type="button" class="fbtn lg-x" onclick="lgSet('${page}',false)" title="Close (Esc)" aria-label="Close the legend">✕</button></div>${rows}</div></div>`;
 }
@@ -23861,6 +23884,7 @@ async function tgLoadStars() {
 function tgCount(sym) { if (!TG.rows) return 0; const g = tgGroups().groups.find(x => x.sym === sym); return g ? g.n : 0; }
 
 // ══ XSP/SPX (STEP 136): the 2:00 PM bull call debit spread, one row per trading day (table xsp_spx_days, filled by the xsp-spx function)
+const XSP_LIGHTS = [['🟢', 'win chance 85% or more'], ['🟡', '75–84%'], ['🟠', '60–74% — trade with caution'], ['🔴', 'under 60% — skip']];   // the 2 PM light; the User guide reads this too
 const XSP = { rows: null, error: '', legend: false, quarter: {}, open: {} };
 // STEP 151: event days (Fed decision / FOMC minutes / CPI) — a copy of EVENTS in supabase/functions/xsp-spx/rules.js (a test keeps the two equal)
 const XSP_EVENTS = [['2026-09-11', '8:30 AM', 'CPI'],
@@ -23983,7 +24007,7 @@ function xspRender() {
   page.innerHTML = `${XSP.error ? `<div class="jr-neg" style="margin-bottom:10px;">${jrEsc(XSP.error)}</div>` : ''}
     ${todayEvent ? `<div id="xsp-event-banner" style="font-size:13px;font-weight:600;color:${/set to red/.test(todayEvent.note) ? 'var(--red)' : '#ff9f43'};border:1px solid currentColor;border-radius:8px;padding:8px 12px;margin-bottom:10px;">${jrEsc(todayEvent.note)}</div>` : ''}
     <div id="xsp-legend" style="display:${XSP.legend ? 'block' : 'none'};font-size:12px;line-height:1.8;background:var(--bg3);border:1px solid var(--border2);border-radius:8px;padding:8px 12px;margin-bottom:10px;">
-      <div>🟢 win chance 85% or more</div><div>🟡 75–84%</div><div>🟠 60–74% — trade with caution</div><div>🔴 under 60% — skip</div>
+      ${XSP_LIGHTS.map(([e, t]) => `<div>${e} ${t}</div>`).join('')}
       <div style="color:var(--text3);">The win chance is learned from every finished past day of that product (win = the 4 PM price at or above the short strike) and gets better as days are added. Event days (Fed, CPI …) are at most 🟠.</div>
       <div style="margin-top:4px;"><b>Do not pay more than $4.25 (SPX) or $0.86 (XSP).</b></div></div>
     <div id="xsp-totals" style="font-size:12px;line-height:1.9;margin-bottom:10px;"><div><b>${rows.length}</b> days</div>${total('xsp')}${total('spx')}</div>
@@ -25383,55 +25407,273 @@ function spaMenu() {
     ${[['User guide', 'spaGuide()'], ['My account', "goPage('settings',null)"], ...(admin ? [['Admin', "goPage('admin',document.getElementById('spa-admin-btn'));spaAdminLoad()"]] : []), ['Sign out', 'spaSignOut()']]
       .map(([l, a]) => `<div onclick="document.getElementById('spa-menu').remove();${a}" style="padding:8px 12px;cursor:pointer;font-size:12px;" onmouseover="this.style.background='var(--bg3)'" onmouseout="this.style.background=''">${l}</div>`).join('')}</div>`);
 }
-// ---- User guide (name menu → User guide) + one-time welcome for new users (STEP 61) ----
+// ---- User guide (ⓘ How it works in the top bar, or name menu → User guide) + one-time welcome for new users (STEP 61, STEP 275) ----
 // Each tab's section only shows when the user has that tab (Admin → tick boxes); the admin sees everything.
+// Every section says: what it does · how to use it · what the colours and chips mean. The colour / chip lists are NOT typed here: {{lg:page}} pulls the rows
+// from LG_ITEMS / LG_PAGES (the same ones the app's own legends use), and {{tg_types}} {{ac_types}} {{jc_tf}} {{xsp_lights}} {{ms_subs}} read the app's constants.
 const SPA_GUIDE = [
   ['start', 'Getting started', null, `
+    <h4>What it does</h4>
+    <p><b>StockPulse Pro</b> watches stocks for you: your Watchlist, scanners that find movers, charts, a trading Journal and alerts on Telegram. Each tab has its own section in this guide.</p>
+    <h4>How to use it</h4>
+    <p><b>ⓘ How it works</b> (top bar, on every page) opens this guide at the section of the tab you are on. Type in the <b>search box</b> above to find a word anywhere in the guide — <b>Enter</b> jumps to the next hit, <b>Esc</b> clears.</p>
     <p><b>Your personal link</b> is <code>propsst.evolutionx4u.com/<i>yourname</i></code> (shown on <b>My account</b>). Use it to sign in, and share it: anyone who creates an account from it is counted as your referral.</p>
     <p><b>Sign in</b> with your name (the part after the <code>/</code>) or your email, plus your password. <b>Forgot password?</b> on the sign-in screen emails you a reset link.</p>
     <p><b>The name menu</b> (top right, 👤) has <b>User guide</b> (this page), <b>My account</b> (your name, email, phone and personal link) and <b>Sign out</b>.</p>
-    <p><b>Your data is yours:</b> your Watchlist, Journal, plans and chart drawings are only visible to you.</p>
-    <p><b>More tabs:</b> you start with Watchlist and Journal. Other tabs are switched on for you by the admin; when one is, it appears in the top bar and in this guide.</p>`],
+    <p><b>Your data is yours:</b> your Watchlist, Journal, plans, chart drawings and chart pictures are only visible to you.</p>
+    <p><b>More tabs:</b> you start with Watchlist and Journal. Other tabs are switched on for you by the admin; when one is, it appears in the top bar and in this guide.</p>
+    <h4>Colours and chips</h4>
+    <p>Green = up / good · red = down / bad · amber = check · cyan = a button or link. The top bar shows the market status (open / closed), the VIX fear index and the date; the <b>☀️ LIGHT</b> switch changes light / dark mode. On a phone the small <b>ⓘ</b> next to your name opens those status chips.</p>`],
+  ['morning', 'Morning Brief', 'morning', `
+    <h4>What it does</h4>
+    <p>A quick start to the day: S&amp;P 500, Nasdaq (QQQ), Russell (IWM) and the VIX fear index, plus today's top options flow.</p>
+    <h4>How to use it</h4>
+    <p><b>↻ Refresh</b> pulls the latest. Read it once before the open, then go to the Watchlist or the Scan window.</p>
+    <h4>Colours and chips</h4>
+    <p>Green numbers are up on the day, red are down. A rising VIX means fear in the market is rising.</p>`],
   ['watchlist', 'Watchlist', 'watchlist', `
+    <h4>What it does</h4>
     <p>Your main list of stocks. It starts with the <b>penny stocks list</b> already on it; everything else (Journal watch lists, plans) picks from it. Remove what you don't want and add your own.</p>
+    <h4>How to use it</h4>
     <p><b>+ Add tickers</b> adds many at once, three ways:</p>
     <ol><li><b>Type</b> tickers, e.g. <code>AAPL, TSLA NVDA</code>, then <b>Show</b>.</li>
-      <li><b>Starter list:</b> <b>Penny stocks</b> — stocks that traded under $10 in the last 12 months (they stay on it even above $10), updated every Sunday. Use it to bring back penny stocks you removed or pick up new ones. Want large caps (Nasdaq-100, S&amp;P 500)? Ask the admin to add them for you.</li>
+      <li><b>Starter list:</b> <b>Penny stocks</b> — stocks that traded under $10 in the last 12 months (they stay on it even above $10), updated every Sunday. Want large caps (Nasdaq-100, S&amp;P 500)? Ask the admin to add them for you.</li>
       <li><b>Upload</b> a CSV or Excel file (a column headed Symbol or Ticker works best) or a <b>screenshot</b> of a stock list. Screenshots are read on your own computer — check the result.</li></ol>
     <p>You always see a <b>preview</b> first: new tickers are ticked, ones already on your list are greyed out. Untick anything you don't want, then <b>Add … to my Watchlist</b>. New tickers get their prices within a few minutes.</p>
     <p><b>+ Add Stock</b> adds a single ticker and lets you choose its sector.</p>
-    <p><b>Finding stocks:</b> <b>Find</b> searches ticker or name; the sector buttons (Tech, Energy …) filter; <b>Price $</b> min / max limits the price range, <b>Penny</b> = $0.10–$10.00; <b>Options</b> Yes / Low / No filters by options trading; <b>Score ↓</b> sorts everything by Breakout Score. <b>By Sector</b> / <b>Combined RSI</b> switch the layout.</p>
-    <p><b>Click a ticker</b> for its card: company description, latest news, trend and a 📈 chart. <b>⬇ CSV</b> and <b>🖨 Print / PDF</b> export the rows you see. To remove a ticker or change its sector, use the controls on its row.</p>`],
-  ['chart', 'Charts', 'watchlist|journal', `
-    <p>Open a chart with 📈 (Watchlist card, Journal watch list or plan).</p>
-    <p><b>Moving averages:</b> 3 yellow · 8 purple · 15 green · 50 blue · 100 white/black · 200 red — switch each on or off at the top.</p>
-    <p><b>Zoom:</b> the zoom-box tool zooms into an area; <b>PRICE + / −</b> stretch the price scale; <b>Default</b> goes back to the full view. <b>VOL MAX</b> sets the volume scale (or drag the volume axis); hovering a day shows its volume.</p>
-    <p><b>Drawing:</b> trend lines, ✏️ freehand (hold the mouse button and draw, e.g. a step up or step down), horizontal lines, zones, text and bubbles (⌫ Erase removes one). Pick a <b>color dot</b> first to draw in that color (Auto = lines cyan, zones yellow); <b>🎨 Recolor</b> + a dot + a click changes an existing drawing. To <b>move</b> a drawing, make sure no tool is picked, then hold it and drag it. Drawings are saved per ticker and come back next time.</p>
-    <p><b>Candle patterns:</b> <b>Off / Strong / All</b> marks patterns (hammer, doji, engulfing, morning star …). Click a marker for what it means, the volume compared to normal, and a 3-level plan for undecided candles.</p>
-    <p><b>Export</b> saves the chart as PNG or PDF. The <b>ⓘ How it works</b> button on the chart explains every control.</p>`],
+    <p><b>Finding stocks:</b> <b>Find</b> searches ticker or name; the sector buttons (Tech, Energy …) filter; <b>Price $</b> min / max limits the price range, <b>Penny</b> = $0.10–$10.00; <b>Options</b> Yes / Low / No filters by options trading; <b>Score ↓</b> sorts everything by Breakout Score. <b>By Sector</b> / <b>Combined</b> change the view.</p>
+    <p><b>Click a ticker</b> for its card: company description, latest news, trend and a 📈 chart. <b>⬇ CSV</b> and <b>🖨 Print / PDF</b> export the rows you see. To remove a ticker or change its sector, use the controls on its row.</p>
+    <p>The icons next to a ticker open the chart (📈), the 2-candle pop-up (the blue two-candle button — see <b>The 2-candle pop-up</b>) and the alarm (🔔).</p>
+    <h4>Price alarms 🔔 (admin)</h4>
+    <p><b>🔔</b> on a row opens <b>ALARMS</b> for that ticker: the list of its alarms on top, <b>NEW ALARM</b> below. Pick a <b>Type</b>, fill in the box, choose where it goes and press <b>Save</b>. <b>🔊 Test</b> plays the sound and reads the text without saving.</p>
+    <p>Alarm types: {{ac_types}}.</p>
+    <p><b>Telegram</b> sends the alarm to your Telegram (checked on the server every 5 minutes, so it works with the app closed). <b>Computer</b> shows a pop-up, plays a sound and reads it out loud on this computer; <b>Say</b> is the text read out (left empty, the alarm is read out for you).</p>
+    <p><b>Repeat:</b> at most once every 15 minutes. Without it the alarm fires once and switches itself off — it then shows <b>↻ Re-arm</b>, which switches it on again. Turning Repeat on for an alarm that already fired arms it again as a repeating one. The <b>Alarms list</b> under the Watchlist toolbar shows every armed alarm; ✕ removes one.</p>
+    <p><b>ref chip:</b> a stock up 10% or more today (from 4:00 AM) with earlier runs to compare gets a small <b>ref</b> chip next to its ticker; click it to open the pop-up with the references.</p>
+    <h4>Colours and chips</h4>
+    {{lg:wl}}`],
+  ['scanwin', 'Scan window', 'journal', `
+    <h4>What it does</h4>
+    <p>The <b>🔎 Scan</b> window (Journal → Watchlist) finds today's movers and last night's strongest stocks in four tabs: <b>Small stocks</b>, <b>Large caps</b>, <b>MAG 7+</b> and <b>ETFs</b> — each has its own section below. It floats over the page; drag it by its top bar, shrink it, or <b>⧉ Pop out</b> into its own browser window. <b>📊 Charts</b> next to Pop out opens your chart library (see Journal).</p>
+    <h4>How to use it</h4>
+    <ol><li><b>🌅 Live</b> shows what is moving right now (from 4:00 AM, quotes refresh every 5 minutes); <b>Last close</b> shows the previous trading day. Each tab remembers its choice. A date box shows saved past scans.</li>
+      <li><b>Filters</b> (Live, Small / Large / ETFs): <b>Change</b> Up / Down / Both ± / Any with a minimum <b>%</b>; <b>$ traded</b> (shares × price) and, on Small stocks, <b>Shares</b> traded. <b>Reset</b> goes back to the defaults. Each tab keeps its own filters.</li>
+      <li><b>Auto-refresh:</b> the list refreshes every 60 seconds while the window is open; <b>↻ Rescan</b> does it now. A scan is saved, so opening, switching tabs or reloading shows the newest saved scan without scanning again.</li>
+      <li><b>Scan box:</b> type one or more tickers (up to 10, separated by a comma or space) and press <b>Scan</b>. Each ticker keeps its live row and its last-close row until you remove it with ✕.</li>
+      <li><b>Folds:</b> each box above the list (the Single Pattern box, the SCANNED box) has a fold button; the window remembers open / folded per box and tab.</li>
+      <li><b>Single Pattern box:</b> today's Single Pattern signals with a <b>PRICE</b> column — in Live mode the fresh live price (pre-market or after-hours aware, last close if there is none), otherwise the last close and how far it is from the entry. <b>all →</b> opens the full Single Pattern tab.</li>
+      <li><b>Tick the box</b> of a stock and press <b>Add … to the list</b> to put it on tomorrow's Journal watch list (it also goes on your Watchlist). <b>📈 Chart</b> opens its chart; click a row's ticker for the 2-candle pop-up.</li></ol>
+    <h4>Colours and chips</h4>
+    <p>Green = up, red = down. <b>ref chip:</b> a stock up 10% or more with earlier runs to compare gets a small <b>ref</b> chip next to its ticker; click it for the references. Each tab lists its own chips and colours in its section below. The ▾ Legend line under the explanation inside the window shows them too.</p>
+    <p><b>sh</b> after a number means shares (2.2M sh = 2.2 million shares traded so far). <b>Rel. vol</b> is how much volume the stock trades compared with normal, <b>Vol. pace</b> the same for the time of day. <b>Float</b> is the shares available to trade.</p>`],
+  ['scan_small', 'Scan · Small stocks', 'journal', `
+    <h4>What it does</h4>
+    <p>Penny-type movers. Live: stocks under $10 or under $100M that are up or down the filter %, biggest first — today's volume so far against yesterday's full day (the morning tell), live % change, $ traded, float rotation, runner alerts and multi-day runs. Last close: the top 20 of the last session ($0.10–$20).</p>
+    <h4>How to use it</h4>
+    <p>Look for stocks that are up with strong volume and a runner alert; check the <b>phase</b> chip (which day of a run it is) and the <b>N× float</b> chip before acting. After 4 PM, Change is the day's move and the after-hours move is the <b>AH</b> chip.</p>
+    <h4>Colours and chips</h4>
+    {{lg:scan-small}}`],
+  ['scan_large', 'Scan · Large caps', 'journal', `
+    <h4>What it does</h4>
+    <p>Stocks of $10+ and $100M+ (Live) moving right now: live % change, volume pace (today's volume against the 20-day average at this time of day), $ traded and runner alerts, biggest % first. Last close: the same stocks from the last session.</p>
+    <h4>How to use it</h4>
+    <p>The same filters as Small stocks, without Shares. A stock is scored the large-cap way. <b>High call flow</b> is a column here too.</p>
+    <h4>Colours and chips</h4>
+    {{lg:scan-large}}{{lg:g-large}}`],
+  ['scan_mag', 'Scan · MAG 7+', 'journal', `
+    <h4>What it does</h4>
+    <p>All 14 MAG 7+ stocks, ordered by today's change, highest first: the same strength <b>Meter</b> as on Telegram (from 9:30), the <b>Vol. pace</b> against the 20-day average, the <b>Odds</b> of one more square, the <b>RSI 4D</b> column with its <b>Dip / Bounce</b> badge, <b>Best time</b> and <b>High call flow</b>. Last close: the same stocks from the last session, without the Meter.</p>
+    <h4>How to use it</h4>
+    <p>The search box and the alert chips (50-50, runner, meter …) filter the list. <b>Best time</b> opens the top windows of the day. A <b>Dip</b> or <b>Bounce</b> badge is a reference for the next session, not a forecast.</p>
+    <h4>Colours and chips</h4>
+    {{lg:scan-mag}}{{lg:g-mag}}`],
+  ['scan_etf', 'Scan · ETFs', 'journal', `
+    <h4>What it does</h4>
+    <p>Leveraged and inverse ETFs moving right now (from 4 AM), biggest % first. The <b>Underlying</b> column shows the stock or index each fund follows and how it moves today. Last close: the same funds from the last session. Quotes refresh every 5 minutes; a sync keeps the ETF list up to date.</p>
+    <h4>How to use it</h4>
+    <p>The same Change and $ traded filters as Large caps. Click the underlying to open its chart; <b>Chart</b> opens the ETF. ETFs have no list tick box.</p>
+    <h4>Colours and chips</h4>
+    {{lg:g-etf}}`],
+  ['pop', 'The 2-candle pop-up', 'watchlist|journal|sp_penny|sp_large', `
+    <h4>What it does</h4>
+    <p>The blue <b>two-candle button</b> next to a ticker (or a click on a Single Pattern row) opens a pop-up with everything about that stock in one place. From the top:</p>
+    <ol><li><b>📜 Own history:</b> its earlier runner days since 2024, e.g. "3 runs since 2024: 08/14 +120% held · 10/02 +65% faded". <b>Held</b> = it closed at least half of its high-of-day gain. Each date opens its chart at that day.</li>
+      <li><b>🔎 Looks like:</b> the 3 most similar past runs of OTHER stocks — ticker, date, Day number of the run, float, shape. Same day number and float group come first, then the closest price path. Each opens its chart at that day.</li>
+      <li><b>📊 What happened after:</b> "held half 2 of 3 · day 2 up 2 of 3 · peak usually before 11:00" — a reference, not a forecast.</li>
+      <li><b>Single Pattern info</b> — the signal, its trade plan and the options spread.</li>
+      <li><b>RSI 14 · last 10 days</b>, and for MAG 7+ stocks the <b>RSI 4D</b> block with the Dip / Bounce score.</li></ol>
+    <h4>How to use it</h4>
+    <p>How often a stock ran before barely changes the outcome; how its <b>last</b> run behaved does (a run that held half its gain tends to hold again). Float drives speed. Use the references to know what to expect, then check the chart. MAG 7+ stocks have no run references.</p>
+    <h4>Colours and chips</h4>
+    {{lg:g-pop}}`],
+  ['chart', 'Full chart', 'watchlist|journal', `
+    <h4>What it does</h4>
+    <p>Open a chart with 📈 (Watchlist card, Journal watch list or plan, Scan window). Click the small chart or <b>⤢ Full chart</b> for the full view. The chart has its own <b>ⓘ How it works</b> button that explains every control in detail; this is the overview.</p>
+    <h4>How to use it</h4>
+    <p><b>Timeframes:</b> {{jc_tf}}. Day / Week / Month use your price history; minute and hour charts include pre-market and after-hours (3 / 4 / 6 / 12 hour candles are built from the hourly data, anchored at 4:00 AM New York time).</p>
+    <p><b>Live price header:</b> under the ticker, the live price with today's change in $ and %. <b>Green</b> = up, <b>red</b> = down, <b>white</b> (dark ink in light mode) = unchanged or unknown. A small label says <b>pre-market</b>, <b>after-hours</b> or <b>last close</b>.</p>
+    <p><b>Trade box:</b> for a Single Pattern stock the chart draws a green box from <b>Entry</b> to <b>Target</b> and a red box from <b>Stop</b> to Entry, from the signal candle to the right edge, plus the <b>CRT</b> target (yesterday's high) when the signal is a CRT. It is read from the signal, cannot be edited and follows zoom and every timeframe.</p>
+    <p><b>RSI panel</b> (button <b>RSI</b>): under the volume. <b>RSI 4D</b> (default) uses the last 4 candles with lines at 15 and 85; <b>RSI 14</b> is the usual one with lines at 30 and 70. Hover a candle to read it. PNG / PDF export includes the panel.</p>
+    <p><b>Drawings:</b> trend lines, ✏️ freehand, horizontal lines, zones, text and bubbles (⌫ Erase removes one). Pick a <b>color dot</b> first to draw in that color; <b>🎨 Recolor</b> + a dot + a click changes an existing drawing. Drawings are saved per ticker and show on every timeframe.</p>
+    <p><b>Support / resistance:</b> levels where price turned at least twice in the last 2 years — the label is the number of turns. <b>Patterns:</b> <b>Off / Strong / All</b> marks candle patterns; click a marker for what it means and what to watch next.</p>
+    <p><b>Zoom:</b> the zoom-box tool; <b>PRICE + / −</b> stretch the price scale; <b>Default</b> goes back to the opening view; <b>VOL MAX</b> sets the volume scale. <b>⬇ PNG</b> / <b>⬇ PDF</b> export what you see; <b>✕</b> or Esc closes.</p>
+    <h4>Colours and chips</h4>
+    <p>Green candle = closed higher than it opened, red = lower. Moving averages: 3 yellow · 8 purple · 15 green · 50 blue · 100 white / black · 200 red — click a number to show or hide it.</p>
+    {{lg:chart}}`],
   ['journal', 'Journal', 'journal', `
+    <h4>What it does</h4>
     <p>Your trading routine, in the order you use it:</p>
-    <ol><li><b>Watchlist</b> — the day's short list: up to <b>20 large caps</b> and <b>20 penny stocks</b>, picked from your main Watchlist (or typed). It starts empty every day; <b>Copy previous day</b> carries yesterday's over. Columns show the last close, change, volume and the 4 days before; notes open full width. Lists older than 30 days are deleted.</li>
-      <li><b>Plan</b> — <b>→ Plan</b> on a watch-list row creates a penny or options plan: entry price, stop %, size from your daily budget (budget left is shown), the trading rules (fold them with ▸) and notes. Bought more? Fill in the <b>Add-on</b> line under the plan (price + shares / contracts); each filled line opens the next one, and the <b>Total</b> line shows the whole position, the average price and the stop on that average. Each plan shows one line (plus filled add-ons and the Total); <b>▸</b> opens the empty add-on line, rules and notes, <b>▸ Expand all / ▾ Collapse all</b> do every plan, and <b>⇄</b> moves a plan between Penny and Options. <b>✓ Taken → Today</b> puts the trade on Today as soon as you're in; from then on the plan and Today stay the same — edit either one (Today has the same add-on lines). A plan section only shows for kinds on that day's watch list.</li>
-      <li><b>Today</b> — your trades for the day, market open/close (SPY, VIX) and your daily risk limits. Each trade is one line — ticker, session, shares, entry, exit — so you can log several quickly; <b>▸ Expand</b> shows dates, plan levels, add-ons, rules and notes (a trade saved before any rule is ticked shows NOT REVIEWED), <b>Expand all / Collapse all</b> do every trade, <b>⇄ Penny / Options</b> switches a trade that went into the wrong kind (everything typed stays), options <b>+ Round</b> (on the trade line, or <b>Type → Scalping</b> on ▸ Expand) turns the card into round lines — Call / Put, contracts, in, out (times from the clock) — with <b>+ Next round</b> for the next one on the same ticker; every round is saved as its own trade, with the same rules and notes, and has its own stock price; an options loss of 10% or less of what you paid, or $50 or less, is tagged <b>✂ CUT EARLY</b> — it doesn't count toward 2 losses in a row (6 in a row shows a slow-down warning), but the dollars still count against the day limit; and <b>IBKR | Schwab | Webull | Sage</b> records the broker (click again to clear). The entry / exit time fills in from your computer's clock when you type the price — click it to change it. Filling a plan's <b>Exit</b> sends it to Today as a trade.</li>
-      <li><b>Open positions</b> — your open trades by age: <b>Open positions</b> (under 7 days, plus every option), <b>Swing trades 1 week+</b> (stocks / ETFs held 7–29 days) and <b>Swing trades 1 month+</b> (30+ days). Below them is the closed-sales log (the former Trade Log tab).</li>
+    <ol><li><b>Watchlist</b> — the day's short list: up to <b>20 large caps</b> and <b>20 penny stocks</b>, picked from your main Watchlist (or typed), or added from the 🔎 Scan window. It starts empty every day; <b>Copy previous day</b> carries yesterday's over. Columns show the last close, change, volume and the 4 days before.</li>
+      <li><b>Plan</b> — <b>→ Plan</b> on a watch-list row creates a penny or options plan: entry price, stop %, size from your daily budget (budget left is shown), the trading rules (fold them with ▸) and notes. Bought more? Fill in the <b>Add-on</b> line under the plan (price + shares / contracts).</li>
+      <li><b>Today</b> — your trades for the day, market open/close (SPY, VIX) and your daily risk limits. Each trade is one line — ticker, session, shares, entry, exit; <b>▸ Expand</b> shows dates, plan levels, add-ons, rules and notes (a trade saved before any rule is ticked shows NOT REVIEWED). Below the trade cards sits the <b>Examples / Charts</b> library.</li>
+      <li><b>Open positions</b> — open trades by age: <b>Open positions</b> (under 7 days, plus every option), <b>Swing trades 1 week+</b> and <b>Swing trades 1 month+</b>, and the closed-sales log.</li>
       <li><b>Calendar</b> — every day's result at a glance; click a day to open it.</li>
-      <li><b>Audit</b> — weekly and monthly reviews and reports: what worked, what to change.</li>
+      <li><b>Audit</b> — weekly and monthly reviews: what worked, what to change.</li>
       <li><b>Analytics</b> — win rate, results by setup and period.</li></ol>
-    <p>Pick the date at the top to look at or fill in another day. Downloads (PDF / Excel) export the day, week, month or analytics view; a blank plan can be printed as a fillable PDF or Excel sheet and uploaded back.</p>`],
-  ['morning', 'Morning Brief', 'morning', `<p>A quick start to the day: S&amp;P 500, Nasdaq (QQQ), Russell (IWM) and the VIX fear index, plus today's top options flow. <b>↻ Refresh</b> pulls the latest.</p>`],
-  ['news', 'News Scanner', 'news', `<p>Scans news for the watched tickers. <b>▶ Start</b> / <b>■ Stop</b> switch the automatic scan on and off; <b>Scan Now</b> runs it once.</p>`],
-  ['momentum', 'Momentum / Scanners', 'momentum', `<p>One tab with five sub-tabs (the last one you used is remembered): <b>Momentum Watchlist</b>, <b>XGPT / Iris</b>, <b>Momentum scanner</b>, <b>10X</b> and <b>All scanners</b> (tickers picked up from scanner services, one view per source).</p><p><b>Momentum Watchlist:</b> a swing-trade list with each stock's move over several periods. <b>★ Nuggets</b> highlights the strongest; <b>⬆ Import CSV</b> adds a list; <b>↻ Sync Hist</b> loads price history; ⊞ opens the Market Map.</p>`],
-  ['flow', 'Options Flow', 'flow', `<p>Large options trades from uploaded OMEN CSV files (<b>Upload OMEN CSV</b>), with the call/put balance per ticker.</p>`],
-  ['flowpredict', 'Flow Predictor', 'flowpredict', `<p>Turns the options flow into a weekly direction call per ticker (bullish / bearish, with conviction).</p>`],
-  ['toscsv', 'ThinkorSwim CSV', 'toscsv', `<p>Upload option-chain exports from ThinkorSwim; each upload is kept as a snapshot so you can compare tickers and dates.</p>`],
-  ['history', 'History / Outlook', 'history', `<p>A 30-day log of pattern calls and what happened after them: total calls, win rate, average gain and best call. <b>Scan Now</b> adds the newest. The ? button explains how to read it.</p>`],
-  ['earnings', 'Earnings', 'earnings', `<p>Log earnings: the date and the closes before and after. The page shows each stock's usual earnings move and whether it tends to go up or down.</p>`],
-  ['map', 'Map', 'map', `<p>The Market Map: a popup showing how each sector is doing (also the ⊞ Map button on the Watchlist). <b>↻</b> refreshes it.</p>`],
-  ['rangescan', 'Range Scan', 'rangescan', `<p>Finds stocks at or near an all-time high, a 90-day high, or a 30 / 60 / 90-day low (near = within 2% by default). Filter by source and sector; sort by signal.</p>`],
-  ['sp_penny', 'Single Pattern Small', 'sp_penny', `<p>Small stocks ($0.40–$10) with a reversal signal: 3 straight down days, then a candle closing in the top 25% of its range with a long lower wick, on volume above its 50-day average. Each signal has an entry, target and stop.</p>`],
-  ['sp_large', 'Single Pattern Large', 'sp_large', `<p>Stocks over $10 with options: 5 straight down days, then a doji, on volume above its 20-day average. Each signal has an entry, target (close + 2× the 10-day range) and stop (a close below the signal day's low).</p>`],
-  ['telegram', 'Telegram News', 'telegram', `<p>The news and alerts sent to Telegram, per ticker, with volume. <b>+ Add</b> next to a ticker puts it on your Watchlist.</p>`],
+    <h4>How to use it</h4>
+    <p>Pick the date at the top to look at or fill in another day. <b>Expand all / Collapse all</b> open or fold every trade card and the Examples / Charts card. Downloads (PDF / Excel) export the day, week, month or analytics view; a blank plan can be printed as a fillable PDF or Excel sheet and uploaded back.</p>
+    <h4>Examples / Charts library</h4>
+    <p>Your own chart pictures, kept in the app (nowhere on your computer). The card sits directly below the trade cards (folded by default; the choice is remembered). <b>+ Add chart</b> opens a file picker, or drop pictures on the card — PNG, JPG or WebP up to 10 MB, several at once. Thumbnails show newest first with title and date; the search box looks in title, notes and tags.</p>
+    <p>Click a thumbnail for the full-size viewer: <b>− / +</b> or the mouse wheel zoom, the arrows (‹ ›, or ← →) go to the previous / next chart, <b>Esc</b> closes it. Title, notes and tags are editable there (saved when you leave the box); <b>Delete</b> asks first. The Scan window's <b>📊 Charts</b> button opens the same library as a pop-up. Pictures are private: only you can see them.</p>
+    <h4>Colours and chips</h4>
+    {{lg:jr}}`],
+  ['xsp', 'XSP/SPX', 'xsp', `
+    <h4>What it does</h4>
+    <p>Daily results for the XSP and SPX option plan, one row per day, with the totals. The <b>2 PM light</b> is fixed at 2:00 PM and never changed afterwards: it is the chance that the trade ends a win, learned from every finished past day of that product (win = the 4 PM price at or above the short strike). It gets better as days are added.</p>
+    <h4>How to use it</h4>
+    <p>Look at the light at 2 PM before you trade; <b>Legend</b> opens the colour key. <b>Do not pay more than $4.25 (SPX) or $0.86 (XSP).</b> Event days (Fed, CPI …) are at most 🟠. The small button under a date opens that day's quarter-hour detail.</p>
+    <h4>Colours and chips</h4>
+    <p>The light:</p>
+    <p>{{xsp_lights}}</p>`],
+  ['momentum', 'Momentum Watchlist', 'momentum', `
+    <h4>What it does</h4>
+    <p>The first of the five sub-tabs of the <b>Momentum / Scanners</b> tab (the last one you used is remembered): {{ms_subs}}. The <b>Momentum Watchlist</b> is a swing-trade list with each stock's move over several periods.</p>
+    <h4>How to use it</h4>
+    <p><b>★ Nuggets</b> highlights the strongest; <b>⬆ Import CSV</b> adds a list; <b>↻ Sync Hist</b> loads price history; ⊞ opens the Market Map. Click a ticker for its card or chart.</p>
+    <h4>Colours and chips</h4>
+    <p>Green numbers are up, red are down, as everywhere in the app.</p>`],
+  ['scanners', 'Scanners (XGPT / Iris, Momentum scanner, 10X)', 'scanners|momentum', `
+    <h4>What it does</h4>
+    <p>The other sub-tabs of <b>Momentum / Scanners</b>: <b>XGPT / Iris</b>, <b>Momentum scanner</b>, <b>10X</b> and <b>All scanners</b> — tickers picked up from scanner services, one view per source.</p>
+    <h4>How to use it</h4>
+    <p>Choose the source with the pills at the top; the date bar shows other days. Click a ticker for its card or chart.</p>
+    <h4>Colours and chips</h4>
+    <p>The legend line at the top of the page lists the symbols used on the XGPT / Iris view.</p>`],
+  ['flow', 'Options Flow', 'flow', `
+    <h4>What it does</h4>
+    <p>Large options trades from uploaded OMEN CSV files, with the call / put balance per ticker.</p>
+    <h4>How to use it</h4>
+    <p><b>Upload OMEN CSV</b> to add a day. The OMEN reminders on Telegram tell you when an upload is due.</p>
+    <h4>Colours and chips</h4>
+    <p>Green is up / good and red is down / bad, as everywhere in the app.</p>`],
+  ['flowpredict', 'Flow Predictor', 'flowpredict', `
+    <h4>What it does</h4>
+    <p>Turns the options flow into a weekly direction call per ticker (bullish / bearish, with conviction).</p>
+    <h4>How to use it</h4>
+    <p>Read the strongest convictions first and check the chart. It is a reference, not a forecast.</p>
+    <h4>Colours and chips</h4>
+    <p>Green is up / good and red is down / bad, as everywhere in the app.</p>`],
+  ['toscsv', 'ThinkorSwim CSV', 'toscsv', `
+    <h4>What it does</h4>
+    <p>Upload option-chain exports from ThinkorSwim; each upload is kept as a snapshot so you can compare tickers and dates.</p>
+    <h4>How to use it</h4>
+    <p>Export the chain in ThinkorSwim, upload it, then pick a ticker and date. The ▾ Legend button on the page explains the star badges.</p>
+    <h4>Colours and chips</h4>
+    <p>Green is up / good and red is down / bad, as everywhere in the app.</p>`],
+  ['history', 'History / Outlook', 'history', `
+    <h4>What it does</h4>
+    <p>A 30-day log of pattern calls and what happened after them: total calls, win rate, average gain and best call.</p>
+    <h4>How to use it</h4>
+    <p><b>Scan Now</b> adds the newest. The <b>?</b> button explains how to read it.</p>
+    <h4>Colours and chips</h4>
+    <p>Green is up / good and red is down / bad, as everywhere in the app.</p>`],
+  ['earnings', 'Earnings', 'earnings', `
+    <h4>What it does</h4>
+    <p>Log earnings: the date and the closes before and after. The page shows each stock's usual earnings move and whether it tends to go up or down.</p>
+    <h4>How to use it</h4>
+    <p>Add the date after the report; the page works out the move. A stock with earnings expected within about 30 days also shows an amber dot ● on the Watchlist.</p>
+    <h4>Colours and chips</h4>
+    <p>Green is up / good and red is down / bad, as everywhere in the app.</p>`],
+  ['map', 'Map', 'map', `
+    <h4>What it does</h4>
+    <p>The Market Map: a pop-up showing how each sector is doing (also the ⊞ Map button on the Watchlist).</p>
+    <h4>How to use it</h4>
+    <p><b>↻</b> refreshes it.</p>
+    <h4>Colours and chips</h4>
+    <p>Green is up / good and red is down / bad, as everywhere in the app.</p>`],
+  ['rangescan', 'Range Scan', 'rangescan', `
+    <h4>What it does</h4>
+    <p>Finds stocks at or near an all-time high, a 90-day high, or a 30 / 60 / 90-day low (near = within 2% by default).</p>
+    <h4>How to use it</h4>
+    <p>Filter by source and sector; sort by signal.</p>
+    <h4>Colours and chips</h4>
+    <p>Green is up / good and red is down / bad, as everywhere in the app.</p>`],
+  ['sp_penny', 'Single Pattern Small', 'sp_penny', `
+    <h4>What it does</h4>
+    <p>Small stocks ($0.40–$10) with a reversal signal: 3 straight down days, then a candle closing in the top 25% of its range with a long lower wick, on volume above its 50-day average. Each signal has an <b>Entry</b> (the signal close), a <b>Target</b> and a <b>Stop</b>.</p>
+    <h4>How to use it</h4>
+    <p>The <b>CRT ✓</b> signals sort to the top. Filter by the number of down days and the candle shape. Follow the status: <b>Working</b> (inside the plan), <b>Open</b>, <b>Target hit</b> or <b>Stop hit</b>. Click a row for the 2-candle pop-up; 📈 opens the chart with the trade box.</p>
+    <h4>Colours and chips</h4>
+    {{lg:sp-penny}}`],
+  ['sp_large', 'Single Pattern Large', 'sp_large', `
+    <h4>What it does</h4>
+    <p>Stocks over $10 with options: 5 straight down days, then a doji, on volume above its 20-day average. Each signal has an <b>Entry</b>, a <b>Target</b> (close + 2× the 10-day range) and a <b>Stop</b> (a close below the signal day's low). A <b>MAG 7 +</b> view lists the MAG 7+ stocks the same way.</p>
+    <h4>How to use it</h4>
+    <p>Same as Single Pattern Small: <b>CRT ✓</b> first, then follow <b>Working / Open / Target hit / Stop hit</b>. The news and dilution columns warn you before you buy.</p>
+    <h4>Colours and chips</h4>
+    {{lg:sp-large}}{{lg:sp-mag}}`],
+  ['telegram', 'Telegram News', 'telegram', `
+    <h4>What it does</h4>
+    <p>The news and alerts sent to Telegram, per ticker, with the volume and the last 5 trading days of alert counts.</p>
+    <h4>How to use it</h4>
+    <p>The type chips filter by alert type; the search box finds a ticker. <b>+ Add</b> next to a ticker puts it on your Watchlist. Alert types: {{tg_types}}.</p>
+    <h4>Colours and chips</h4>
+    {{lg:tg}}`],
+  ['alerts', 'Telegram alert types', 'telegram|watchlist', `
+    <h4>What it does</h4>
+    <p>What arrives on your Telegram and what each message means:</p>
+    <ul><li><b>🔥🔥 / 🔥 RUNNER</b> — up 10%+ today and still rising on strong volume; the message adds the phase line, the float and the meter.</li>
+      <li><b>👀 WATCH</b> — a stock to keep an eye on before it runs.</li>
+      <li><b>🚀 spike up / 🔻 drop</b> — a fast move within a minute (the 1-minute scanner); <b>⚡ jump</b>, <b>📈 new high</b>, <b>📉 new low</b> are the related types.</li>
+      <li><b>Meter squares</b> — a strength gauge (🟩 🟦 🟨 🟧 🟥 🟪) with 🔥🔥 / 🔥 for runners; the same colours as on the Scan window.</li>
+      <li><b>SINGLE PATTERN</b> — new Small (🟠) and Large (🟣) signals, and the list digest (📎).</li>
+      <li><b>MAG 7+ breadth</b> — how many of the 14 MAG 7+ stocks are up or down together.</li>
+      <li><b>OMEN reminders</b> — a reminder to upload the options flow file.</li>
+      <li><b>Alarms</b> — your own price, % move, volume and MAG 7+ alarms (see Watchlist).</li>
+      <li><b>🟢 DIP / 🔵 BOUNCE</b> — the MAG 7+ RSI 4D alert at 4:25 PM ET: which stocks just dipped (RSI 4D under 15 after 2+ down closes) or bounced. It ends with <b>STOP X to mute</b>.</li></ul>
+    <h4>How to use it</h4>
+    <p>An alert is a prompt to look, not a recommendation: open the chart and the 2-candle pop-up first.</p>
+    <h4>Colours and chips</h4>
+    <p>Message types: {{tg_types}}. The meter colours are explained under Telegram News.</p>`],
+  ['news', 'News Scanner', 'news', `
+    <h4>What it does</h4>
+    <p>Scans news for the watched tickers.</p>
+    <h4>How to use it</h4>
+    <p><b>▶ Start</b> / <b>■ Stop</b> switch the automatic scan on and off; <b>Scan Now</b> runs it once.</p>
+    <h4>Colours and chips</h4>
+    <p>Green is up / good and red is down / bad, as everywhere in the app.</p>`],
+  ['settings', 'Settings', null, `
+    <h4>What it does</h4>
+    <p>The app's settings and connections.</p>
+    <h4>How to use it</h4>
+    <p>Open it from the top bar. <b>My account</b> (name menu) holds your name, email, phone and personal link.</p>
+    <h4>Colours and chips</h4>
+    <p>Green is up / good and red is down / bad, as everywhere in the app.</p>`],
+  ['glossary', 'Words and abbreviations', null, `
+    <h4>What it does</h4>
+    <p>The short words used all over the app.</p>
+    <h4>How to use it</h4>
+    <ul><li><b>sh</b> — shares. <i>2.2M sh</i> = 2.2 million shares traded so far today.</li>
+      <li><b>MC</b> — market cap: the share price × all shares, i.e. the size of the company.</li>
+      <li><b>Float</b> — the shares really available to trade. A small float (under 2M) moves fast; a large one (6M+) climbs steadily.</li>
+      <li><b>Rel. vol</b> — relative volume: today's volume compared with normal (Live: yesterday's full day; Last close: the 20-day average).</li>
+      <li><b>Vol. pace</b> — today's volume so far ÷ what a normal day would have by now. 1.0 = normal.</li>
+      <li><b>$ traded</b> — shares × price: how much money changed hands.</li>
+      <li><b>RSI</b> — relative strength index, 0–100: low = beaten down, high = stretched. <b>RSI 4D</b> uses 4 candles, <b>RSI 14</b> uses 14.</li>
+      <li><b>CRT</b> — Candle Range Theory: the candle dipped under yesterday's low and closed back inside yesterday's range.</li>
+      <li><b>ATR</b> — the usual daily range. <b>Entry / Stop / Target</b> — where to buy, where to give up, where to take profit.</li></ul>
+    <h4>Colours and chips</h4>
+    <p>Green = up / good, red = down / bad, amber = check, cyan = action.</p>`],
   ['admin', 'Admin', '@admin', `
     <p><b>Admin</b> (top bar) lists every account: name and personal link, email and phone, who referred them, sign-up date and email check, last visit.</p>
     <p><b>Tabs:</b> tick a box to switch a tab on for that user (it appears for them on their next page load). New users start with Watchlist and Journal, and their Watchlist starts with the penny stocks list.</p>
@@ -25445,22 +25687,125 @@ function spaGuideOn(need) {
   if (need === '@admin') return SPA.me?.role === 'admin';
   return need.split('|').some(k => spaAllowed(k));
 }
+// ⓘ How it works (top bar, STEP 275): which guide section belongs to the page you are on. Every top-bar tab and every scanner tab must be listed here (the guide test checks it).
+const HIW_PAGE = { morning: 'morning', news: 'news', watchlist: 'watchlist', momentum: 'momentum', scanners: 'scanners', flow: 'flow', predictor: 'flowpredict', flowpredict: 'flowpredict', toscsv: 'toscsv', history: 'history', earnings: 'earnings', journal: 'journal', xsp: 'xsp', settings: 'settings', rangescan: 'rangescan', telegram: 'telegram', admin: 'admin', guide: 'start' };
+const HIW_SCAN = { small: 'scan_small', large: 'scan_large', mag: 'scan_mag', etf: 'scan_etf' };   // the Scan window's tabs (JR_EOD_TABS)
+const HIW_SUB = { watch: 'momentum', xgpt_iris: 'scanners', momentum: 'scanners', money_markets: 'scanners', all: 'scanners' };   // Momentum / Scanners sub-tabs (MS_SUBS)
+function hiwSection() {
+  const name = (document.querySelector('.page.active')?.id || '').replace(/^page-/, ''), win = document.getElementById('jr-eod');
+  const tab = name === 'journal' && win && win.getClientRects().length > 0 && win.querySelector('[data-eod-drag]') && JR.eod && JR.eod.tab;
+  let id = null;
+  if (tab && HIW_SCAN[tab]) id = HIW_SCAN[tab];   // the Scan window is open on the Journal: its own tab is the current one
+  else {
+    id = name === 'singlepattern' ? (typeof _spTier === 'string' && _spTier === 'penny' ? 'sp_penny' : 'sp_large') : HIW_PAGE[name] || null;
+  }
+  const row = id && SPA_GUIDE.find(g => g[0] === id);
+  return row && spaGuideOn(row[2]) ? id : 'start';   // a section you do not have falls back to the start
+}
+function hiwOpen() { spaGuide(hiwSection()); }
+// the colour / chip rows come from LG_ITEMS / LG_PAGES (the app's own legends); an item already explained earlier in the guide is only listed by its symbol
+function spgLegend(page, ctx) {
+  const ids = LG_PAGES[page]; if (!ids) return '';
+  const rows = [], also = new Map();
+  ids.forEach(id => { const at = ctx.seen.get(id); if (at) { if (!also.has(at)) also.set(at, []); also.get(at).push(LG_ITEMS[id].s); } else { ctx.seen.set(id, ctx.title); rows.push(lgRowHtml(id)); } });
+  return (rows.length ? `<div class="sg-lg">${rows.join('')}</div>` : '') + [...also].map(([t, syms]) => `<p class="sg-also">Also used here: ${syms.join(' ')} — explained under <b>${t}</b>.</p>`).join('');
+}
+function spgExpand(html, ctx) {
+  return html.replace(/\{\{(\w+)(?::([\w-]+))?\}\}/g, (m, k, a) => {
+    if (k === 'lg') return spgLegend(a, ctx);
+    if (k === 'tg_types') return Object.entries(TG_TYPES).map(([e, n]) => `${e} ${n}`).join(' · ');
+    if (k === 'ac_types') return Object.entries(AC_TYPES).map(([n, t]) => `<b>${n}</b> ${t}`).join(' · ');
+    if (k === 'jc_tf') return JC_TF.map(([, l]) => l).join(' · ');
+    if (k === 'xsp_lights') return XSP_LIGHTS.map(([e, t]) => `${e} ${t}`).join('<br>');
+    if (k === 'ms_subs') return MS_SUBS.map(([, l]) => `<b>${l}</b>`).join(' · ');
+    return m;
+  });
+}
+function spgSections() {   // the sections this user sees, with their words filled in
+  const ctx = { seen: new Map(), title: '' };
+  return SPA_GUIDE.filter(([, , need]) => spaGuideOn(need)).map(([id, t, , h]) => { ctx.title = t; return [id, t, spgExpand(h, ctx)]; });
+}
 function spaGuide(sec) {
   const page = document.getElementById('page-guide'); if (!page) return;
-  const secs = SPA_GUIDE.filter(([, , need]) => spaGuideOn(need));
-  page.innerHTML = `<div style="display:flex;gap:22px;padding:14px 18px;max-width:1100px;">
-    <div style="flex:0 0 190px;position:sticky;top:10px;align-self:flex-start;">
+  const secs = spgSections();
+  page.innerHTML = `<div style="padding:0 18px 14px;max-width:1100px;">
+    <div id="sg-search" style="position:sticky;top:var(--hdr-h,141px);z-index:40;background:var(--bg);padding:12px 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <input id="sg-q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="🔍 Search the guide" aria-label="Search the guide" oninput="spgSearch(this.value)" onkeydown="spgKey(event)" style="flex:1;min-width:150px;max-width:420px;background:var(--bg3);border:1px solid var(--border2);border-radius:6px;color:var(--text);padding:8px 10px;font-family:inherit;font-size:16px;">
+      <button type="button" class="fbtn" onclick="spgStep(-1)" title="Previous hit (Shift+Enter)" aria-label="Previous hit">↑</button><button type="button" class="fbtn" onclick="spgStep(1)" title="Next hit (Enter)" aria-label="Next hit">↓</button><button type="button" class="fbtn" onclick="spgClear()" title="Clear (Esc)" aria-label="Clear the search">✕</button>
+      <span id="sg-count" role="status" aria-live="polite" style="font-size:12px;color:var(--text2);"></span></div>
+    <div style="display:flex;gap:22px;">
+    <div id="sg-side" style="flex:0 0 190px;position:sticky;top:calc(var(--hdr-h,141px) + 56px);align-self:flex-start;max-height:calc(100vh - var(--hdr-h,141px) - 70px);overflow:auto;">
       <div style="font-size:14px;font-weight:700;letter-spacing:1px;color:var(--cyan);margin-bottom:10px;">USER GUIDE</div>
-      ${secs.map(([id, t]) => `<a href="#" onclick="document.getElementById('sg-${id}').scrollIntoView({behavior:'smooth',block:'start'});return false;" style="display:block;padding:5px 8px;color:var(--text);text-decoration:none;font-size:12px;border-radius:4px;" onmouseover="this.style.background='var(--bg3)'" onmouseout="this.style.background=''">${t}</a>`).join('')}
+      ${secs.map(([id, t]) => `<a href="#" data-sg-nav="${id}" onclick="document.getElementById('sg-${id}').scrollIntoView({behavior:'smooth',block:'start'});return false;" style="display:block;padding:5px 8px;color:var(--text);text-decoration:none;font-size:12px;border-radius:4px;" onmouseover="this.style.background='var(--bg3)'" onmouseout="this.style.background=''">${t}</a>`).join('')}
     </div>
     <div id="sg-body" style="flex:1;min-width:0;font-size:13px;line-height:1.6;color:var(--text);">
-      ${secs.map(([id, t, , h]) => `<section id="sg-${id}" class="card" style="margin-bottom:14px;padding:14px 18px;scroll-margin-top:10px;">
+      ${secs.map(([id, t, h]) => `<section id="sg-${id}" class="card" style="margin-bottom:14px;padding:14px 18px;scroll-margin-top:calc(var(--hdr-h,141px) + 64px);">
         <h3 style="margin:0 0 6px;color:var(--cyan);font-size:14px;letter-spacing:.5px;">${t}</h3>${h}</section>`).join('')}
-    </div></div>
-    <style>#sg-body p{margin:6px 0;} #sg-body ol{margin:6px 0;padding-left:22px;} #sg-body li{margin:3px 0;} #sg-body code{background:var(--bg3);padding:1px 5px;border-radius:3px;}</style>`;
+      <div id="sg-none" class="card" style="display:none;padding:14px 18px;color:var(--text2);">Nothing in the guide matches. Try another word.</div>
+    </div></div></div>
+    <style>#sg-body p{margin:6px 0;} #sg-body ol,#sg-body ul{margin:6px 0;padding-left:22px;} #sg-body li{margin:3px 0;} #sg-body code{background:var(--bg3);padding:1px 5px;border-radius:3px;}
+      #sg-body h4{margin:12px 0 4px;font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:var(--text2);} #sg-body .sg-lg{margin:4px 0 8px;} #sg-body .sg-also{font-size:11.5px;color:var(--text2);}
+      #sg-body mark.sg-mark{background:#facc15;color:#111;border-radius:2px;padding:0 1px;} #sg-body .sg-cur{outline:2px solid var(--cyan);outline-offset:2px;border-radius:3px;} .sg-off{display:none!important;}
+      @media(max-width:700px){#sg-side{display:none;} #sg-body{font-size:14px;}}</style>`;
+  SG.q = ''; SG.hits = []; SG.cur = -1;
   goPage('guide', null);
+  page.dataset.openSec = sec && secs.some(s => s[0] === sec) ? sec : 'start';
   if (sec) setTimeout(() => document.getElementById('sg-' + sec)?.scrollIntoView({ block: 'start' }), 50); else window.scrollTo(0, 0);
 }
+// search: filters as you type (no button), words must all be in the same paragraph / legend row (or the section title), hits are highlighted
+const SG = { q: '', hits: [], cur: -1 };
+const spgEsc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function spgBlocks(sec) {
+  const all = [...sec.querySelectorAll('h4, p, li, .lg-row')];
+  return all.filter(el => !all.some(o => o !== el && el.contains(o)));   // the innermost ones only
+}
+function spgUnmark(el) { if (el.__orig != null) { el.innerHTML = el.__orig; el.__orig = null; } }
+function spgMark(el, words) {
+  if (el.__orig == null) el.__orig = el.innerHTML;
+  const re = new RegExp('(' + words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi'), has = new RegExp(re.source, 'i');
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach(n => { if (!has.test(n.nodeValue)) return; const span = document.createElement('span'); span.innerHTML = spgEsc(n.nodeValue).replace(re, '<mark class="sg-mark">$1</mark>'); n.replaceWith(...span.childNodes); });
+}
+function spgSearch(value) {
+  const body = document.getElementById('sg-body'); if (!body) return;
+  SG.q = String(value || ''); SG.hits = []; SG.cur = -1;
+  const words = SG.q.trim().toLowerCase().split(/\s+/).filter(Boolean), hasAll = el => { const t = el.textContent.toLowerCase(); return words.every(w => t.includes(w)); };
+  let shown = 0;
+  body.querySelectorAll('section').forEach(sec => {
+    const title = sec.querySelector('h3'), blocks = spgBlocks(sec), id = sec.id.slice(3);
+    spgUnmark(title); blocks.forEach(spgUnmark); sec.querySelectorAll('.sg-cur').forEach(e => e.classList.remove('sg-cur'));
+    let on = true;
+    if (!words.length) { sec.classList.remove('sg-off'); blocks.forEach(b => b.classList.remove('sg-off')); sec.querySelectorAll('ol,ul,.sg-lg').forEach(e => e.classList.remove('sg-off')); }
+    else {
+      const titleHit = hasAll(title); let any = titleHit;
+      if (titleHit) { spgMark(title, words); SG.hits.push(title); }
+      blocks.forEach(b => { const hit = hasAll(b); b.classList.toggle('sg-off', !hit && !titleHit); if (hit) { any = true; spgMark(b, words); SG.hits.push(b); } });
+      sec.querySelectorAll('ol,ul,.sg-lg').forEach(l => l.classList.toggle('sg-off', ![...l.querySelectorAll('li,.lg-row')].some(x => !x.classList.contains('sg-off'))));
+      on = any; sec.classList.toggle('sg-off', !on);
+    }
+    if (on) shown++;
+    document.querySelector(`[data-sg-nav="${id}"]`)?.classList.toggle('sg-off', !on);
+  });
+  const n = SG.hits.length, c = document.getElementById('sg-count');
+  if (c) c.textContent = !words.length ? '' : n ? `${n} result${n === 1 ? '' : 's'}` : 'no results';
+  const none = document.getElementById('sg-none'); if (none) none.style.display = words.length && !shown ? 'block' : 'none';
+}
+function spgStep(dir) {
+  if (!SG.hits.length) return;
+  SG.hits.forEach(h => h.classList.remove('sg-cur'));
+  SG.cur = SG.cur < 0 ? (dir > 0 ? 0 : SG.hits.length - 1) : (SG.cur + dir + SG.hits.length) % SG.hits.length;
+  const el = SG.hits[SG.cur]; el.classList.add('sg-cur'); el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const c = document.getElementById('sg-count'); if (c) c.textContent = `${SG.cur + 1} of ${SG.hits.length} results`;
+}
+function spgClear() { const q = document.getElementById('sg-q'); if (q) { q.value = ''; q.focus(); } spgSearch(''); }
+function spgKey(e) {
+  if (e.key === 'Enter') { e.preventDefault(); spgStep(e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (SG.q) spgClear(); else e.target.blur(); }
+}
+document.addEventListener('keydown', e => {   // Esc clears the search also when the cursor is not in the box
+  if (e.key === 'Escape' && SG.q && document.getElementById('page-guide')?.classList.contains('active') && e.target.id !== 'sg-q') spgClear();
+});
 function spaWelcome() {
   if (document.getElementById('spa-welcome') || !SPA.me) return;
   const m = document.createElement('div'); m.id = 'spa-welcome';
