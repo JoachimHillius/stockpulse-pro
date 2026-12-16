@@ -85,7 +85,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   if (pl) {
     await page.evaluate(([pid, d]) => { localStorage.setItem('jr_plan_open', JSON.stringify([pid])); JR.d = d; jrTab('plan'); }, [pl.id, TODAY]); await wait(900);
     const n = await page.evaluate(pid => document.querySelectorAll(`#jr-pg-${pid} details .jr-chk`).length, pl.id);
-    ok(n === 6, `${tag}: Plan tab still lists 6 rules (${n})`);
+    ok(n === 0 && await page.locator(`#jr-pg-${pl.id} button:has-text("Open trade")`).count() === 1, `${tag}: STEP 282 — a plan with a trade lists no rules (${n}); they live in the trade card (Open trade)`);
     await page.evaluate(pid => jrPlanRule(pid, 'plan', true), pl.id); await wait(900);
     const t = trades.find(x => x.id === id);
     ok(t.rules.followed === true && t.rules.volume === false && t.rules.setup_kind === 'dip' && t.rules._v === 8, `${tag}: a Plan edit keeps rules 7, 8 and the setup on the trade`);

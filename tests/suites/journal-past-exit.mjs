@@ -40,7 +40,10 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
     const row = trades.find(x => x.id === id); if (row) Object.assign(row, body); return route.fulfill({ json: row ? [row] : [] });
   });
   const page = await ctx.newPage(); page.on('pageerror', e => errs.push(e.message)); page.on('dialog', d => d.accept());
-  const wait = ms => page.waitForTimeout(ms);
+  // STEP 282: waits follow the app, not the clock — count fetches in the page and wait until they are done (fixed sleeps made this suite flaky under load)
+  await page.addInitScript(() => { window.__net = 0; const f = window.fetch; window.fetch = function (...a) { window.__net++; return f.apply(this, a).finally(() => { window.__net--; }); }; });
+  const idle = async ms => { await page.waitForTimeout(ms); for (let r = 0; r < 2; r++) { for (let i = 0; i < 200 && (await page.evaluate(() => window.__net || 0)); i++) await page.waitForTimeout(50); await page.waitForTimeout(120); } };
+  const wait = ms => idle(ms);
   const load = async (d = D) => { await page.goto(BASE + '/'); await page.waitForFunction(() => typeof jrGrpSection === 'function' && !document.getElementById('spa-gate'), null, { timeout: 20000 }); await page.evaluate(() => { JR.tab = 'today'; goPage('journal', null); }); await page.waitForFunction(() => JR.loaded, null, { timeout: 20000 }); await page.evaluate(() => jrEodClose());   /* the Scan window opens by itself on Journal; these checks are about the page under it */ await page.evaluate(d => { JR.d = d; jrRender(); }, d); if (phone) await page.addStyleTag({ content: '.jr-sticky{position:static!important}' }); await wait(500); };
   const view = () => page.evaluate(() => ({
     groups: [...document.querySelectorAll('.jr-grp')].map(g => ({ hd: g.querySelector('.jr-grp-hd').textContent.replace(/\s+/g, ' ').trim(), spaced: [...g.querySelector('.jr-grp-hd').children].map(c => c.textContent).join('|'), keys: g.dataset.keys, nums: [...g.querySelectorAll('.jr-tc')].map(c => c.textContent.match(/#\d+/)[0]).join(), split: g.querySelectorAll('button[title^="Take this trade out"]').length })),

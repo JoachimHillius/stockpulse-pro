@@ -61,17 +61,18 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   await load(); await page.evaluate(() => jrClosePop(40)); x = await cl(); ok(x[0] === TODAY && /^\d\d:\d\d$/.test(x[1]), `${tag}: today close pre-filled`);
   writes.length = 0; await page.fill('#jr-cl-px', '2.5'); await page.fill('#jr-cl-t', ''); await page.click('#jr-cl-go'); await wait(900); ok(writes.length === 1 && /^\d\d:\d\d$/.test(row(40).exit_time) && !(await miss()).length, `${tag}: today close unchanged`);
   // 2) Linked Plan exit
-  const send = async (d, trade_id, exit) => { await page.evaluate(([d, trade_id, exit]) => jrPlanToToday({ id: 'p1', d, kind: 'penny', symbol: 'PLN', price: 3, qty: 100, exit_price: exit, trade_id, rules: {}, notes: 'n' }), [d, trade_id, exit]); await wait(500); };
+  const send = async (d, trade_id, exit) => { await page.evaluate(([d, trade_id, exit]) => jrPlanToToday({ id: 'p1', d, kind: 'penny', symbol: 'PLN', price: 3, qty: 100, exit_price: exit, trade_id, rules: {}, notes: 'n', _send: true }), [d, trade_id, exit]); await wait(500); };
   const last = () => trades[trades.length - 1];
   await load(); writes.length = 0; await send(D, null, null); let id = last().id;
   ok(!last().entry_time && !last().exit_time, `${tag}: past plan sends open trade with no times`);
-  await send(D, id, 3.5); ok(row(id).exit === 3.5 && !row(id).exit_time && row(id).rules._askExit, `${tag}: plan exit stamps no time`);
-  await send(D, id, 3.6); ok(!row(id).exit_time && row(id).rules._askExit && row(id).rules._askEntry, `${tag}: second plan edit keeps them blank`);
+  // STEP 282: a plan creates its trade once; a plan with an exit typed (no trade yet) makes a closed trade with no stamped time, and later plan edits never touch it
+  await send(D, null, 3.5); id = last().id; ok(row(id).exit === 3.5 && !row(id).exit_time && row(id).rules._askExit, `${tag}: plan exit stamps no time`);
+  await send(D, id, 3.6); ok(row(id).exit === 3.5 && !row(id).exit_time && row(id).rules._askExit && row(id).rules._askEntry, `${tag}: a later plan edit leaves the trade (and its blanks) alone`);
   await load(); writes.length = 0; await save('t' + id); await page.evaluate(() => {}); m = await miss(); ok(m.join() === 'ENTRY TIME,EXIT DATE,EXIT TIME' && !writes.length, `${tag}: card Save asks ${m.join()}`);
   await fillMiss(['09:35', D, '15:00']); ok(row(id).entry_time === '09:35' && row(id).exit_time === '15:00' && row(id).exit_date === null && !('_askExit' in row(id).rules) && !('_askEntry' in row(id).rules), `${tag}: filled, marks gone`);
   await load(); writes.length = 0; await save('t' + id); ok(writes.length === 1 && !(await miss()).length, `${tag}: then saves without questions`);
   // plan exit onto an existing open past trade that has an entry time
-  Object.assign(row(1), { exit: null, exit_time: null, entry_time: '09:40' }); await load(); await send(D, 1, 3.5); await load(); writes.length = 0; await save('t1'); m = await miss();
+  Object.assign(row(1), { exit: 3.5, exit_time: null, entry_time: '09:40', rules: { ...(row(1).rules || {}), _askExit: true } }); await load(); writes.length = 0; await save('t1'); m = await miss();
   ok(!row(1).exit_time && m.join() === 'EXIT DATE,EXIT TIME', `${tag}: existing trade + plan exit → asks ${m.join()}`);
   await load(); await send(TODAY, null, 3.5); ok(/^\d\d:\d\d/.test(last().entry_time) && /^\d\d:\d\d/.test(last().exit_time) && !last().rules._askExit, `${tag}: today plan stamps as before`);
   // 3) entry time on a past-day card

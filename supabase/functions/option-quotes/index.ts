@@ -28,8 +28,13 @@ Deno.serve(guard(async (req: Request) => {
     const { data: last } = await supa.from('option_quotes').select('updated_at').order('updated_at', { ascending: false }).limit(1);
     if (last?.[0] && Date.now() - new Date(last[0].updated_at).getTime() < MIN_GAP_MS) return json({ ran: false, skipped: 'fresh' });
 
-    const { data: trades, error } = await supa.from('jr_trades')
-      .select('symbol, opt_type, strike, expiry').eq('kind', 'option').is('exit', null).gte('expiry', today).limit(2000);
+    // STEP 282: deleted trades (deleted_at set) are skipped. Until the soft-delete migration has run the column does not exist, so retry without the filter.
+    let { data: trades, error } = await supa.from('jr_trades')
+      .select('symbol, opt_type, strike, expiry').eq('kind', 'option').is('exit', null).is('deleted_at', null).gte('expiry', today).limit(2000);
+    if (error && /deleted_at/.test(error.message)) {
+      ({ data: trades, error } = await supa.from('jr_trades')
+        .select('symbol, opt_type, strike, expiry').eq('kind', 'option').is('exit', null).gte('expiry', today).limit(2000));
+    }
     if (error) throw new Error('jr_trades read failed: ' + error.message);
 
     // one contract per symbol + expiry + type + strike; one Yahoo request per symbol + expiry
