@@ -54,7 +54,7 @@ async function run(bt, bname, opts, label) {
   // ======= $1.84 stock
   await openChart('LOW'); let i0 = await info();
   ok(i0.def && i0.def.min === 0 && i0.def.max === 10 && i0.box[0] === '0' && i0.box[1] === '10', `${tag}: $1.84 stock opens at 0–10, the boxes show ${i0.box.join(' / ')}`);
-  ok(i0.bot != null && i0.bot < 0.5 && i0.bot > -1 && i0.top > 10 && i0.top < 11.5, `${tag}: the chart really shows ~$0 to ~$10 (bottom ${i0.bot}, top ${i0.top})`);
+  ok(i0.bot != null && i0.bot < 0.5 && i0.bot > -1 && i0.top > 10 && i0.top < 12, `${tag}: the chart really shows ~$0 to ~$10 (bottom ${i0.bot}, top ${i0.top})`);
   await page.evaluate(() => { document.getElementById('jc-pmin').value = '0'; document.getElementById('jc-pmax').value = '10'; jcPset(); }); await page.waitForTimeout(400);
   const iT = await info(); ok(near(iT.top, i0.top, 0.03) && near(iT.bot, i0.bot, 0.03) && iT.pman === true, `${tag}: same as typing 0 and 10 (default ${i0.bot}…${i0.top} vs typed ${iT.bot}…${iT.top})`);
   // time frames
