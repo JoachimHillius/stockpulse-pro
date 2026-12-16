@@ -41,8 +41,13 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   });
   const page = await ctx.newPage(); page.on('pageerror', e => errs.push(e.message)); page.on('dialog', d => d.accept());
   // STEP 282: waits follow the app, not the clock — count fetches in the page and wait until they are done (fixed sleeps made this suite flaky under load)
-  await page.addInitScript(() => { window.__net = 0; const f = window.fetch; window.fetch = function (...a) { window.__net++; return f.apply(this, a).finally(() => { window.__net--; }); }; });
-  const idle = async ms => { await page.waitForTimeout(ms); for (let r = 0; r < 2; r++) { for (let i = 0; i < 200 && (await page.evaluate(() => window.__net || 0)); i++) await page.waitForTimeout(50); await page.waitForTimeout(120); } };
+  await page.addInitScript(() => { window.__net = 0; window.__netN = 0; const f = window.fetch; window.fetch = function (...a) { window.__net++; window.__netN++; return f.apply(this, a).finally(() => { window.__net--; }); }; });
+  const idle = async ms => { await page.waitForTimeout(ms);   // at least ms, then until no request is running AND none has started for 400 ms (a save can chain a second one)
+    for (let r = 0; r < 40; r++) { const a = await page.evaluate(() => window.__netN || 0);
+      for (let i = 0; i < 200 && (await page.evaluate(() => window.__net || 0)); i++) await page.waitForTimeout(50);
+      await page.waitForTimeout(400);
+      if ((await page.evaluate(() => window.__netN || 0)) === a && !(await page.evaluate(() => window.__net || 0))) break; } };
+  const until = async (cond, ms = 15000) => { for (let t = 0; t < ms; t += 100) { if (cond()) return true; await page.waitForTimeout(100); } return cond(); };   // wait for the (fake) database to show the result
   const wait = ms => idle(ms);
   const load = async (d = D) => { await page.goto(BASE + '/'); await page.waitForFunction(() => typeof jrGrpSection === 'function' && !document.getElementById('spa-gate'), null, { timeout: 20000 }); await page.evaluate(() => { JR.tab = 'today'; goPage('journal', null); }); await page.waitForFunction(() => JR.loaded, null, { timeout: 20000 }); await page.evaluate(() => jrEodClose());   /* the Scan window opens by itself on Journal; these checks are about the page under it */ await page.evaluate(d => { JR.d = d; jrRender(); }, d); if (phone) await page.addStyleTag({ content: '.jr-sticky{position:static!important}' }); await wait(500); };
   const view = () => page.evaluate(() => ({
@@ -77,7 +82,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   await load(); await page.evaluate(() => jrSellPop(4)); const sv = () => page.evaluate(() => [document.getElementById('jr-sl-d').value, document.getElementById('jr-sl-t').value]);
   let x = await sv(); ok(x[0] === '' && x[1] === '', `${tag}: Sell part starts empty`);
   writes.length = 0; await page.fill('#jr-sl-q', '100'); await page.fill('#jr-sl-p', '2.5'); await page.fill('#jr-sl-d', '2026-11-20'); await page.click('#jr-sl-go'); await wait(500); ok(!writes.length, `${tag}: no sale without a time`);
-  await page.fill('#jr-sl-t', '10:15'); await page.click('#jr-sl-go'); await wait(900); ok(row(4).exit === 2.5 && row(4).exit_date === null && row(4).exit_time === '10:15' && !(await miss()).length, `${tag}: all sold same day → saved, nothing asked`);
+  await page.fill('#jr-sl-t', '10:15'); await page.click('#jr-sl-go'); await wait(900); await until(() => row(4).exit === 2.5); ok(row(4).exit === 2.5 && row(4).exit_date === null && row(4).exit_time === '10:15' && !(await miss()).length, `${tag}: all sold same day → saved, nothing asked`);
   // saved same-day exit without a time asks only for the time
   await load(); await open('t5'); writes.length = 0; await save('t5'); ok(!(await miss()).length && writes.length === 1 && writes[0].body.exit_time === null, `${tag}: STEP129 old trade without exit time saves, no pop-up`);
   // STEP 129: old closed trades without exit time — note, Split / Join, scalp rounds

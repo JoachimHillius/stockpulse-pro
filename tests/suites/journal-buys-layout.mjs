@@ -20,8 +20,12 @@ async function run(bt, bname, ctxOpts, label) {
   const tag = `${bname}/${label}`;
   page.on('pageerror', e => errs.push(e.message));
   // STEP 282: waits follow the app, not the clock — count fetches in the page and wait until they are done (fixed sleeps made this suite flaky under load)
-  await page.addInitScript(() => { window.__net = 0; const f = window.fetch; window.fetch = function (...a) { window.__net++; return f.apply(this, a).finally(() => { window.__net--; }); }; });
-  const idle = async ms => { await page.waitForTimeout(ms); for (let r = 0; r < 2; r++) { for (let i = 0; i < 200 && (await page.evaluate(() => window.__net || 0)); i++) await page.waitForTimeout(50); await page.waitForTimeout(120); } };
+  await page.addInitScript(() => { window.__net = 0; window.__netN = 0; const f = window.fetch; window.fetch = function (...a) { window.__net++; window.__netN++; return f.apply(this, a).finally(() => { window.__net--; }); }; });
+  const idle = async ms => { await page.waitForTimeout(ms);   // at least ms, then until no request is running AND none has started for 400 ms
+    for (let r = 0; r < 40; r++) { const a = await page.evaluate(() => window.__netN || 0);
+      for (let i = 0; i < 200 && (await page.evaluate(() => window.__net || 0)); i++) await page.waitForTimeout(50);
+      await page.waitForTimeout(400);
+      if ((await page.evaluate(() => window.__netN || 0)) === a && !(await page.evaluate(() => window.__net || 0))) break; } };
   const trades = mk(), prices = { TSTM: 1.75, TSTN: 2.2, TSTS: 1.75, TSTA: 1.1 }, optq = [{ symbol: 'TSTO', expiry: '2027-01-15', opt_type: 'call', strike: 5, price: 0.9, updated_at: NOW }];
   await page.route('**/*', async route => {
     const u = new URL(route.request().url()), m = route.request().method();

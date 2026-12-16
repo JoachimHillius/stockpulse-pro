@@ -57,3 +57,11 @@ export async function writeLiveBar(supa: any, bar: LiveBar, nowIso: string): Pro
   const { error: insErr } = await supa.from('price_history').insert(row);
   return insErr ? 'insert_' + insErr.message : null;
 }
+
+// STEP 281: a finished day's high / low must contain its final close (and open). Only ever widens; never moves the open.
+export function finalizeBar<T extends { open: number | null; high: number | null; low: number | null; close: number | null }>(bar: T): T {
+  const vals = [bar.open, bar.close].filter((v): v is number => v != null && isFinite(v));
+  if (bar.high != null && vals.length) bar.high = Math.max(bar.high, ...vals);
+  if (bar.low != null && vals.length) bar.low = Math.min(bar.low, ...vals);
+  return bar;
+}

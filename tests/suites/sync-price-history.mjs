@@ -73,6 +73,16 @@ ok(status('SPY').last_status === 'success' && out.run_status === 'success', 'bef
 at('2026-12-12T17:00:00Z'); dailyThrough.SPY = '2026-12-09'; reset();   // Saturday: the newest session is Friday 12-11
 const { expectedSession } = await import('../../supabase/functions/_shared/sync-today.ts');
 ok(expectedSession(new Real('2026-12-12T17:00:00Z')) === '2026-12-11' && expectedSession(new Real('2026-12-09T14:29:00Z')) === '2026-12-08' && expectedSession(new Real('2026-12-09T14:30:00Z')) === '2026-12-09' && expectedSession(new Real('2026-12-25T18:00:00Z')) === '2026-12-24', 'newest expected session: weekend → Friday, before 9:30 ET → yesterday, from 9:30 ET → today, Christmas → the day before');
+// 5b) STEP 281: after 16:05 New York the day is over and Yahoo's daily bar is final → stored as it is, never "partial" for a missing real open
+const { sessionOver } = await import('../../supabase/functions/_shared/sync-today.ts');
+const { finalizeBar } = await import('../../supabase/functions/_shared/day-bar.ts');
+ok(!sessionOver(new Real('2026-12-09T21:04:00Z')) && sessionOver(new Real('2026-12-09T21:05:00Z')) && !sessionOver(new Real('2026-07-15T20:04:00Z')) && sessionOver(new Real('2026-07-15T20:05:00Z')) && !sessionOver(new Real('2026-12-12T21:30:00Z')) && !sessionOver(new Real('2026-12-25T21:30:00Z')), 'sessionOver: false before 16:05 New York (winter and summer), true from 16:05, false on a weekend and on Christmas');
+const fb = finalizeBar({ open: 10, high: 10.4, low: 9.8, close: 10.9 }), fb2 = finalizeBar({ open: 10, high: 11, low: 9.8, close: 9.5 }), fb3 = finalizeBar({ open: 10, high: 11, low: 9, close: 10.5 });
+ok(fb.high === 10.9 && fb.low === 9.8 && fb2.low === 9.5 && fb2.high === 11 && fb3.high === 11 && fb3.low === 9 && fb3.open === 10, 'finalizeBar: the final high / low contain the close (and open); a bar that already contains them is untouched');
+reset(); at('2026-12-09T21:30:00Z'); oneMinuteUp = false; dailyThrough.SPY = '2026-12-09';
+out = await run({ tickers: ['SPY'] });
+ok(bars('SPY').some(r => r.trading_date === '2026-12-09') && status('SPY').last_status === 'success' && out.run_status === 'success', 'after 16:05 New York the one-minute lookup is not needed: today\'s final bar is stored and the symbol is "success", not "partial"');
+at('2026-12-09T15:00:00Z');
 // 6) the price_history lock migration: SECURITY DEFINER with a fixed search path, no anon execute, the two anon write policies dropped, the read policies kept
 const { readFileSync } = await import('node:fs');
 const lock = readFileSync(new URL('../../supabase/migrations/20261215_price_history_lock.sql', import.meta.url), 'utf8').replace(/--.*$/gm, '');
