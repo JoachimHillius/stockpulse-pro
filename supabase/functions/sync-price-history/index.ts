@@ -1,9 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isUsTradingDay, etDateOfTimestamp } from "../_shared/market-days.ts";
-import { expectedSession } from "../_shared/sync-today.ts";
+import { expectedSession, sessionOver } from "../_shared/sync-today.ts";
 import { guard } from '../_shared/guard.ts';
-import { sessionOHL, liveDayBar, writeLiveBar } from '../_shared/day-bar.ts';
+import { sessionOHL, liveDayBar, writeLiveBar, finalizeBar } from '../_shared/day-bar.ts';
 import { orderSyncQueue, type SyncState } from '../_shared/sync-queue.ts';
 
 const corsHeaders = {
@@ -364,7 +364,9 @@ Deno.serve(guard(async (req: Request) => {
         // dropping it left SPY/QQQ stuck on an old date while the run still said "success". The next run repairs it.
         const etToday = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
         const last = rows[rows.length - 1];
-        if (last && last.trading_date === etToday && last.open != null && last.open === last.close && last.high > last.low) {
+        // STEP 281: after 16:05 New York the day is over and Yahoo's daily bar is final: take it as it is (a "real open" wait would leave the symbol partial for good)
+        if (last && last.trading_date === etToday && sessionOver()) finalizeBar(last);
+        else if (last && last.trading_date === etToday && last.open != null && last.open === last.close && last.high > last.low) {
           const fix = await todayOHL(symbol);
           if (fix && fix.open !== last.close) { last.open = fix.open; last.high = Math.max(last.high, fix.high); last.low = Math.min(last.low, fix.low); }
           else if (!fix) dailyOnlyRow = rows.pop();

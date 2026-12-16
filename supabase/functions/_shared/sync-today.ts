@@ -13,3 +13,13 @@ export function expectedSession(now: Date = new Date()): string {
   }
   return day;
 }
+
+// STEP 281: the regular session is over for the day once it is 16:05 New York time on a trading day (the closing auction has printed).
+// From then on Yahoo's daily bar for today is FINAL: an open equal to the close is a real bar, not the in-session quirk,
+// so the "no real open yet" wait (STEP 254) must not apply any more.
+export function sessionOver(now: Date = new Date()): boolean {
+  const etDate = now.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  if (!isUsTradingDay(etDate)) return false;
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+  return Number(parts.find(p => p.type === 'hour')!.value) * 60 + Number(parts.find(p => p.type === 'minute')!.value) >= 16 * 60 + 5;
+}
