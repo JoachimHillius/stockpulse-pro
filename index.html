@@ -688,6 +688,8 @@ select option{background:var(--bg2);}
   #page-journal .jr-auto,#jr-cm .jr-auto{white-space:normal;}   /* e.g. "tick the rules you kept, then Save" was cut off */
 }
 @media(max-width:599px){
+  #jr-eod .eod-tabs{flex-wrap:wrap;}   /* the four tabs plus Charts / Pop out / – / ✕ wrap onto a second line instead of making the window scroll sideways */
+  #jr-eod .eod-tabs>button:not(.jr-btn){padding:6px 8px !important;}
   #page-settings .g2,#page-news>.g2,#page-journal div[style*="grid-template-columns:1fr 1fr"],#page-journal div[style*="grid-template-columns:1.4fr 1fr"]{grid-template-columns:minmax(0,1fr)!important;}
   #page-news .g2 .g2{grid-template-columns:repeat(2,minmax(0,1fr))!important;}
   #page-flow>div[style*="grid-template-columns:1fr 1fr"]{grid-template-columns:minmax(0,1fr)!important;}
@@ -22668,6 +22670,23 @@ function jrEodSpPaint() {   // the Single Pattern data or alert counts just chan
   const el = document.getElementById('jr-eod-sp'); if (!el) return;
   el.outerHTML = jrEodSpBox(el.dataset.spBox);
 }
+// Phone only: one button folds the description, legend, filters and Single Pattern box. Saved in localStorage 'jr_eod_info'; if storage fails the
+// choice is kept in memory for the session. The window HTML is rebuilt every 60 s, so the state is read here and never lives in the page.
+const JR_INFO_MEM = {};
+function jrInfoOpen() {
+  if ('v' in JR_INFO_MEM) return JR_INFO_MEM.v;
+  try { return localStorage.getItem('jr_eod_info') === '1'; } catch (_) { return false; }
+}
+function jrInfoToggle() {
+  const v = !jrInfoOpen(); JR_INFO_MEM.v = v;
+  try { localStorage.setItem('jr_eod_info', v ? '1' : '0'); } catch (_) { /* memory only */ }
+  jrEodRender();
+}
+function jrInfoActive(tab, live) {   // how many live filters are off their default — the hidden filters may be hiding tickers
+  if (!live || tab === 'mag') return '';
+  const f = jrLiveF(tab), F0 = jrLf0(tab), n = Object.keys(F0).filter(k => f[k] !== F0[k]).length;
+  return n ? ` (${n} active)` : '';
+}
 function jrEodRender() {
   const m = document.getElementById('jr-eod'); if (!m || !JR.eod) return;
   const E = JR.eod, tab = E.tab, k = E.kind = jrEodKind(), live = E.mode[tab] === 'live', mag = tab === 'mag' && live, D = E.data[jrEodKey()] || {}, rows = D.rows || [], next = jrNextTD(), lk = jrEodLk();
@@ -22717,13 +22736,15 @@ function jrEodRender() {
         return it.rows.map((r, k) => jrEodRowHtml(r, 0, { one: true, live: r._mode === 'live', etf: tab === 'etf' }).replace('<td>', k === 0 ? `<td style="white-space:nowrap;">${x} ` : '<td>')).join('')
           + (it.rows.some(r => r._mode === 'live') ? '' : `<tr><td></td><td colspan="9" style="font-size:10.5px;color:var(--text3);padding-top:0;">${it.sym}: no live row — no live quote or volume for it today yet.</td></tr>`);
       }).join('')}</table></div></div>` : '';
+  const infoFold = jrEodPhone(), infoOpen = !infoFold || jrInfoOpen(), infoHide = infoOpen ? '' : ' hidden';   // phone only: description, legend, filters and the Single Pattern box fold behind one button
+  const infoBtn = infoFold ? `<button type="button" class="fbtn eod-infobtn" aria-expanded="${infoOpen}" onclick="jrInfoToggle()" style="align-self:flex-start;margin:0 0 8px;">${infoOpen ? '▴ Hide info & filters' : '▾ Show info & filters' + jrInfoActive(tab, live)}</button>` : '';
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;width:100%;height:100%;box-sizing:border-box;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.55);display:flex;flex-direction:column;padding:16px 18px;">
-    <div data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${JR_EOD_TABS.map(([t, l]) => [t, l, { small: E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20', large: E.mode.large === 'live' ? '$10+ and $100M+' : '$10+', mag: JR_MAG.length + ' stocks', etf: '2x / 3x · bull / bear' }[t]]).map(([t, l, sub]) =>
+    <div class="eod-tabs" data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${JR_EOD_TABS.map(([t, l]) => [t, l, { small: E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20', large: E.mode.large === 'live' ? '$10+ and $100M+' : '$10+', mag: JR_MAG.length + ' stocks', etf: '2x / 3x · bull / bear' }[t]]).map(([t, l, sub]) =>
       `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm ex-open-btn" onclick="exPopupOpen()" title="Your saved chart examples (add, view, delete)">📊 Charts</button><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
     <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + (D.d && D.d !== jrToday() ? ' · ' + jrShowMD(D.d) : '') : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(live ? D.d || jrToday() : D.d || rows.find(r => r.d)?.d ? jrDayAfter(D.d || rows.find(r => r.d).d) : next)}
       <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') + (live && !D.none ? ` · <span id="jr-eod-upd" title="Refreshes by itself every 60 seconds while this window is open">updated ${jrEodClock(D.at)}</span>` : '') : ''}</span></h3>
     ${D.rebuilt ? `<div id="jr-eod-rebuilt" style="font-size:11px;color:var(--amber);margin-bottom:4px;">Rebuilt from price history — after-hours, float rotation and phase line not available.</div>` : ''}
-    <div style="font-size:11.5px;color:var(--text2);margin-bottom:8px;">${mag
+    ${infoBtn}<div class="eod-info"${infoHide}><div style="font-size:11.5px;color:var(--text2);margin-bottom:8px;">${mag
       ? 'All 14 MAG 7+ stocks, ordered by today\'s change, highest first: the same <b>strength meter</b> as on Telegram (from 9:30 — 1 square = each stock\'s own step, 5 = one of its top-5% days), <b>volume pace</b> vs the 20-day average, and the odds of one more square.'
       : tab === 'etf' ? (live ? 'Leveraged and inverse ETFs moving right now (from 4 AM), biggest % first. The <b>Underlying</b> column shows the stock or index each fund follows and how it is moving today. Quotes refresh every 5 minutes.' : 'Leveraged and inverse ETFs from the last close, ordered by that day\'s change, highest first, with the change of the stock or index each one follows.')
       : live && tab === 'large' ? 'Large caps moving right now: live % change, <b>volume pace</b> (today\'s volume vs the 20-day average at this time of day), $ traded and runner alerts — every match, biggest % first. Quotes refresh every 5 minutes.'
@@ -22731,7 +22752,7 @@ function jrEodRender() {
       : tab === 'mag' ? 'All 14 MAG 7+ stocks from the last close, ordered by that day\'s change, highest first: relative volume, where it closed, spike alerts and the after-hours move.'
       : 'Top 20 from the last close: that day\'s gain, relative volume, where it closed, 🟩 runner alerts, spike alerts, multi-day runs, float rotation and the after-hours move.'}
       Hover a chip for what it means; <b>📈 Chart</b> opens the chart (close it to come back here). Room on the ${lk} list for ${jrShowMD(next)}: <b>${Math.max(0, room - E.sel.size)}</b> of ${JR_WCAP[lk]} — added tickers also go on your Watchlist page.</div>
-    ${lgHtml('scan-' + tab)}
+    ${lgHtml('scan-' + tab)}</div>
     <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap;">
       <button class="fbtn${live ? ' active' : ''}" onclick="jrEodScan(null,'live')" title="Today, right now${tab === 'small' ? ' — pre-market from 4 AM' : ''}">🌅 Live${tab === 'small' ? ' / pre-market' : ''}</button>
       <button class="fbtn${!live ? ' active' : ''}" onclick="jrEodScan(null,'close')" title="From the last close">Last close</button>
@@ -22743,8 +22764,8 @@ function jrEodRender() {
     ${tab === 'mag' ? `<div class="wm-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;"><span style="position:relative;display:inline-flex;align-items:center;">
         <input id="jr-eod-q" type="text" value="${jrEsc(qText)}" placeholder="🔍 Search ticker" title="Type to filter the list (Esc clears)" style="width:150px;padding-right:26px;text-transform:uppercase;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" oninput="WM.q.scan=this.value.trim().toUpperCase().replace(/^\\$/,'');jrEodRender()" onkeydown="if(event.key==='Escape'){event.stopPropagation();this.value='';WM.q.scan='';jrEodRender()}"/>
         ${qText ? `<button type="button" onclick="WM.q.scan='';jrEodRender()" title="Clear (Esc)" style="position:absolute;right:3px;top:50%;transform:translateY(-50%);background:rgba(255,80,80,0.15);border:1px solid var(--red);border-radius:3px;color:var(--red);cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:1px 6px;">✕</button>` : ''}</span>${wmChipsHtml('scan')}</div>` : ''}
-    ${live && tab !== 'mag' ? jrLiveFBar() : ''}
-    ${jrEodSpBox(tab)}
+    <div class="eod-info"${infoHide}>${live && tab !== 'mag' ? jrLiveFBar() : ''}
+    ${jrEodSpBox(tab)}</div>
     <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}
       ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { live, mag, best: tab === 'mag', flow: flags, tiers: live && tab !== 'mag' && tab !== 'etf', etf: tab === 'etf' })).join('')
         : `<tr><td colspan="${tab === 'mag' ? 12 : tab === 'large' ? 11 : 10}" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live && tab === 'etf' ? 'No ETFs match these filters right now — try a smaller % or a lower $ traded.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
