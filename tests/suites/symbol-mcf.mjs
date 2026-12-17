@@ -61,7 +61,7 @@ for (const [type, name] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (co
   ok(asks.length === 1 && ['LAES', 'YSXT', 'NOFLOAT', 'NOCAP', 'PLAIN'].every((x) => asks[0].body.p_syms.includes(x)) && new Set(asks[0].body.p_syms).size === asks[0].body.p_syms.length, `${tag} one request covers the whole list, each ticker once (${asks.length} request, ${asks[0]?.body.p_syms.length} tickers)`);
   ok(full.texts.LAES === 'MC $730M · Float 215M' && full.texts.YSXT === 'MC $354M · Float 9.4M', `${tag} "${full.texts.LAES}" / "${full.texts.YSXT}"`);
   ok(full.texts.NOFLOAT === 'MC $45M' && full.texts.NOCAP === 'Float 2.8B' && full.texts.PLAIN === '', `${tag} a missing half shows only the other half ("${full.texts.NOFLOAT}", "${full.texts.NOCAP}"); a stock with no data shows nothing`);
-  ok(JSON.stringify(bare.heights) === JSON.stringify(full.heights), `${tag} every row exactly as tall as before (${full.heights.join(', ')})`);
+  ok(JSON.stringify(bare.heights) === JSON.stringify(full.heights), `${tag} every row exactly as tall as before (${full.heights.join(', ')} vs ${bare.heights.join(', ')})`);
   ok(full.wide <= bare.wide, `${tag} the page is no wider than the screen because of it (${full.wide}px over, was ${bare.wide}px)`);
   calls.length = 0; await page.evaluate(() => jrEodScan('small', 'live')); await page.waitForTimeout(800);
   ok(calls.filter((c) => c.n === 'sp_mcap_float').length === 0, `${tag} redrawing the same list asks for nothing again`);
