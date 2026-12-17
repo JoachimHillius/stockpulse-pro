@@ -7,6 +7,13 @@
 
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="StockPulse">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0d2238">
 <title>StockPulse PRO</title>
 <script src="https://bizscan-pro.vercel.app/pixel.js" data-id="b93a6ffc965f" async defer></script>
 <style>
@@ -253,6 +260,9 @@ td .wl-symbtns{display:block;line-height:1.1;text-align:left;margin:0 -4px;}   /
 .ac-title{color:var(--amber);font-size:12px;}
 .ac-new{background:var(--bg3);border:1px solid var(--border2);color:var(--text);border-radius:4px;padding:3px 10px;font-size:11px;cursor:pointer;}
 .ac-master{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;}
+.ac-phone{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;cursor:pointer;}
+.ac-phone input{width:16px;height:16px;}
+.ac-phmsg{font-size:11px;font-weight:700;color:var(--text);border-left:3px solid var(--amber);padding-left:6px;flex:1 1 100%;}   /* the reason a tick did not stick, on its own line */
 #wl-alarm-strip .ac-all{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:0 18px;}
 #ac-banners{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:100000;display:flex;flex-direction:column;gap:6px;width:min(94vw,560px);pointer-events:none;}
 .ac-banner{pointer-events:auto;cursor:pointer;background:#1d4ed8;color:#fff;border:2px solid #1e3a8a;border-radius:8px;padding:10px 14px;font-size:13px;font-weight:700;white-space:pre-line;box-shadow:0 6px 24px rgba(0,0,0,.5);}
@@ -10242,14 +10252,107 @@ async function acHorn(on) {   // the master switch: every MAG 7+ horn alarm on /
   if (error) { showToast('Alarms', 'Not changed: ' + error.message, 'error'); return; }
   await acLoad();
 }
+// ── 📱 Alarm on phone (phase 1): web push to this device. The box shows what this device really is (a push subscription that
+// belongs to the signed-in user, plus the permission), never a remembered tick. Phase 1 only sends a test alarm; real alarms are not connected yet.
+// sw.js (the service worker) only shows pushes and handles taps; it caches nothing. It is registered only when someone ticks the box.
+const PH = { on: false, id: null, busy: false, msg: '', known: false, started: false };
+const phIsIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const phStandalone = () => navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+function phProblem() {   // why this device cannot take push alarms, or '' if it can
+  if (phIsIos() && !phStandalone()) return 'Add StockPulse to your Home Screen first (Share → Add to Home Screen), then open it from there.';
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'This browser cannot receive push alarms.';
+  return '';
+}
+const phKeyBytes = b64 => { const pad = '='.repeat((4 - b64.length % 4) % 4), raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, c => c.charCodeAt(0)); };
+async function phSub() {   // this browser's push subscription, or null
+  try { const reg = await navigator.serviceWorker.getRegistration('/sw.js'); return reg ? await reg.pushManager.getSubscription() : null; } catch (_) { return null; }
+}
+async function phRefresh(force) {
+  if (PH.busy || (PH.started && !force)) return; PH.started = true;
+  const before = PH.on + '|' + PH.msg;
+  try {
+    if (phProblem()) { PH.on = false; PH.id = null; PH.msg = phProblem(); }
+    else {
+      const sub = await phSub(), supa = await getSupabaseAsync();
+      if (!sub || Notification.permission !== 'granted' || !supa) { PH.on = false; PH.id = null; if (Notification.permission === 'denied') PH.msg = 'Notifications are blocked. Allow them in iPhone Settings → Notifications → StockPulse.'; }
+      else {
+        const { data, error } = await supa.from('push_subscriptions').select('id').eq('endpoint', sub.endpoint).maybeSingle();
+        if (error) { /* cannot tell: leave the box as it was */ }
+        else if (data) { PH.on = true; PH.id = data.id; PH.msg = ''; }
+        else { PH.on = false; PH.id = null; await phDrop(sub, supa); }   // this phone points at someone else's row: it must stop ringing for them
+      }
+    }
+  } catch (e) { console.warn('[push] state not read:', e.message || e); }
+  PH.known = true;
+  if (before !== PH.on + '|' + PH.msg) _wlAlarmStrip();
+}
+async function phDrop(sub, supa) {   // forget this phone everywhere: the database row (whoever owned it) and the browser's subscription
+  try { if (sub) { await (supa || await getSupabaseAsync()).rpc('push_release', { p_endpoint: sub.endpoint }); await sub.unsubscribe(); } } catch (e) { console.warn('[push] release failed:', e.message || e); }
+}
+async function phToggle(want) {
+  if (PH.busy) return; PH.busy = true; PH.msg = ''; _wlAlarmStrip();
+  try {
+    const supa = await getSupabaseAsync();
+    if (!want) {
+      const sub = await phSub(); await phDrop(sub, supa); PH.on = false; PH.id = null; showToast('Alarms', 'This phone will no longer get alarms.', 'info');
+    } else {
+      const problem = phProblem(); if (problem) throw new Error(problem);
+      const perm = await Notification.requestPermission();   // asked straight from the tap — iPhone only allows it there
+      if (perm !== 'granted') throw new Error('Notifications are blocked. Allow them in iPhone Settings → Notifications → StockPulse, then tick the box again.');
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' }); await navigator.serviceWorker.ready;
+      const { data: k, error: kErr } = await supa.functions.invoke('send-push', { body: { action: 'key' } });
+      if (kErr || !k || !k.publicKey) throw new Error('Phone alarms are not switched on at the server yet.');
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: phKeyBytes(k.publicKey) });
+      const j = sub.toJSON(), label = (phIsIos() ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Computer');
+      const { data: id, error } = await supa.rpc('push_register', { p_endpoint: sub.endpoint, p_keys: j.keys, p_label: label });
+      if (error) { await sub.unsubscribe().catch(() => {}); throw new Error('Could not save this phone: ' + error.message); }
+      PH.on = true; PH.id = id; showToast('Alarms', 'This phone is ready. Send a test alarm to check it.', 'bull');
+    }
+  } catch (e) { PH.on = false; PH.id = null; PH.msg = e.message || String(e); }
+  PH.busy = false; _wlAlarmStrip();
+}
+async function phTest() {
+  if (PH.busy || !PH.id) return; PH.busy = true; PH.msg = ''; _wlAlarmStrip();
+  try {
+    const supa = await getSupabaseAsync();
+    const { data, error } = await supa.functions.invoke('send-push', { body: { action: 'test', device_id: PH.id } });
+    if (error || !data || !data.sent) {
+      let m = 'The test did not go out.';
+      try { const r = error && error.context && await error.context.json(); if (r && r.error) m = r.error; if (r && r.gone) { PH.on = false; PH.id = null; } } catch (_) { /* keep the generic message */ }
+      throw new Error(m);
+    }
+    showToast('Alarms', 'Test alarm sent — it should show on this phone in a few seconds.', 'bull');
+  } catch (e) { PH.msg = e.message || String(e); }
+  PH.busy = false; _wlAlarmStrip();
+}
+function phHtml() {
+  return `<label class="ac-phone" title="Alarms you set here also ring on this phone, even when it is locked"><input type="checkbox" id="ph-box"${PH.on ? ' checked' : ''}${PH.busy ? ' disabled' : ''} onchange="phToggle(this.checked)"> 📱 Alarm on phone</label>`
+    + (PH.on ? `<button type="button" class="ac-new" id="ph-test"${PH.busy ? ' disabled' : ''} onclick="phTest()">Send test alarm</button>` : '')
+    + (PH.msg ? `<span class="ac-phmsg" id="ph-msg" role="status">${acEsc(PH.msg)}</span>` : '');
+}
+// a different account signs in on this phone, or this one signs out: the old account must stop getting alarms here
+async function phCheckOwner() {
+  try {
+    if (!('serviceWorker' in navigator)) return;
+    const sub = await phSub(); if (!sub) return;
+    const supa = await getSupabaseAsync(); if (!supa) return;
+    const { data, error } = await supa.from('push_subscriptions').select('id').eq('endpoint', sub.endpoint).maybeSingle();
+    if (!error && !data) await phDrop(sub, supa);
+  } catch (_) { /* never in the way of signing in */ }
+}
+async function phSignOutCleanup() {
+  try { const sub = await phSub(); if (sub) await Promise.race([phDrop(sub), new Promise(r => setTimeout(r, 4000))]); } catch (_) { /* never in the way of signing out */ }
+}
 // ── the Alarms list on the Watchlist page (where the old alarm badges were) ──
 function _wlAlarmStrip() {
   const el = document.getElementById('wl-alarm-strip'); if (!el) return;
   if (!acAdmin() || !AC.loaded || !AC.rules.length) { el.style.display = 'none'; el.innerHTML = ''; return; }   // like the old strip: only there once an alarm exists (the 🔔 next to a ticker makes the first one)
   const horns = AC.rules.filter(r => r.type === 5), hornOn = horns.some(r => r.active);
-  el.style.display = 'block';
+  el.style.display = 'block'; phRefresh();   // reads this device's real state once; the strip is redrawn when it knows
+
   el.innerHTML = `<div class="ac-bar"><b class="ac-title">🔔 Alarms (${AC.rules.length})</b>
     <button type="button" class="ac-new" onclick="acOpen('')">＋ New alarm</button>
+    ${phHtml()}
     ${horns.length ? `<span class="ac-master"><span>MAG 7+ horn</span>${acSw('horn', hornOn, `acHorn(${!hornOn})`, hornOn ? 'On' : 'Off', 'Master switch: all MAG 7+ horn alarms')}</span>` : ''}</div>
     <div class="ac-all">${AC.rules.map(r => acRowHtml(r, true)).join('')}</div>`;
 }
@@ -25545,7 +25648,7 @@ async function spaEnter() {
   const c = await spaClient();
   const { data: me, error } = await c.rpc('sp_me');
   if (error || !me) { SPA.mode = 'noprofile'; spaShow(); return; }
-  SPA.me = me; c.rpc('sp_touch').then(() => {}, () => {});
+  SPA.me = me; c.rpc('sp_touch').then(() => {}, () => {}); phCheckOwner();
   if (me.status === 'blocked') { SPA.mode = 'blocked'; spaShow(); return; }
   if (me.role !== 'admin' && me.users_open !== true) { SPA.mode = 'waiting'; spaShow(); return; }
   document.getElementById('spa-gate')?.remove();
@@ -26014,7 +26117,7 @@ async function spaWelcomeDone(guide) {
   try { const c = await spaClient(); await c.rpc('sp_welcomed'); } catch (_) {}
   if (guide) spaGuide(); else goPage('watchlist', null);
 }
-async function spaSignOut() { const c = await spaClient(); await c.auth.signOut(); location.href = '/'; }
+async function spaSignOut() { const c = await spaClient(); await phSignOutCleanup(); await c.auth.signOut(); location.href = '/'; }   // phSignOutCleanup: this phone stops getting this account's alarms
 // ---- the sign-in / sign-up screen ----
 function spaShow() {
   let g = document.getElementById('spa-gate');
