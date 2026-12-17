@@ -104,20 +104,21 @@ const hasBackground = () => typeof (globalThis as any).EdgeRuntime?.waitUntil ==
 // 12/17: 30 parallel calls on top of ~100 stocks per run ended with Nasdaq refusing every connection (also from another network). Gentler: 12 at a time, 48 per run,
 // and a run STOPS asking Nasdaq as soon as the first 6 calls all fail (the next run tries again 2 minutes later).
 const MOVERS_PER_RUN = 48, MOVERS_PARALLEL = 12, MOVERS_BUDGET_MS = 45_000, NASDAQ_GIVE_UP_AFTER = 6;
-// Every share counted once. Facts from Yahoo's 1-minute chart (12/17): the FIRST regular-session bar already contains the pre-market shares
-// (WIMI: Nasdaq pre 133.3M, 9:30 bar 135.0M, regular bars 167.8M = Yahoo's total 167.8M; pre + regular would say 301M), and so does regularMarketVolume.
-// Not always: HUBC on 12/16 had 63M pre-market and Yahoo's total was 4.1M, so there the pre-market shares are added.
-// After-hours is the other way round: the regular bars stop at 4:00 PM, and Yahoo's total keeps growing only by the late prints of the closing auction
-// (AMOD 12/16: Yahoo's total = the official daily volume = 448.9M while Nasdaq counted 179M after-hours on top), so after-hours is added, unless Yahoo's total clearly holds it.
-function combineVolume(i: { pre: number; post: number; barsReg: number; firstBar: number | null; meta: number; nowS: number; tp: any }) {
-  const { pre, post, barsReg, firstBar, meta, nowS, tp } = i;
-  if (nowS < tp.regular.start) return { pre, reg: 0, post: 0, total: pre, preIncluded: false, postInMeta: false };
-  const postInMeta = nowS >= tp.post.start && post > 0 && meta - barsReg >= 0.9 * post;   // the quote grew by about the after-hours amount beyond the regular bars
-  const metaReg = postInMeta ? Math.max(meta - post, 0) : meta;
-  const regAll = Math.max(barsReg, metaReg);   // the regular session as Yahoo counts it; it may contain the pre-market shares
-  const preIncluded = pre <= 0 ? true : firstBar != null ? firstBar >= 0.9 * pre : metaReg >= pre;   // before the first trade bar exists, only the quote can tell
-  const reg = preIncluded ? Math.max(regAll - pre, 0) : regAll;
-  return { pre, reg, post, total: pre + reg + post, preIncluded, postInMeta };
+// Every share counted once. Yahoo's day total (meta.regularMarketVolume) is the truth for the regular session; the 1-minute bars are used ONLY when that total is missing.
+// (12/17: LVWR's bars summed to 499.6M, exactly double the total of 255.7M. Taking the larger of the two stored the doubled number.)
+// Facts: the total already contains the pre-market shares (WIMI: Nasdaq pre 133.3M, Yahoo total 167.8M; pre + total would say 301M).
+// Exception: a total clearly smaller than the saved pre-market volume cannot contain it (HUBC 12/16: pre 63M, total 4.1M), so there pre-market is added.
+// After-hours: the total stops at 4:00 PM plus the late closing prints (AMOD 12/16: total = official daily volume 448.9M, Nasdaq counted 179M after-hours on top), so after-hours is added,
+// unless the total has clearly grown by the after-hours amount beyond a trustworthy bar sum.
+function combineVolume(i: { pre: number; post: number; barsReg: number; meta: number; nowS: number; tp: any }) {
+  const { pre, post, barsReg, meta, nowS, tp } = i;
+  if (nowS < tp.regular.start) return { pre, reg: 0, post: 0, total: pre, preIncluded: false, postInMeta: false, source: 'nasdaq' };
+  const barsOk = barsReg > 0 && meta > 0 && barsReg <= meta * 1.02;   // bars that exceed the total are broken (LVWR): never trusted
+  const postInMeta = nowS >= tp.post.start && post > 0 && barsOk && meta - barsReg >= 0.9 * post;
+  const total0 = meta > 0 ? (postInMeta ? Math.max(meta - post, 0) : meta) : barsReg;   // the regular session as Yahoo counts it
+  const preIncluded = pre <= 0 || total0 >= 0.9 * pre;
+  const reg = preIncluded ? Math.max(total0 - pre, 0) : total0;
+  return { pre, reg, post, total: pre + reg + post, preIncluded, postInMeta, source: meta > 0 ? 'yahoo total' : 'bars' };
 }
 async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt: { budgetMs?: number; stat?: VolStat; dry?: boolean; assume?: Record<string, any>; day?: string } = {}): Promise<Record<string, any>> {
   const syms = [...new Set(symsIn)].slice(0, cap);
@@ -180,9 +181,9 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
         if (x.st === 'ok') { postKnown = true; if ((x.v as number) > v.post) v.post = x.v as number; }
         else if (cur === 'post') curUnknown = true;
       }
-      const c = combineVolume({ pre: v.pre, post: v.post, barsReg, firstBar, meta, nowS, tp });
+      const c = combineVolume({ pre: v.pre, post: v.post, barsReg, meta, nowS, tp });
       v.reg = c.reg; const total = c.total;
-      if (opt.dry) diag[s] = { day, pre_saved_or_nasdaq: Math.round(v.pre), first_regular_bar: firstBar, regular_bars: barsReg, yahoo_total: meta, pre_included_in_yahoo: c.preIncluded, after_hours_in_yahoo_total: c.postInMeta, pre_vol: Math.round(c.pre), reg_vol: Math.round(c.reg), post_vol: Math.round(c.post), today_vol: Math.round(c.total) };
+      if (opt.dry) diag[s] = { day, pre_saved_or_nasdaq: Math.round(v.pre), first_regular_bar: firstBar, regular_bars: barsReg, yahoo_total: meta, used: c.source, pre_included_in_yahoo: c.preIncluded, after_hours_in_yahoo_total: c.postInMeta, pre_vol: Math.round(c.pre), reg_vol: Math.round(c.reg), post_vol: Math.round(c.post), today_vol: Math.round(c.total) };
       if (curUnknown && !(Number(have[s]?.today_vol) > 0)) { unknown.push(s); continue; }   // the session that is running right now has no answer: UNKNOWN
       const p = prev[s];
       const row = { symbol: s, d: today, pre_vol: preKnown ? Math.round(v.pre) : null, reg_vol: Math.round(v.reg), post_vol: postKnown ? Math.round(v.post) : null, today_vol: Math.round(total),

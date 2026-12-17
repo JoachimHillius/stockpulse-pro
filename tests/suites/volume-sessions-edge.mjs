@@ -64,9 +64,18 @@ ok(near(row().today_vol, 239300000, 2), `LVWR: total ${row().today_vol} = Yahoo'
 // IMCC: pre 83.7M, first bar 85.5M, regular bars 112.7M
 ctx({ since: 10500, meta: 112700000, bars: 112700000, first: 85500000 }); setup([saved({ pre_vol: 83702367, today_vol: 83702367 })]); await run();
 ok(near(row().today_vol, 112700000, 2), `IMCC: total ${row().today_vol} = Yahoo's 112.7M`);
-// the first bar is 90% of pre-market: still included; below that it is not
-ctx({ since: 10500, meta: 150000000, bars: 150000000, first: 0.9 * 131695490 }); setup([saved()]); await run(); ok(row().today_vol === 150000000, `first bar = 90% of pre-market: included (${row().today_vol})`);
-ctx({ since: 10500, meta: 150000000, bars: 150000000, first: 0.89 * 131695490 }); setup([saved()]); await run(); ok(row().today_vol === 131695490 + 150000000, `first bar = 89% of pre-market: not included, added (${row().today_vol})`);
+// LVWR 12/17: Yahoo's minute bars sum to 499.6M, exactly double the day total (255.7M). The total is the truth: never the larger of the two
+ctx({ since: 10500, meta: 255747631, bars: 499622712, first: 153649868 }); setup([saved()]); await run();
+ok(row().today_vol === 255747631 && row().pre_vol === 131695490 && row().reg_vol === 255747631 - 131695490, `LVWR: bars exactly double the total -> today_vol is the total ${row().today_vol} (255.7M), not 499.6M`);
+// ...and the wrong number already saved goes DOWN (it was stored as 499.5M with a pre-market of 0 by the old code)
+ctx({ since: 10500, meta: 255747631, bars: 499622712, first: 153649868 }); setup([saved({ pre_vol: 0, reg_vol: 499504976, today_vol: 499504976 })]); await run();
+ok(row().today_vol === 255747631, `a wrong saved number is corrected downwards: 499.5M -> ${row().today_vol}`);
+// Yahoo's total missing: the bars are used (and only then)
+ctx({ since: 10500, meta: 0, bars: 167800000, first: 135000000 }); setup([saved({ pre_vol: 133252070, today_vol: 133252070 })]); await run();
+ok(row().today_vol === 167800000, `no Yahoo total: the minute bars are used (${row().today_vol})`);
+// the total only slightly different from the bars: the total wins, not the larger
+ctx({ since: 10500, meta: 100000000, bars: 101500000, first: 90000000 }); setup([saved({ pre_vol: 83702367, today_vol: 83702367 })]); await run();
+ok(row().today_vol === 100000000, `total 100.0M vs bars 101.5M: the total (${row().today_vol})`);
 // HUBC 12/16: pre 63M, Yahoo's total only 4.1M, first bar 0.5M: Yahoo clearly does not hold it, so it is added
 ctx({ since: 10500, meta: 4144501, bars: 4144501, first: 500000 }); setup([saved({ pre_vol: 63000161, today_vol: 63000161 })]); await run();
 ok(row().today_vol === 63000161 + 4144501 && row().reg_vol === 4144501 && row().pre_vol === 63000161, `HUBC: pre-market 63.0M is added to the regular 4.1M = 67.1M (${row().today_vol})`);
