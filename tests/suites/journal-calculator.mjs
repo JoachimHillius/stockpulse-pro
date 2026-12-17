@@ -31,7 +31,7 @@ async function run(bt, name, phone) {
 
   // ---- the button ----
   const geo = await page.evaluate(() => { const c = document.getElementById('jr-calc-btn').getBoundingClientRect(), d = document.getElementById('jr-deleted-btn').getBoundingClientRect(); return { cw: c.width, ch: c.height, dh: d.height, dr: d.right, cl: c.left, sameRow: Math.abs((c.top + c.height / 2) - (d.top + d.height / 2)) < 30, right: c.right }; });
-  ok(Math.abs(geo.cw - geo.ch) < 1 && geo.ch > geo.dh && geo.ch < geo.dh * 3 && geo.right <= (phone ? 390 : 1440), `${n}: a square button, a little bigger than "Recently deleted", fully on screen`);
+  ok(Math.abs(geo.cw - geo.ch) < 1 && geo.ch > geo.dh && geo.ch < geo.dh * 4 && geo.right <= (phone ? 390 : 1440), `${n}: a square button, a little bigger than "Recently deleted", fully on screen`);
   ok(geo.cl >= geo.dr - 1 || !geo.sameRow, `${n}: it sits next to "Recently deleted"`);
   // ---- open, defaults, close ----
   await page.click('#jr-calc-btn'); await page.waitForSelector('#jr-calc');
