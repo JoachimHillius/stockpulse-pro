@@ -91,8 +91,8 @@ async function nasdaqExt(sym: string, type: 'pre' | 'post', timeoutMs = NASDAQ_T
   return { v: 0, st: 'ok', ms: Date.now() - t0 };   // answered for stocks and ETFs: no trades reported
 }
 // What one measuring pass saw, for the feed monitor: how many Nasdaq calls worked / failed, why, and how long they took.
-type VolStat = { ok: number; fail: number; why: Record<string, number>; ms: number[]; unknown: number };
-const newStat = (): VolStat => ({ ok: 0, fail: 0, why: {}, ms: [], unknown: 0 });
+type VolStat = { ok: number; fail: number; why: Record<string, number>; ms: number[]; unknown: number; callOk: number; callFail: number; paused: boolean; sess: '' | 'pre' | 'post' };
+const newStat = (): VolStat => ({ ok: 0, fail: 0, why: {}, ms: [], unknown: 0, callOk: 0, callFail: 0, paused: false, sess: '' });
 // a promise that gives up after ms (the work keeps going in the background; the caller just stops waiting)
 const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p, new Promise<T>(r => setTimeout(() => r(fallback), ms))]);
 // work that may finish after the answer has gone out (Supabase keeps the function alive for it)
@@ -101,7 +101,9 @@ const hasBackground = () => typeof (globalThis as any).EdgeRuntime?.waitUntil ==
 
 // Today's running volume: regular session from Yahoo, pre-market / after-hours from Nasdaq; previous day's full volume from price_history.
 // STEP 257: the movers run asks for more symbols at once and measures them with more parallel requests (same run time as 60 symbols at 6); other callers keep 60 / 6.
-const MOVERS_PER_RUN = 80, MOVERS_PARALLEL = 30, MOVERS_BUDGET_MS = 45_000;   // 30 at a time: 80 stocks x ~10 s each = about 30 s, not 100 s
+// 12/17: 30 parallel calls on top of ~100 stocks per run ended with Nasdaq refusing every connection (also from another network). Gentler: 12 at a time, 48 per run,
+// and a run STOPS asking Nasdaq as soon as the first 6 calls all fail (the next run tries again 2 minutes later).
+const MOVERS_PER_RUN = 48, MOVERS_PARALLEL = 12, MOVERS_BUDGET_MS = 45_000, NASDAQ_GIVE_UP_AFTER = 6;
 async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt: { budgetMs?: number; stat?: VolStat } = {}): Promise<Record<string, any>> {
   const syms = [...new Set(symsIn)].slice(0, cap);
   if (!syms.length) return {};
@@ -114,7 +116,17 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
   const have: Record<string, any> = {};
   for (const r of haveRows || []) have[r.symbol] = r;
   const out: Record<string, any> = {}, zero: any[] = [], unknown: string[] = [], touched: string[] = [];
-  const note = (x: Ext) => { stat.ms.push(x.ms); if (x.st === 'ok') stat.ok++; else { stat.fail++; stat.why[x.why || 'failed'] = (stat.why[x.why || 'failed'] || 0) + 1; } };
+  // Only a call made while ITS session is running counts for the feed monitor: a missing pre-market number asked for during the regular session is a catch-up and says nothing about whether the feed works now.
+  const ask = async (s: string, type: 'pre' | 'post', live: boolean): Promise<Ext> => {
+    if (stat.paused) return { v: null, st: 'fail', ms: 0, why: 'paused' };   // this run already saw Nasdaq refuse us: stop knocking
+    const x = await nasdaqExt(s, type);
+    if (x.st === 'ok') stat.callOk++; else stat.callFail++;
+    if (stat.callOk === 0 && stat.callFail >= NASDAQ_GIVE_UP_AFTER) stat.paused = true;   // the first calls of the run all failed: Nasdaq is refusing us, stop knocking
+    if (!live) return x;
+    stat.sess = type;
+    stat.ms.push(x.ms); if (x.st === 'ok') stat.ok++; else { stat.fail++; stat.why[x.why || 'failed'] = (stat.why[x.why || 'failed'] || 0) + 1; }
+    return x;
+  };
   let i = 0;
   await Promise.all(Array.from({ length: parallel }, async () => { while (i < syms.length && Date.now() < stopAt) { const s = syms[i++];
     try {
@@ -129,25 +141,33 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
         const t = ts[k], x = vol[k] || 0;
         if (t >= tp.pre.start && t < tp.pre.end) v.pre += x; else if (t >= tp.regular.start && t < tp.regular.end) v.reg += x; else if (t >= tp.post.start && t < tp.post.end) v.post += x;
       }
-      // the regular-session total from the quote is more complete than the 1-minute bars once the session has started
-      if (day === today && Date.now() / 1000 >= tp.regular.start && Number(res.meta.regularMarketVolume) > v.reg) v.reg = Number(res.meta.regularMarketVolume);
+      // Yahoo's regularMarketVolume is the whole day's consolidated volume and already INCLUDES the pre-market shares (12/17: LVWR had 151M three seconds after the open, 131M of it from pre-market;
+      // on past days reg_vol was 99% of the daily total even for stocks with 200M pre-market shares). So it is the total, and pre + reg would count pre-market twice.
       const nowS = Date.now() / 1000, cur = nowS < tp.regular.start ? 'pre' : nowS < tp.regular.end ? 'reg' : 'post';
-      let curUnknown = false;
+      const meta = day === today && nowS >= tp.regular.start ? Number(res.meta.regularMarketVolume) || 0 : 0;
+      let curUnknown = false, preKnown = have[s]?.pre_vol != null, postKnown = nowS < tp.post.start || have[s]?.post_vol != null;
+      // the numbers already saved are never lost: pre-market only grows until the open, after-hours only grows after the close, and neither changes after that
+      const oldPre = Number(have[s]?.pre_vol) || 0, oldPost = Number(have[s]?.post_vol) || 0;
+      v.pre = Math.max(v.pre, oldPre); v.post = Math.max(v.post, oldPost);
       // the pre-market total is final once the regular session has started, and the after-hours total once it has ended: with a reading in hand there is nothing new to ask
       const preFinal = nowS >= tp.regular.start && have[s]?.pre_vol != null, postFinal = nowS >= tp.post.end && have[s]?.post_vol != null;
       if (day === today && nowS >= tp.pre.start && !preFinal) {
-        const x = await nasdaqExt(s, 'pre'); note(x);
-        if (x.st === 'ok') { if ((x.v as number) > v.pre) v.pre = x.v as number; }
-        else { if (cur === 'pre') curUnknown = true; const old = Number(have[s]?.pre_vol); if (old > v.pre) v.pre = old; }   // keep what was read before
+        const x = await ask(s, 'pre', cur === 'pre');
+        if (x.st === 'ok') { preKnown = true; if ((x.v as number) > v.pre) v.pre = x.v as number; }
+        else if (cur === 'pre') curUnknown = true;
       }
       if (day === today && nowS >= tp.post.start && !postFinal) {
-        const x = await nasdaqExt(s, 'post'); note(x);
-        if (x.st === 'ok') { if ((x.v as number) > v.post) v.post = x.v as number; }
-        else { if (cur === 'post') curUnknown = true; const old = Number(have[s]?.post_vol); if (old > v.post) v.post = old; }
+        const x = await ask(s, 'post', cur === 'post');
+        if (x.st === 'ok') { postKnown = true; if ((x.v as number) > v.post) v.post = x.v as number; }
+        else if (cur === 'post') curUnknown = true;
       }
+      // every share once: the regular bars plus pre-market (plus after-hours once it has started), or the quote's day total, whichever is larger. reg_vol is what is left after pre and post.
+      const counted = v.pre + v.reg + v.post;
+      const total = Math.max(counted, meta);
+      v.reg = Math.max(0, total - v.pre - v.post);
       if (curUnknown && !(Number(have[s]?.today_vol) > 0)) { unknown.push(s); continue; }   // the session that is running right now has no answer: UNKNOWN
-      const p = prev[s], total = v.pre + v.reg + v.post;
-      const row = { symbol: s, d: today, pre_vol: Math.round(v.pre), reg_vol: Math.round(v.reg), post_vol: Math.round(v.post), today_vol: Math.round(total),
+      const p = prev[s];
+      const row = { symbol: s, d: today, pre_vol: preKnown ? Math.round(v.pre) : null, reg_vol: Math.round(v.reg), post_vol: postKnown ? Math.round(v.post) : null, today_vol: Math.round(total),
         prev_vol: p?.volume ?? null, prev_date: p?.trading_date ?? null, updated_at: new Date().toISOString() };
       if (total > 0) out[s] = row;
       else if (day === today) { if (Number(have[s]?.today_vol) > 0) touched.push(s); else zero.push(row); }   // every source answered and nothing traded: a real zero (kept out of the alert numbers, as before); an earlier reading is never lowered
@@ -176,9 +196,12 @@ async function feedReport(supa: any, stat: VolStat) {
     if (error) { console.error('[feed]', error.message); return; }
     if (verdict !== 'down' && verdict !== 'up') return;
     const et = etParts(), hhmm = `${String(Math.floor(et.mins / 60)).padStart(2, '0')}:${String(et.mins % 60).padStart(2, '0')} ET`;
+    // only a pass that measured in the pre-market or after-hours session can be "down" (Yahoo's own session times, so it holds across daylight saving). In the regular session Yahoo carries the volume: nothing to report.
+    const what = stat.sess === 'pre' ? 'pre-market' : stat.sess === 'post' ? 'after-hours' : '';
+    if (!what) return;
     const text = verdict === 'down'
-      ? `⚠️ Volume feed is down (${hhmm}). Nasdaq pre-market / after-hours volume is not answering${why ? ` (${why})` : ''}. The Live scan shows "volume n/a" for movers until it is back. Prices, alerts and alarms are not affected.`
-      : `✅ Volume feed is back (${hhmm}). Volumes are being measured again.`;
+      ? `⚠️ Volume feed is down (${hhmm}). Nasdaq ${what} volume is not answering${why ? ` (${why})` : ''}. The Live scan shows "volume n/a" for movers until it is back. Prices, alerts and alarms are not affected.`
+      : `✅ Volume feed is back (${hhmm}). ${what[0].toUpperCase() + what.slice(1)} volume is being measured again.`;
     await supa.from('telegram_outbox').insert({ text: await addTier(supa, text) }); await flush();   // no ticker in it, so addTier adds nothing
   } catch (e) { console.error('[feed]', String(e).slice(0, 120)); }
 }

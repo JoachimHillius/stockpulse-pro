@@ -64,14 +64,14 @@ globalThis.fetch = async url => {
   throw new Error('no network in tests: ' + url);
 };
 await import('../../supabase/functions/fast-scan/index.ts');
-const movers = Array.from({ length: 80 }, (_, i) => 'MV' + String.fromCharCode(65 + Math.floor(i / 26)) + String.fromCharCode(65 + i % 26)).slice(0, 78).concat(['NONEA', 'NONEB']);
+const movers = Array.from({ length: 48 }, (_, i) => 'MV' + String.fromCharCode(65 + Math.floor(i / 26)) + String.fromCharCode(65 + i % 26)).slice(0, 46).concat(['NONEA', 'NONEB']);
 let askedN = null; EV.length = 0;
 DB.tables = { price_history: [], vol_accum: [{ symbol: 'NONEA', d: todayET, pre_vol: 500, reg_vol: 0, post_vol: 0, today_vol: 500, updated_at: '2026-01-01T00:00:00.000Z' }] };
 DB.rpc = { vol_movers_list: a => { askedN = a.p_n; return movers.map(symbol => ({ symbol })); } };
 const res = await call({ mode: 'movers' });
-ok(askedN === 80, `the movers run asks the database for 80 symbols, not 60 (${askedN})`);
-ok(maxRunning === 30, `…and measures 30 at a time, because each Nasdaq answer takes about 10 s (peak ${maxRunning})`);
-ok(res.asked === 80 && res.measured === 78 && res.unknown === 0, `78 measured, 2 answered with no trades, none unknown (${JSON.stringify(res)})`);
+ok(askedN === 48, `the movers run asks the database for 48 symbols (80 on 12/17 was too many for Nasdaq) (${askedN})`);
+ok(maxRunning === 12, `…and measures 12 at a time (30 at once made Nasdaq stop answering) (peak ${maxRunning})`);
+ok(res.asked === 48 && res.measured === 47 && res.unknown === 0, `47 measured (the one with an old reading keeps it and counts), 1 answered with no trades, none unknown (${JSON.stringify(res)})`);
 const va = DB.tables.vol_accum, rowOf = s => va.filter(r => r.symbol === s);
 ok(rowOf('MVAA')[0]?.pre_vol === 6000 && rowOf('MVAA')[0].today_vol === 6000, 'a measured stock gets its pre-market volume (1000 + 2000 + 3000)');
 ok(rowOf('NONEB').length === 1 && rowOf('NONEB')[0].today_vol === 0, 'a stock with no trades and no reading yet gets a zero reading (so it is not asked for again for a while)');
