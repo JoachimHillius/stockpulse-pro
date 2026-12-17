@@ -127,6 +127,6 @@ const src = fs.readFileSync(new URL('../../supabase/functions/fast-scan/index.ts
 ok(/within\(volAccum\(.*budgetMs: 4_000/.test(src), 'an alert waits at most about 5 s for a volume');
 ok(!/vol_refreshed: await refreshP/.test(src) && /background\(refreshP\)/.test(src), 'the end-of-run volume refresh runs in the background');
 ok(!/AbortSignal\.timeout\(8_000\)/.test(src) && /NASDAQ_TIMEOUT_MS'\)\) \|\| 20_000/.test(src), 'Nasdaq gets 20 s (it answers in about 10), once per stock');
-ok(/MOVERS_PARALLEL = 30/.test(src), 'the movers run asks 30 at a time');
+ok(/MOVERS_PARALLEL = 12/.test(src), 'the movers run asks 12 at a time (it was 30 on 12/17, the day Nasdaq stopped answering)');
 ok(!/pre_vol: 0, reg_vol: 0, post_vol: 0, today_vol: 0/.test(src), 'no code writes a blanket zero row for "no answer" any more');
 clearInterval(keepAlive); console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED'); process.exit(fails ? 1 : 0);
