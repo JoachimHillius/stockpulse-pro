@@ -7,12 +7,12 @@ const stubUrl = new URL('../lib/stub-supabase.mjs', import.meta.url).href;
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, n) { if (s.startsWith('https://esm.sh/@supabase')) return { url: ${JSON.stringify(stubUrl)}, shortCircuit: true }; if (s.startsWith('jsr:')) return { url: 'data:text/javascript,', shortCircuit: true }; return n(s, c); }`));
 const { DB } = await import('../lib/stub-supabase.mjs');
 let handler;
-globalThis.Deno = { serve: h => { handler = h; }, env: { get: k => (k === 'SUPABASE_URL' ? 'http://stub.invalid' : 'x') } };
+globalThis.Deno = { serve: h => { handler = h; }, env: { get: k => (k === 'SUPABASE_URL' ? 'http://stub.invalid' : k === 'NASDAQ_TIMEOUT_MS' ? '3000' : 'x') } };   // the tests give Nasdaq 3 s, not 20
 const call = async body => (await handler(new Request('http://x', { method: 'POST', headers: { 'x-cron-secret': 'x' }, body: JSON.stringify(body) }))).json();
 const todayET = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const todayTxt = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
 const keepAlive = setInterval(() => {}, 1000);   // Node does not keep the process alive for AbortSignal.timeout timers
-let nas = 'ok', nasCalls = 0, flushes = 0, yahooBars = 0;
+let slowMs = 0, nas = 'ok', nasCalls = 0, flushes = 0, yahooBars = 0;
 // pre-market right now: the pre-market window started an hour ago, the regular session starts in an hour
 const chart = sym => { const n = Math.floor(Date.now() / 1000), ts = [n - 600, n - 540, n - 480];
   return Response.json({ chart: { result: [{ meta: { symbol: sym, regularMarketVolume: 0, currentTradingPeriod: { pre: { start: n - 3600, end: n + 3600 }, regular: { start: n + 3600, end: n + 3600 + 23400 }, post: { start: n + 3600 + 23400, end: n + 3600 + 37800 } } }, timestamp: ts, indicators: { quote: [{ volume: [yahooBars, yahooBars, yahooBars] }] } }] } }); };
@@ -21,6 +21,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.includes('api.nasdaq.com')) {
     nasCalls++;
     if (nas === 'down') throw new TypeError('fetch failed');
+    if (slowMs) await new Promise(r => setTimeout(r, slowMs));
     if (nas === 'slow') return new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(init.signal.reason)));
     if (nas === 'blocked') return new Response('denied', { status: 403 });
     if (nas === 'limited') return new Response('Too Many Requests', { status: 429 });
@@ -58,7 +59,7 @@ for (const [mode, why] of [['down', 'no connection'], ['slow', 'timeout'], ['blo
   ok(res.measured === 0 && res.unknown === 8 && res.nasdaq_failed === 8 && res.nasdaq_ok === 0, `${mode}: nothing measured, 8 UNKNOWN (${JSON.stringify(res)})`);
   ok(all().every(r => r && r.today_vol === null && r.pre_vol === null && r.reg_vol === null && r.post_vol === null), `${mode}: every reading is saved as unknown (NULL), not 0`);
   ok(notes.length === 1 && notes[0].p_ok === 0 && notes[0].p_fail === 8 && notes[0].p_why === why, `${mode}: the monitor is told every call failed, with the reason "${why}" (${notes[0] && notes[0].p_why})`);
-  if (mode === 'slow') ok(secs < 12 && secs >= 5, `slow: each call gives up after 6 s, all 8 in parallel (${secs.toFixed(1)} s, not 8 s x 2 x 8)`);
+  if (mode === 'slow') ok(secs < 8 && secs >= 2.5, `slow: each call gives up at the limit, all 8 in parallel (${secs.toFixed(1)} s, not one after the other)`);
   if (mode === 'junk') ok(nasCalls === 8, 'junk: an unreadable answer is not retried as another kind');
 }
 nas = 'down'; setup(); await call({ mode: 'movers' }); ok(nasCalls === 8, 'down: one try per stock (a failure does not trigger a second request)');
@@ -99,6 +100,17 @@ await Promise.all(pending);
 ok(all().every(r => r && r.today_vol === null) && notes.length === 1, 'and it finishes in the background: unknown readings saved, the monitor told');
 delete globalThis.EdgeRuntime;
 
+// 7b) slow but working (the real case on 12/17: Nasdaq answers after ~10 s): the numbers arrive
+nas = 'ok'; slowMs = 1500; setup(); t0 = Date.now(); res = await call({ mode: 'movers' });
+ok(res.measured === 8 && res.unknown === 0 && all().every(r => r.today_vol === 33150858) && Date.now() - t0 < 6000, `a slow but working Nasdaq (1.5 s here, 10 s live): all 8 measured in parallel (${Date.now() - t0} ms)`);
+slowMs = 0;
+// 7c) a total that is already final is not asked for again
+const finalChart = globalThis.fetch; let askedFinal = 0;
+globalThis.fetch = async (url, init) => { if (String(url).includes('api.nasdaq.com')) askedFinal++; if (String(url).includes('/v8/finance/chart/')) { const n = Math.floor(Date.now() / 1000); return Response.json({ chart: { result: [{ meta: { symbol: 'X', regularMarketVolume: 1000, currentTradingPeriod: { pre: { start: n - 40000, end: n - 7200 }, regular: { start: n - 7200, end: n + 7200 }, post: { start: n + 7200, end: n + 20000 } } }, timestamp: [n - 600], indicators: { quote: [{ volume: [5] }] } }] } }); } return finalChart(url, init); };
+setup([{ symbol: 'FDA', d: todayET, pre_vol: 900, reg_vol: 0, post_vol: 0, today_vol: 900, updated_at: '2020-01-01T00:00:00.000Z' }]); DB.rpc.vol_movers_list = () => [{ symbol: 'FDA' }, { symbol: 'FDB' }]; await call({ mode: 'movers' });
+ok(askedFinal === 1, `in the regular session a stock with a pre-market reading is not asked about its pre-market again; one without is (${askedFinal} Nasdaq call)`);
+globalThis.fetch = finalChart;
+
 // 8) probe: read-only look at every source from this server
 nas = 'ok'; yahooBars = 1000; setup(); DB.calls = []; res = await call({ mode: 'probe', symbol: 'lvwr' });
 ok(res.symbol === 'LVWR' && res.nasdaq_pre.ok === true && res.nasdaq_pre.volume === 33150858 && typeof res.nasdaq_pre.ms === 'number' && res.yahoo_chart.premarket_volume === 3000 && res.yahoo_chart.bars_in_premarket === 3 && res.yahoo_session.session === true, `probe: shows each source's answer and time (${JSON.stringify(res).slice(0, 150)}…)`);
@@ -114,6 +126,7 @@ ok(res.unknown === 8 && all().every(r => r.today_vol === null), 'Nasdaq down and
 const src = fs.readFileSync(new URL('../../supabase/functions/fast-scan/index.ts', import.meta.url), 'utf8');
 ok(/within\(volAccum\(.*budgetMs: 4_000/.test(src), 'an alert waits at most about 5 s for a volume');
 ok(!/vol_refreshed: await refreshP/.test(src) && /background\(refreshP\)/.test(src), 'the end-of-run volume refresh runs in the background');
-ok(!/AbortSignal\.timeout\(8_000\)/.test(src) && /NASDAQ_TIMEOUT_MS = 6_000/.test(src), 'Nasdaq gets 6 s, once per stock');
+ok(!/AbortSignal\.timeout\(8_000\)/.test(src) && /NASDAQ_TIMEOUT_MS'\)\) \|\| 20_000/.test(src), 'Nasdaq gets 20 s (it answers in about 10), once per stock');
+ok(/MOVERS_PARALLEL = 30/.test(src), 'the movers run asks 30 at a time');
 ok(!/pre_vol: 0, reg_vol: 0, post_vol: 0, today_vol: 0/.test(src), 'no code writes a blanket zero row for "no answer" any more');
 clearInterval(keepAlive); console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED'); process.exit(fails ? 1 : 0);

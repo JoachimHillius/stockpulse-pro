@@ -65,14 +65,15 @@ const fvol = (v: number) => v >= 1e9 ? (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? (
 // Nasdaq extended-hours share volume ("Pre-Market Share Volume" / "After Hours Share Volume") for today.
 // st 'ok'  = Nasdaq answered; v is the number (0 only when it answered and there is nothing today / no trades).
 // st 'fail' = no usable answer (timeout, blocked, rate limit, server error, broken page): v is null = UNKNOWN. Never turn this into 0.
-const NASDAQ_TIMEOUT_MS = 6_000;   // a slow answer is a failed answer: the run must not wait for it (it was 8 s, twice per stock)
+// 12/17: from this server Nasdaq answers in 9-10 s (it was fast before), so 8 s gave up on every call. It gets 20 s, once per stock; the work is in the background and in parallel, so the wait costs nothing.
+const NASDAQ_TIMEOUT_MS = Number(Deno.env.get('NASDAQ_TIMEOUT_MS')) || 20_000;
 type Ext = { v: number | null; st: 'ok' | 'fail'; ms: number; why?: string };
-async function nasdaqExt(sym: string, type: 'pre' | 'post'): Promise<Ext> {
+async function nasdaqExt(sym: string, type: 'pre' | 'post', timeoutMs = NASDAQ_TIMEOUT_MS): Promise<Ext> {
   const t0 = Date.now();
   for (const cls of ['stocks', 'etf']) {
     try {
       const r = await fetch(`https://api.nasdaq.com/api/quote/${encodeURIComponent(sym.replace('.', '/'))}/extended-trading?markettype=${type}&assetclass=${cls}&time=0`,
-        { headers: { 'User-Agent': UA, Accept: 'application/json, text/plain, */*', Origin: 'https://www.nasdaq.com', Referer: 'https://www.nasdaq.com/' }, signal: AbortSignal.timeout(NASDAQ_TIMEOUT_MS) });
+        { headers: { 'User-Agent': UA, Accept: 'application/json, text/plain, */*', Origin: 'https://www.nasdaq.com', Referer: 'https://www.nasdaq.com/' }, signal: AbortSignal.timeout(timeoutMs) });
       if (r.status === 429 || r.status === 403 || r.status >= 500) { try { await r.body?.cancel(); } catch (_) { /**/ } return { v: null, st: 'fail', ms: Date.now() - t0, why: r.status === 429 ? 'rate limit' : r.status === 403 ? 'blocked' : 'server error' }; }
       if (!r.ok) { try { await r.body?.cancel(); } catch (_) { /**/ } continue; }
       const j = await r.json();
@@ -100,7 +101,7 @@ const hasBackground = () => typeof (globalThis as any).EdgeRuntime?.waitUntil ==
 
 // Today's running volume: regular session from Yahoo, pre-market / after-hours from Nasdaq; previous day's full volume from price_history.
 // STEP 257: the movers run asks for more symbols at once and measures them with more parallel requests (same run time as 60 symbols at 6); other callers keep 60 / 6.
-const MOVERS_PER_RUN = 80, MOVERS_PARALLEL = 8, MOVERS_BUDGET_MS = 45_000;
+const MOVERS_PER_RUN = 80, MOVERS_PARALLEL = 30, MOVERS_BUDGET_MS = 45_000;   // 30 at a time: 80 stocks x ~10 s each = about 30 s, not 100 s
 async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt: { budgetMs?: number; stat?: VolStat } = {}): Promise<Record<string, any>> {
   const syms = [...new Set(symsIn)].slice(0, cap);
   if (!syms.length) return {};
@@ -132,12 +133,14 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
       if (day === today && Date.now() / 1000 >= tp.regular.start && Number(res.meta.regularMarketVolume) > v.reg) v.reg = Number(res.meta.regularMarketVolume);
       const nowS = Date.now() / 1000, cur = nowS < tp.regular.start ? 'pre' : nowS < tp.regular.end ? 'reg' : 'post';
       let curUnknown = false;
-      if (day === today && nowS >= tp.pre.start) {
+      // the pre-market total is final once the regular session has started, and the after-hours total once it has ended: with a reading in hand there is nothing new to ask
+      const preFinal = nowS >= tp.regular.start && have[s]?.pre_vol != null, postFinal = nowS >= tp.post.end && have[s]?.post_vol != null;
+      if (day === today && nowS >= tp.pre.start && !preFinal) {
         const x = await nasdaqExt(s, 'pre'); note(x);
         if (x.st === 'ok') { if ((x.v as number) > v.pre) v.pre = x.v as number; }
         else { if (cur === 'pre') curUnknown = true; const old = Number(have[s]?.pre_vol); if (old > v.pre) v.pre = old; }   // keep what was read before
       }
-      if (day === today && nowS >= tp.post.start) {
+      if (day === today && nowS >= tp.post.start && !postFinal) {
         const x = await nasdaqExt(s, 'post'); note(x);
         if (x.st === 'ok') { if ((x.v as number) > v.post) v.post = x.v as number; }
         else { if (cur === 'post') curUnknown = true; const old = Number(have[s]?.post_vol); if (old > v.post) v.post = old; }
@@ -264,9 +267,10 @@ Deno.serve(guard(async (req: Request) => {
     if (body.mode === 'probe') {   // read-only: what every volume source says from THIS server (status, time, number) — nothing is saved
       const sym = String(body.symbol || 'AAPL').toUpperCase().replace(/[^A-Z.\-]/g, '').slice(0, 7) || 'AAPL';
       const timed = async (f: () => Promise<any>) => { const t0 = Date.now(); try { return { ...(await f()), ms: Date.now() - t0 }; } catch (e) { return { error: (e as any)?.name === 'TimeoutError' ? 'timeout' : 'no connection', ms: Date.now() - t0 }; } };
+      const waitMs = Math.min(Math.max(Number(body.timeout_ms) || NASDAQ_TIMEOUT_MS, 1000), 25_000);   // the probe may wait longer than a real run does, to learn how slow Nasdaq really is
       const [nasPre, nasPost, yahoo, ys] = await Promise.all([
-        timed(async () => { const x = await nasdaqExt(sym, 'pre'); return { ok: x.st === 'ok', volume: x.v, why: x.why }; }),
-        timed(async () => { const x = await nasdaqExt(sym, 'post'); return { ok: x.st === 'ok', volume: x.v, why: x.why }; }),
+        timed(async () => { const x = await nasdaqExt(sym, 'pre', waitMs); return { ok: x.st === 'ok', volume: x.v, why: x.why }; }),
+        timed(async () => { const x = await nasdaqExt(sym, 'post', waitMs); return { ok: x.st === 'ok', volume: x.v, why: x.why }; }),
         timed(async () => { const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym.replace('.', '-'))}?range=1d&interval=1m&includePrePost=true`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) });
           const res = (await r.json().catch(() => null))?.chart?.result?.[0]; const tp = res?.meta?.currentTradingPeriod, ts: number[] = res?.timestamp || [], vol: number[] = res?.indicators?.quote?.[0]?.volume || [];
           let pre = 0, bars = 0; if (tp) ts.forEach((t, k) => { if (t >= tp.pre.start && t < tp.pre.end) { bars++; pre += vol[k] || 0; } });
@@ -303,7 +307,7 @@ Deno.serve(guard(async (req: Request) => {
         const { data: stale } = await supa.from('vol_accum').select('symbol').eq('d', et.date)
           .lt('updated_at', new Date(Date.now() - 4 * 60_000).toISOString()).order('updated_at', { ascending: true }).limit(20);
         const re = (stale || []).map((r: any) => r.symbol).filter((s: string) => !muted.has(s));
-        return re.length ? Object.keys(await volAccum(supa, re, 60, 6, { budgetMs: 40_000 })).length : 0;
+        return re.length ? Object.keys(await volAccum(supa, re, 60, 20, { budgetMs: 40_000 })).length : 0;
       } catch (_) { return 0; }
     })();
     const syms = (watch || []).map((r: any) => r.symbol).filter((s: string) => !muted.has(s));
@@ -400,7 +404,10 @@ Deno.serve(guard(async (req: Request) => {
     if (keep.length) await supa.from('fast_watch').update({ last_move_at: nowIso }).in('symbol', keep);
     let va: Record<string, any> = {};
     if (alerts.length) {
-      va = await within(volAccum(supa, alerts.map(a => a.symbol), 60, 6, { budgetMs: 4_000 }), 5_000, {});   // an alert waits at most ~5 s for a volume; none → yesterday's rule below
+      va = await within(volAccum(supa, alerts.map(a => a.symbol), 60, 6, { budgetMs: 4_000 }), 5_000, {});   // an alert waits at most ~5 s for a fresh volume
+      // no fresh one in time (Nasdaq takes ~10 s): the movers run's stored reading for today is used; none at all → yesterday's rule below
+      const miss = [...new Set(alerts.map(a => a.symbol))].filter(x => !va[x]);
+      if (miss.length) { const { data: stored } = await supa.from('vol_accum').select('*').in('symbol', miss).eq('d', et.date); for (const r of stored || []) if (Number(r.today_vol) > 0) va[r.symbol] = r; }
       // extended hours: >= $1M traded today (Nasdaq pre-market / after-hours volume); no Nasdaq data → yesterday's rule
       const keepIdx = alerts.map((a, k) => k).filter(k => { const a = alerts[k], s = a.symbol, x = q[s];
         if (!(x.sk === 'pre' || x.sk === 'post')) return true;
