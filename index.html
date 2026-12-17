@@ -21951,6 +21951,17 @@ function jrLiveFSet(key, val) {
   try { localStorage.setItem(jrLfKey(tab), JSON.stringify(f)); } catch (_) { /**/ }
   jrEodScan(null, null, true);
 }
+// STEP 283: is the volume feed (Nasdaq pre-market / after-hours volume) answering? Read at every Live scan; no answer or an older database = no banner.
+async function jrFeedLoad() {
+  const E = JR.eod; let next = null;
+  try { const supa = await getSupabaseAsync(); const { data, error } = await supa.rpc('vol_feed_state'); const r = !error && Array.isArray(data) ? data[0] : null; next = r && r.down ? { down: true, since: r.down_since } : null; } catch (_) { next = null; }
+  const changed = JSON.stringify(next) !== JSON.stringify(E.feed || null); E.feed = next; return changed;
+}
+function jrFeedBanner() {
+  const f = JR.eod && JR.eod.feed; if (!f || !f.down) return '';
+  const t = f.since ? ' since ' + new Date(f.since).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + ' ET' : '';
+  return `<div class="jr-feed-warn" role="alert" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px;padding:7px 10px;border:1px solid var(--amber);border-radius:6px;background:rgba(255,193,7,.08);color:var(--text);font-size:11.5px;line-height:1.4;"><span aria-hidden="true">⚠</span><span><b>Volume feed is not answering${t}.</b> Movers still show, marked <b>volume n/a</b>; the Shares and $ filters cannot judge them. Prices, alerts and alarms are not affected.</span></div>`;
+}
 function jrLiveFBar() {
   const tab = JR.eod.tab, f = jrLiveF(tab), F0 = jrLf0(tab), inp = (key, w, tip) => `<input type="number" step="any" min="0" value="${f[key]}" title="${tip}" style="width:${w}px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:4px;font-family:inherit;" onchange="jrLiveFSet('${key}',this.value)">`;
   const seg = (opts, cur, key) => `<div class="jr-seg">${opts.map(([v, l, t]) => `<button class="${String(cur) === String(v) ? 'on' : ''}" title="${t || ''}" onclick="jrLiveFSet('${key}','${v}')">${l}</button>`).join('')}</div>`;
@@ -22185,8 +22196,10 @@ async function jrEodRun(k, tab, pastDate) {
     : k === 'mlive' ? supa.rpc('jr_big_live_scan', { p_list: 'mag', p_n: 20 })
     : k === 'mclose' ? supa.rpc('jr_eod_scan', { p_kind: 'large', p_n: JR_MAG.length, p_syms: JR_MAG, ...when })
     : supa.rpc('jr_eod_scan', { p_kind: k, p_n: 20, ...when });
+  const feedP = k === 'live' ? jrFeedLoad() : null;   // the volume-feed warning is read alongside the scan; it never stops it
   const { data, error } = await q;
   if (error) throw error;
+  if (feedP) await feedP.catch(() => {});
   let rows = data || [];
   const rowD = (rows.find(r => r.d) || {}).d;
   if (k === 'mlive' || k === 'mclose') {   // MAG 7+ always lists all 14, ranked
@@ -22767,7 +22780,7 @@ function jrEodRowHtml(r, i, opt) {
   return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
     <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${opt.tiers ? tierChip(r.symbol) : ''}${wmMarks(r.symbol)}${_wlSymBtns(r.symbol)}</td><td>${px(r.close)}</td>
     <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
-    <td title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">${r.rv == null ? '—' : r.rv + '×'}${live && r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
+    <td title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">${r.rv == null ? '—' : r.rv + '×'}${live && r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}${live && r.vol_na ? `<div class="vol-na" style="font-size:9.5px;color:var(--amber);white-space:nowrap;" title="Today's volume could not be measured right now (not zero). The price and the % change are real. The Shares and $ filters cannot judge this stock.">volume n/a</div>` : ''}</td>
     <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
     <td style="white-space:normal;max-width:420px;">${r._flow ? '<span style="color:var(--text3);">Not in this scan — listed for its call flow (price and change: that day\'s close)</span>' : jrEodWhy(r, live)}</td><td><b>${r._flow ? '—' : Math.round(r.score)}</b></td>
     ${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
@@ -22949,6 +22962,7 @@ function jrEodRender() {
     ${tab === 'mag' ? `<div class="wm-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;"><span style="position:relative;display:inline-flex;align-items:center;">
         <input id="jr-eod-q" type="text" value="${jrEsc(qText)}" placeholder="🔍 Search ticker" title="Type to filter the list (Esc clears)" style="width:150px;padding-right:26px;text-transform:uppercase;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" oninput="WM.q.scan=this.value.trim().toUpperCase().replace(/^\\$/,'');jrEodRender()" onkeydown="if(event.key==='Escape'){event.stopPropagation();this.value='';WM.q.scan='';jrEodRender()}"/>
         ${qText ? `<button type="button" onclick="WM.q.scan='';jrEodRender()" title="Clear (Esc)" style="position:absolute;right:3px;top:50%;transform:translateY(-50%);background:rgba(255,80,80,0.15);border:1px solid var(--red);border-radius:3px;color:var(--red);cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:1px 6px;">✕</button>` : ''}</span>${wmChipsHtml('scan')}</div>` : ''}
+    ${live && tab === 'small' ? jrFeedBanner() : ''}
     <div class="eod-info"${infoHide}>${live && tab !== 'mag' ? jrLiveFBar() : ''}
     ${jrEodSpBox(tab)}</div>
     <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}

@@ -26,6 +26,11 @@
 //  v12 (STEP 94): mode "movers" (pg_cron every 2 min, 4 AM – 8 PM): measures today's volume for the 60 biggest movers not measured in 5 min.
 //  mode "vol" { symbols: [...] }: the same numbers for the app pop-up.
 //  v14 (STEP 101): the runner label on 🚀 / 📈 shows today's strength meter (meter_state) — 1–5 squares, 🟪 above +50%.
+//  v15 (STEP 283): the volume feed can fail without hiding movers. Nasdaq answered slowly (8+ s) on 12/17 and every pre-market reading was saved as 0.
+//      A source that does not answer is now UNKNOWN (NULL in vol_accum), never 0; a real 0 is only saved when Nasdaq answered and reported no trades.
+//      The slow source can no longer hold up prices or alarms: the movers run answers at once and works in the background, the end-of-run refresh is background too,
+//      and an alert waits at most 4 s for a volume. Each movers run reports to vol_feed_note(): ONE Telegram message when the feed goes down, ONE when it is back.
+//      mode "probe" { symbol }: read-only check of every volume source from this server (status, time, number).
 //  mode "diag": checks the bot (webhook / another program already reading its messages) without reading any message.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { addTier } from "../_shared/tier.ts";
@@ -57,47 +62,66 @@ async function yahooSession(): Promise<{ cookie: string; crumb: string } | null>
 const money = (v: number) => '$' + (v < 1 ? v.toFixed(4) : v.toFixed(2));
 const fvol = (v: number) => v >= 1e9 ? (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'K' : String(Math.round(v));
 
-// Nasdaq extended-hours share volume ("Pre-Market Share Volume" / "After Hours Share Volume") for today, or null.
-async function nasdaqExt(sym: string, type: 'pre' | 'post'): Promise<number | null> {
+// Nasdaq extended-hours share volume ("Pre-Market Share Volume" / "After Hours Share Volume") for today.
+// st 'ok'  = Nasdaq answered; v is the number (0 only when it answered and there is nothing today / no trades).
+// st 'fail' = no usable answer (timeout, blocked, rate limit, server error, broken page): v is null = UNKNOWN. Never turn this into 0.
+const NASDAQ_TIMEOUT_MS = 6_000;   // a slow answer is a failed answer: the run must not wait for it (it was 8 s, twice per stock)
+type Ext = { v: number | null; st: 'ok' | 'fail'; ms: number; why?: string };
+async function nasdaqExt(sym: string, type: 'pre' | 'post'): Promise<Ext> {
+  const t0 = Date.now();
   for (const cls of ['stocks', 'etf']) {
     try {
       const r = await fetch(`https://api.nasdaq.com/api/quote/${encodeURIComponent(sym.replace('.', '/'))}/extended-trading?markettype=${type}&assetclass=${cls}&time=0`,
-        { headers: { 'User-Agent': UA, Accept: 'application/json, text/plain, */*', Origin: 'https://www.nasdaq.com', Referer: 'https://www.nasdaq.com/' }, signal: AbortSignal.timeout(8_000) });
+        { headers: { 'User-Agent': UA, Accept: 'application/json, text/plain, */*', Origin: 'https://www.nasdaq.com', Referer: 'https://www.nasdaq.com/' }, signal: AbortSignal.timeout(NASDAQ_TIMEOUT_MS) });
+      if (r.status === 429 || r.status === 403 || r.status >= 500) { try { await r.body?.cancel(); } catch (_) { /**/ } return { v: null, st: 'fail', ms: Date.now() - t0, why: r.status === 429 ? 'rate limit' : r.status === 403 ? 'blocked' : 'server error' }; }
       if (!r.ok) { try { await r.body?.cancel(); } catch (_) { /**/ } continue; }
       const j = await r.json();
+      if (!j?.data?.infoTable) return { v: null, st: 'fail', ms: Date.now() - t0, why: 'unreadable answer' };   // an error or block page is not "no volume"
       const upd = String((j?.data?.lastUpdateInfo || []).join(' '));
-      const row = j?.data?.infoTable?.rows?.[0];
+      const row = j.data.infoTable.rows?.[0];
       if (!row?.volume) continue;
       // only today's session counts (before 4 AM Nasdaq still shows yesterday's numbers)
       const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
-      if (upd && !upd.includes(today)) return 0;
+      if (upd && !upd.includes(today)) return { v: 0, st: 'ok', ms: Date.now() - t0 };
       const v = Number(String(row.volume).replace(/[^0-9]/g, ''));
-      return isFinite(v) ? v : null;
-    } catch (_) { /**/ }
+      return isFinite(v) ? { v, st: 'ok', ms: Date.now() - t0 } : { v: null, st: 'fail', ms: Date.now() - t0, why: 'unreadable answer' };
+    } catch (e) { return { v: null, st: 'fail', ms: Date.now() - t0, why: (e as any)?.name === 'TimeoutError' ? 'timeout' : 'no connection' }; }
   }
-  return null;
+  return { v: 0, st: 'ok', ms: Date.now() - t0 };   // answered for stocks and ETFs: no trades reported
 }
+// What one measuring pass saw, for the feed monitor: how many Nasdaq calls worked / failed, why, and how long they took.
+type VolStat = { ok: number; fail: number; why: Record<string, number>; ms: number[]; unknown: number };
+const newStat = (): VolStat => ({ ok: 0, fail: 0, why: {}, ms: [], unknown: 0 });
+// a promise that gives up after ms (the work keeps going in the background; the caller just stops waiting)
+const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p, new Promise<T>(r => setTimeout(() => r(fallback), ms))]);
+// work that may finish after the answer has gone out (Supabase keeps the function alive for it)
+const background = (p: Promise<unknown>) => { try { (globalThis as any).EdgeRuntime?.waitUntil(p); } catch (_) { /**/ } };
+const hasBackground = () => typeof (globalThis as any).EdgeRuntime?.waitUntil === 'function';
 
 // Today's running volume: regular session from Yahoo, pre-market / after-hours from Nasdaq; previous day's full volume from price_history.
 // STEP 257: the movers run asks for more symbols at once and measures them with more parallel requests (same run time as 60 symbols at 6); other callers keep 60 / 6.
-const MOVERS_PER_RUN = 80, MOVERS_PARALLEL = 8;
-async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6): Promise<Record<string, any>> {
+const MOVERS_PER_RUN = 80, MOVERS_PARALLEL = 8, MOVERS_BUDGET_MS = 45_000;
+async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt: { budgetMs?: number; stat?: VolStat } = {}): Promise<Record<string, any>> {
   const syms = [...new Set(symsIn)].slice(0, cap);
   if (!syms.length) return {};
-  const today = etParts().date;
+  const today = etParts().date, stat = opt.stat || newStat(), stopAt = opt.budgetMs ? Date.now() + opt.budgetMs : Infinity;
   const { data: prevRows } = await supa.from('price_history').select('symbol,trading_date,volume').in('symbol', syms).lt('trading_date', today)
     .gte('trading_date', new Date(Date.now() - 12 * 864e5).toISOString().slice(0, 10)).order('trading_date', { ascending: false }).limit(2000);
   const prev: Record<string, any> = {};
   for (const r of prevRows || []) if (!prev[r.symbol]) prev[r.symbol] = r;
-  const out: Record<string, any> = {};
+  const { data: haveRows } = await supa.from('vol_accum').select('symbol,pre_vol,reg_vol,post_vol,today_vol').in('symbol', syms).eq('d', today);
+  const have: Record<string, any> = {};
+  for (const r of haveRows || []) have[r.symbol] = r;
+  const out: Record<string, any> = {}, zero: any[] = [], unknown: string[] = [], touched: string[] = [];
+  const note = (x: Ext) => { stat.ms.push(x.ms); if (x.st === 'ok') stat.ok++; else { stat.fail++; stat.why[x.why || 'failed'] = (stat.why[x.why || 'failed'] || 0) + 1; } };
   let i = 0;
-  await Promise.all(Array.from({ length: parallel }, async () => { while (i < syms.length) { const s = syms[i++];
+  await Promise.all(Array.from({ length: parallel }, async () => { while (i < syms.length && Date.now() < stopAt) { const s = syms[i++];
     try {
       const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s.replace('.', '-'))}?range=1d&interval=1m&includePrePost=true`,
         { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) });
       const res = (await r.json())?.chart?.result?.[0];
       const tp = res?.meta?.currentTradingPeriod, ts: number[] = res?.timestamp || [], vol: number[] = res?.indicators?.quote?.[0]?.volume || [];
-      if (!tp) continue;
+      if (!tp) { unknown.push(s); continue; }   // Yahoo gave nothing usable: unknown, not zero
       const day = new Date(tp.regular.start * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
       const v = { pre: 0, reg: 0, post: 0 };
       if (day === today) for (let k = 0; k < ts.length; k++) {
@@ -106,20 +130,55 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6): Pr
       }
       // the regular-session total from the quote is more complete than the 1-minute bars once the session has started
       if (day === today && Date.now() / 1000 >= tp.regular.start && Number(res.meta.regularMarketVolume) > v.reg) v.reg = Number(res.meta.regularMarketVolume);
-      const nowS = Date.now() / 1000;
-      if (day === today && nowS >= tp.pre.start) { const x = await nasdaqExt(s, 'pre'); if (x != null && x > v.pre) v.pre = x; }
-      if (day === today && nowS >= tp.post.start) { const x = await nasdaqExt(s, 'post'); if (x != null && x > v.post) v.post = x; }
-      const p = prev[s];
-      if (!(v.pre + v.reg + v.post > 0)) continue;   // nothing reported yet (Nasdaq has no data for some small stocks) → no line
-      out[s] = { symbol: s, d: today, pre_vol: Math.round(v.pre), reg_vol: Math.round(v.reg), post_vol: Math.round(v.post), today_vol: Math.round(v.pre + v.reg + v.post),
+      const nowS = Date.now() / 1000, cur = nowS < tp.regular.start ? 'pre' : nowS < tp.regular.end ? 'reg' : 'post';
+      let curUnknown = false;
+      if (day === today && nowS >= tp.pre.start) {
+        const x = await nasdaqExt(s, 'pre'); note(x);
+        if (x.st === 'ok') { if ((x.v as number) > v.pre) v.pre = x.v as number; }
+        else { if (cur === 'pre') curUnknown = true; const old = Number(have[s]?.pre_vol); if (old > v.pre) v.pre = old; }   // keep what was read before
+      }
+      if (day === today && nowS >= tp.post.start) {
+        const x = await nasdaqExt(s, 'post'); note(x);
+        if (x.st === 'ok') { if ((x.v as number) > v.post) v.post = x.v as number; }
+        else { if (cur === 'post') curUnknown = true; const old = Number(have[s]?.post_vol); if (old > v.post) v.post = old; }
+      }
+      if (curUnknown && !(Number(have[s]?.today_vol) > 0)) { unknown.push(s); continue; }   // the session that is running right now has no answer: UNKNOWN
+      const p = prev[s], total = v.pre + v.reg + v.post;
+      const row = { symbol: s, d: today, pre_vol: Math.round(v.pre), reg_vol: Math.round(v.reg), post_vol: Math.round(v.post), today_vol: Math.round(total),
         prev_vol: p?.volume ?? null, prev_date: p?.trading_date ?? null, updated_at: new Date().toISOString() };
-    } catch (_) { /**/ } } }));
-  const rows = Object.values(out);
+      if (total > 0) out[s] = row;
+      else if (day === today) { if (Number(have[s]?.today_vol) > 0) touched.push(s); else zero.push(row); }   // every source answered and nothing traded: a real zero (kept out of the alert numbers, as before); an earlier reading is never lowered
+    } catch (_) { unknown.push(s); } } }));
+  stat.unknown += unknown.length;
+  const rows = [...Object.values(out), ...zero];
+  // no answer: an UNKNOWN reading (NULL), so the next run moves on to other movers, and nothing downstream mistakes it for 0.
+  // A stock that already has a real reading today only gets marked as tried now (its numbers stay).
+  const mark = unknown.filter(s => !(Number(have[s]?.today_vol) > 0));
+  for (const s of mark) rows.push({ symbol: s, d: today, pre_vol: null, reg_vol: null, post_vol: null, today_vol: null, prev_vol: prev[s]?.volume ?? null, prev_date: prev[s]?.trading_date ?? null, updated_at: new Date().toISOString() });
+  const keep = [...unknown.filter(s => Number(have[s]?.today_vol) > 0), ...touched];
   if (rows.length) await supa.from('vol_accum').upsert(rows, { onConflict: 'symbol' });
+  if (keep.length) await supa.from('vol_accum').update({ updated_at: new Date().toISOString() }).in('symbol', keep).eq('d', today);
   return out;
 }
 const volLine = (a: any) => !a || !a.prev_vol ? '' :
   `\n📊 Volume today ${fvol(a.today_vol)}${a.pre_vol && a.today_vol !== a.pre_vol ? ` (pre-market ${fvol(a.pre_vol)})` : a.pre_vol ? ' pre-market' : ''}${a.post_vol ? ` (after-hours ${fvol(a.post_vol)})` : ''} = ${Math.round(a.today_vol / a.prev_vol * 100)}% of yesterday's ${fvol(a.prev_vol)}`;
+
+// The volume-feed monitor: every measuring pass reports how many Nasdaq calls worked. vol_feed_note() keeps the state and answers 'down' (the feed has just
+// failed for good: tell Joachim ONCE) or 'up' (it is back: tell him ONCE) or null. A pass with fewer than 3 calls says nothing.
+async function feedReport(supa: any, stat: VolStat) {
+  try {
+    const sorted = [...stat.ms].sort((a, b) => a - b), median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+    const why = Object.entries(stat.why).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+    const { data: verdict, error } = await supa.rpc('vol_feed_note', { p_ok: stat.ok, p_fail: stat.fail, p_why: why, p_ms: median });
+    if (error) { console.error('[feed]', error.message); return; }
+    if (verdict !== 'down' && verdict !== 'up') return;
+    const et = etParts(), hhmm = `${String(Math.floor(et.mins / 60)).padStart(2, '0')}:${String(et.mins % 60).padStart(2, '0')} ET`;
+    const text = verdict === 'down'
+      ? `⚠️ Volume feed is down (${hhmm}). Nasdaq pre-market / after-hours volume is not answering${why ? ` (${why})` : ''}. The Live scan shows "volume n/a" for movers until it is back. Prices, alerts and alarms are not affected.`
+      : `✅ Volume feed is back (${hhmm}). Volumes are being measured again.`;
+    await supa.from('telegram_outbox').insert({ text: await addTier(supa, text) }); await flush();   // no ticker in it, so addTier adds nothing
+  } catch (e) { console.error('[feed]', String(e).slice(0, 120)); }
+}
 
 // Telegram — the token never leaves this function (errors are scrubbed).
 async function tg(method: string, params: Record<string, unknown>): Promise<any> {
@@ -202,24 +261,32 @@ Deno.serve(guard(async (req: Request) => {
       return Response.json(await volAccum(supa, syms));
     }
 
+    if (body.mode === 'probe') {   // read-only: what every volume source says from THIS server (status, time, number) — nothing is saved
+      const sym = String(body.symbol || 'AAPL').toUpperCase().replace(/[^A-Z.\-]/g, '').slice(0, 7) || 'AAPL';
+      const timed = async (f: () => Promise<any>) => { const t0 = Date.now(); try { return { ...(await f()), ms: Date.now() - t0 }; } catch (e) { return { error: (e as any)?.name === 'TimeoutError' ? 'timeout' : 'no connection', ms: Date.now() - t0 }; } };
+      const [nasPre, nasPost, yahoo, ys] = await Promise.all([
+        timed(async () => { const x = await nasdaqExt(sym, 'pre'); return { ok: x.st === 'ok', volume: x.v, why: x.why }; }),
+        timed(async () => { const x = await nasdaqExt(sym, 'post'); return { ok: x.st === 'ok', volume: x.v, why: x.why }; }),
+        timed(async () => { const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym.replace('.', '-'))}?range=1d&interval=1m&includePrePost=true`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) });
+          const res = (await r.json().catch(() => null))?.chart?.result?.[0]; const tp = res?.meta?.currentTradingPeriod, ts: number[] = res?.timestamp || [], vol: number[] = res?.indicators?.quote?.[0]?.volume || [];
+          let pre = 0, bars = 0; if (tp) ts.forEach((t, k) => { if (t >= tp.pre.start && t < tp.pre.end) { bars++; pre += vol[k] || 0; } });
+          return { status: r.status, bars_in_premarket: bars, premarket_volume: pre, regular_volume: res?.meta?.regularMarketVolume ?? null }; }),
+        timed(async () => { const y = await yahooSession(); return { session: !!y }; })]);
+      return Response.json({ symbol: sym, nasdaq_pre: nasPre, nasdaq_post: nasPost, yahoo_chart: yahoo, yahoo_session: ys });
+    }
+
     if (body.mode === 'movers') {   // STEP 94: today's volume for the biggest movers (up / down 5%+, $0.025–$100; the 10%+ ones are re-measured every run) — feeds the 🌅 Live scan
-      const { data: mv, error: mvErr } = await supa.rpc('vol_movers_list', { p_n: MOVERS_PER_RUN });
-      if (mvErr) throw new Error(mvErr.message);
-      const ms = (mv || []).map((r: any) => r.symbol);
-      const got = ms.length ? await volAccum(supa, ms, MOVERS_PER_RUN, MOVERS_PARALLEL) : {};
-      // no trades reported (often OTC / foreign) → a 0 reading for today, so the next run moves on to other movers
-      const none = ms.filter((s: string) => !got[s]);
-      if (none.length) {
-        const today = etParts().date;
-        const { data: have } = await supa.from('vol_accum').select('symbol').in('symbol', none).eq('d', today);
-        const h = new Set((have || []).map((r: any) => r.symbol));
-        const zero = none.filter((s: string) => !h.has(s)).map((s: string) => ({ symbol: s, d: today, pre_vol: 0, reg_vol: 0, post_vol: 0, today_vol: 0, prev_vol: null, prev_date: null, updated_at: new Date().toISOString() }));
-        if (zero.length) await supa.from('vol_accum').upsert(zero, { onConflict: 'symbol' });
-        // STEP 257: a stock that already has a reading today but reported nothing this time is marked as tried now (values untouched), otherwise a 10%+ mover without trades
-        // would be picked again by every run and take a slot from the others
-        if (h.size) await supa.from('vol_accum').update({ updated_at: new Date().toISOString() }).in('symbol', [...h]).eq('d', today);
-      }
-      return Response.json({ asked: ms.length, measured: Object.keys(got).length, none: none.length });
+      // STEP 283: the work runs in the background and the answer goes out at once, so a slow source can never hold the cron queue (prices and alarms share it)
+      const work = async () => {
+        const { data: mv, error: mvErr } = await supa.rpc('vol_movers_list', { p_n: MOVERS_PER_RUN });
+        if (mvErr) throw new Error(mvErr.message);
+        const ms = (mv || []).map((r: any) => r.symbol), stat = newStat();
+        const got = ms.length ? await volAccum(supa, ms, MOVERS_PER_RUN, MOVERS_PARALLEL, { budgetMs: MOVERS_BUDGET_MS, stat }) : {};
+        await feedReport(supa, stat);
+        return { asked: ms.length, measured: Object.keys(got).length, unknown: stat.unknown, nasdaq_ok: stat.ok, nasdaq_failed: stat.fail };
+      };
+      if (hasBackground()) { background(work().catch(e => console.error('[movers]', String(e).slice(0, 160)))); return Response.json({ accepted: true }); }
+      return Response.json(await work());
     }
 
     const cmds = await commands(supa);
@@ -236,14 +303,14 @@ Deno.serve(guard(async (req: Request) => {
         const { data: stale } = await supa.from('vol_accum').select('symbol').eq('d', et.date)
           .lt('updated_at', new Date(Date.now() - 4 * 60_000).toISOString()).order('updated_at', { ascending: true }).limit(20);
         const re = (stale || []).map((r: any) => r.symbol).filter((s: string) => !muted.has(s));
-        return re.length ? Object.keys(await volAccum(supa, re)).length : 0;
+        return re.length ? Object.keys(await volAccum(supa, re, 60, 6, { budgetMs: 40_000 })).length : 0;
       } catch (_) { return 0; }
     })();
     const syms = (watch || []).map((r: any) => r.symbol).filter((s: string) => !muted.has(s));
-    if (!syms.length) return Response.json({ cmds, on_list: 0, vol_refreshed: await refreshP });
+    if (!syms.length) { background(refreshP); return Response.json({ cmds, on_list: 0, vol_refresh: 'background' }); }
 
     const ys = await yahooSession();
-    if (!ys) { await refreshP; throw new Error('Yahoo session failed'); }
+    if (!ys) { background(refreshP); throw new Error('Yahoo session failed'); }
     const fields = 'symbol,regularMarketPrice,regularMarketChangePercent,regularMarketPreviousClose,regularMarketVolume,marketState,preMarketPrice,preMarketChangePercent,postMarketPrice,postMarketChangePercent';
     const now = new Date(), nowIso = now.toISOString();
     const q: Record<string, { px: number; pct: number | null; vol: number; sess: string; sk: string }> = {};
@@ -333,7 +400,7 @@ Deno.serve(guard(async (req: Request) => {
     if (keep.length) await supa.from('fast_watch').update({ last_move_at: nowIso }).in('symbol', keep);
     let va: Record<string, any> = {};
     if (alerts.length) {
-      va = await volAccum(supa, alerts.map(a => a.symbol));
+      va = await within(volAccum(supa, alerts.map(a => a.symbol), 60, 6, { budgetMs: 4_000 }), 5_000, {});   // an alert waits at most ~5 s for a volume; none → yesterday's rule below
       // extended hours: >= $1M traded today (Nasdaq pre-market / after-hours volume); no Nasdaq data → yesterday's rule
       const keepIdx = alerts.map((a, k) => k).filter(k => { const a = alerts[k], s = a.symbol, x = q[s];
         if (!(x.sk === 'pre' || x.sk === 'post')) return true;
@@ -357,7 +424,10 @@ Deno.serve(guard(async (req: Request) => {
         return runners.has(a.symbol) && (a.kind === '1m' || a.kind === '5m' || a.kind === 'hi') ? (bar[a.symbol] ? bar[a.symbol] + '\n' : '') + (big.has(a.symbol) ? '🔥🔥 RUNNER ' : '🔥 RUNNER ') + t : t; });
       await supa.from('telegram_outbox').insert(await Promise.all(texts.map(async text => ({ text: await addTier(supa, text) })))); await flush();
     }
-    return Response.json({ cmds, on_list: syms.length, priced: got.length, sent: msgs.length, muted: muted.size, vol_refreshed: await refreshP });
+    // the end-of-run volume refresh never holds the answer: it finishes in the background (without a background runner, e.g. in tests, it is awaited)
+    if (hasBackground()) background(refreshP);
+    const refreshed = hasBackground() ? 'background' : await refreshP;
+    return Response.json({ cmds, on_list: syms.length, priced: got.length, sent: msgs.length, muted: muted.size, vol_refreshed: refreshed });
   } catch (e) {
     return Response.json({ error: String(e) }, { status: 500 });
   }

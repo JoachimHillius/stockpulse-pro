@@ -119,6 +119,8 @@ const old = async s => (await q(`select to_char(d, 'YYYY-MM-DD') d from unnest(b
 const all = Object.fromEntries((await q(`select symbol, keep_days from bars_5m_keep_days_all($1::timestamptz)`, [NOW])).map(r => [r.symbol, r.keep_days.map(x => (x instanceof Date ? x.toISOString().slice(0, 10) : String(x).slice(0, 10)))]));
 for (const s of ['RUNA', 'RUNB', 'ALRT', 'FAST']) ok(JSON.stringify(all[s]) === JSON.stringify(await old(s)), `keep_days for ${s} (one pass) = the old per-symbol result: ${all[s]?.join(' ')}`);
 ok(Object.keys(all).sort().join() === 'ALRT,FAST,RUNA,RUNB', 'one pass covers exactly the runner / alert symbols');
+// the universe refresh runs on the real clock (it has no clock argument), so the runner / alert days must be recent in REAL time or this check fails a few days after it was written
+await db.exec(`update fake_runner set d = (now() at time zone 'America/New_York')::date; update runner_alerts set d = (now() at time zone 'America/New_York')::date; update fast_alerts set at = now() - interval '1 hour'`);
 const act = await q(`select bars_5m_universe_refresh() n`);
 ok(act[0].n === 4, `universe refresh: ${act[0].n} active symbols (OLDX dropped out)`);
 const stRows = Object.fromEntries((await q(`select symbol, active, keep_days_at is not null as at, array_length(keep_days, 1) n from bars_5m_state`)).map(r => [r.symbol, r]));
@@ -127,6 +129,9 @@ ok((await q(`select last_ok from bars_5m_state where symbol = 'OLDX'`))[0].last_
 // from now on bars_5m_list must not calculate anything: make the old calculation fail loudly
 await db.exec(`create or replace function public.bars_5m_keep_days(p_symbol text, p_now timestamptz default now()) returns date[] language plpgsql as $$ begin raise exception 'bars_5m_list must not call this'; end $$`);
 await db.exec(`update bars_5m_state set last_ok = null, last_try = null, last_ts = null where active`);
+// back to the fixed test day: the original dates, and the stored days worked out for NOW, so the list below can be compared with the per-symbol result
+await db.exec(`delete from fake_runner; insert into fake_runner values ('RUNA', '2026-12-04'), ('RUNA', '2026-12-10'), ('RUNB', '2026-12-15'); update runner_alerts set d = '2026-12-15'; update fast_alerts set at = '2026-12-15T15:00:00Z'`);
+await db.query(`update bars_5m_state s set keep_days = k.keep_days from bars_5m_keep_days_all($1::timestamptz) k where k.symbol = s.symbol`, [NOW]);
 const list = await q(`select symbol, last_ts, keep_days from bars_5m_list(30, $1::timestamptz)`, [NOW]);
 ok(list.length === 4 && list.every(r => Array.isArray(r.keep_days) && r.keep_days.length > 0), `bars_5m_list(30) returns the 4 due symbols with their stored keep_days, without the old calculation (${list.length})`);
 const listRuna = list.find(r => r.symbol === 'RUNA').keep_days.map(x => (x instanceof Date ? x.toISOString().slice(0, 10) : String(x).slice(0, 10)));

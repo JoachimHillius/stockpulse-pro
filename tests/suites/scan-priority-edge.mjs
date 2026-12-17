@@ -71,7 +71,7 @@ DB.rpc = { vol_movers_list: a => { askedN = a.p_n; return movers.map(symbol => (
 const res = await call({ mode: 'movers' });
 ok(askedN === 80, `the movers run asks the database for 80 symbols, not 60 (${askedN})`);
 ok(maxRunning === 8, `…and measures 8 at a time (peak ${maxRunning})`);
-ok(res.asked === 80 && res.measured === 78 && res.none === 2, `78 measured, 2 reported no trades (${JSON.stringify(res)})`);
+ok(res.asked === 80 && res.measured === 78 && res.unknown === 0, `78 measured, 2 answered with no trades, none unknown (${JSON.stringify(res)})`);
 const va = DB.tables.vol_accum, rowOf = s => va.filter(r => r.symbol === s);
 ok(rowOf('MVAA')[0]?.pre_vol === 6000 && rowOf('MVAA')[0].today_vol === 6000, 'a measured stock gets its pre-market volume (1000 + 2000 + 3000)');
 ok(rowOf('NONEB').length === 1 && rowOf('NONEB')[0].today_vol === 0, 'a stock with no trades and no reading yet gets a zero reading (so it is not asked for again for a while)');
