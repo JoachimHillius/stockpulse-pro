@@ -19591,6 +19591,18 @@ function jrCss() {
 .jr-btn.r{border-color:var(--red);color:var(--red);background:rgba(255,61,90,.08);}
 .jr-btn.del{border-color:var(--cyan);color:var(--cyan);background:rgba(0,212,255,.08);font-weight:700;}   /* delete ✕ on cards: blue, red is kept for "out of line" */
 .jr-btn.sm{font-size:10px;padding:3px 9px;}
+.jr-calcbtn{width:58px;height:58px;padding:0;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:9px;line-height:1;letter-spacing:0;}   /* square, a little bigger than "Recently deleted" */
+.jr-calcico{font-size:18px;line-height:1;}
+#jr-calc .jr-card{width:min(340px,94vw);max-height:92vh;overflow:auto;}
+#jr-calc .jc-row{display:flex;align-items:center;gap:8px;margin:0 0 9px;}
+#jr-calc .jc-row>label{flex:0 0 112px;font-size:11px;color:var(--text2);}
+#jr-calc .jc-in{flex:1;min-width:0;background:var(--bg3);border:1px solid var(--border2);border-radius:5px;color:var(--text);padding:6px 8px;font-size:16px;font-family:inherit;}   /* 16px: the iPhone does not zoom into it */
+#jr-calc .jc-res{margin-top:12px;padding-top:10px;border-top:1px solid var(--border);}
+#jr-calc .jc-big{font-size:30px;font-weight:700;color:var(--green);line-height:1.1;margin-bottom:6px;}
+#jr-calc .jc-big.zero{color:var(--amber);}
+#jr-calc .jc-line{display:flex;justify-content:space-between;gap:10px;font-size:12px;margin:3px 0;}
+#jr-calc .jc-line span:first-child{color:var(--text2);}
+#jr-calc .jc-why{font-size:12px;color:var(--text2);margin-top:6px;line-height:1.4;}
 .cf-flash{color:var(--green);animation:cfPulse 1s ease-in-out infinite;}
 .jr-both{display:inline-block;margin-left:5px;padding:0 6px;border:1px solid var(--cyan);border-radius:8px;color:var(--cyan);font-size:9px;font-weight:700;letter-spacing:.5px;vertical-align:middle;cursor:help;}
 @keyframes cfPulse{50%{opacity:.2;}}
@@ -19735,6 +19747,76 @@ async function jrDeleteTrades(ids, label) {
   return true;
 }
 // ── STEP 282: "Recently deleted" — trades and plans deleted in the last 30 days, each with Restore (a restored row goes back on its own day)
+// ── Calculator (position size): calculation only — nothing is saved and no trade is touched. Exact whole-number maths (BigInt), no floating-point rounding.
+const JRC_S = 1000000n;   // every number is held as an integer count of millionths
+const jrcNum = v => {   // "1,000", "$50", "1.25" -> millionths; anything else (empty, negative, letters) -> null
+  const t = String(v ?? '').replace(/[$,\s]/g, ''); if (!/^(\d+\.?\d*|\.\d+)$/.test(t)) return null;
+  const [whole, frac = ''] = t.split('.'), f = (frac + '0000000').slice(0, 7);
+  return (BigInt(whole || '0') * JRC_S) + BigInt(f.slice(0, 6)) + (f[6] >= '5' ? 1n : 0n);
+};
+const jrcDiv = (n, d) => (2n * n + d) / (2n * d);   // divide and round half up
+function jrcMoney(millionths) {   // $1,000 · $150 · $332.50 · $49.88 (cents shown only when there are some)
+  const cents = jrcDiv(millionths, 10000n), whole = cents / 100n, c = cents % 100n;
+  return '$' + whole.toLocaleString('en-US') + (c ? '.' + String(c).padStart(2, '0') : '');
+}
+function jrcPrice(millionths) {   // a price: 2 to 4 decimals, no useless zeros
+  const t = jrcDiv(millionths, 100n), whole = t / 10000n, f = String(t % 10000n).padStart(4, '0').replace(/0+$/, '');
+  return '$' + whole.toLocaleString('en-US') + '.' + f.padEnd(2, '0');
+}
+// in: { mode: 'stock'|'option', money, rtype: '$'|'%', risk, price, stop } (texts) -> null when something is empty, zero or negative
+function jrCalcCompute(i) {
+  const M = jrcNum(i.money), R = jrcNum(i.risk), P = jrcNum(i.price), S = jrcNum(i.stop), opt = i.mode === 'option';
+  if (!M || !R || !P || !S || S > 100n * JRC_S) return null;
+  const unit = P * (opt ? 100n : 1n);
+  const rN = i.rtype === '%' ? M * R : R, rD = i.rtype === '%' ? 100000000n : 1n;   // risk $ = rN / rD millionths
+  const byMoney = M / unit, byRisk = (rN * 100000000n) / (rD * unit * S), qty = byMoney < byRisk ? byMoney : byRisk;
+  return { qty, byMoney, byRisk, opt, unit, money: M, risk: jrcDiv(rN, rD), cost: qty * unit, loss: jrcDiv(qty * unit * S, 100000000n), stopPx: jrcDiv(P * (100000000n - S), 100000000n),
+    limit: byMoney === byRisk ? 'both' : byRisk < byMoney ? 'risk' : 'money', oneLoss: jrcDiv(unit * S, 100000000n) };
+}
+const JRC = { mode: 'stock', money: '1000', rtype: '$', risk: '50', price: { stock: '', option: '' }, stop: { stock: '15', option: '100' } };
+function jrcInputs() { return { mode: JRC.mode, money: JRC.money, rtype: JRC.rtype, risk: JRC.risk, price: JRC.price[JRC.mode], stop: JRC.stop[JRC.mode] }; }
+function jrcResultHtml() {
+  const r = jrCalcCompute(jrcInputs()); if (!r) return '';   // empty, zero or negative input: no number, no error
+  const unitW = r.opt ? ['contract', 'contracts'] : ['share', 'shares'], word = r.qty === 1n ? unitW[0] : unitW[1];
+  if (r.qty === 0n) {
+    const why = r.byMoney === 0n ? `One ${unitW[0]} costs ${jrcMoney(r.unit)}, more than the ${jrcMoney(r.money)} to trade.`
+      : `One ${unitW[0]} risks ${jrcMoney(r.oneLoss)} at the stop, more than your ${jrcMoney(r.risk)} risk.`;
+    return `<div class="jc-big zero" id="jc-big">0 ${unitW[1]}</div><div class="jc-why" id="jc-why">${why}</div>`;
+  }
+  const lim = r.limit === 'both' ? 'Money and risk (equal)' : r.limit === 'risk' ? 'Risk' : 'Money';
+  return `<div class="jc-big" id="jc-big">${r.qty.toLocaleString('en-US')} ${word}</div>
+    <div class="jc-line"><span>Total cost</span><b id="jc-cost">${jrcMoney(r.cost)}</b></div>
+    <div class="jc-line"><span>Stop price</span><b id="jc-stoppx">${jrcPrice(r.stopPx)}</b></div>
+    <div class="jc-line"><span>Loss at the stop</span><b id="jc-loss">${jrcMoney(r.loss)}</b></div>
+    <div class="jc-line"><span>Limited by</span><b id="jc-limit">${lim}</b></div>
+    <div class="jc-why">Money allows ${r.byMoney.toLocaleString('en-US')}, risk allows ${r.byRisk.toLocaleString('en-US')}.</div>`;
+}
+function jrcPaintResult() { const el = document.getElementById('jc-res'); if (el) el.innerHTML = jrcResultHtml(); }
+function jrcBody() {
+  const opt = JRC.mode === 'option', seg = (cur, opts, fn) => `<div class="jr-seg">${opts.map(([v, l]) => `<button type="button" class="${cur === v ? 'on' : ''}" onclick="${fn}('${v}')">${l}</button>`).join('')}</div>`;
+  const inp = (id, val, key, ph = '') => `<input class="jc-in" id="${id}" type="text" inputmode="decimal" autocomplete="off" value="${jrEsc(val)}" placeholder="${ph}" oninput="jrcSet('${key}', this.value)">`;
+  return `<div class="jc-row">${seg(JRC.mode, [['stock', 'Stocks'], ['option', 'Options']], 'jrcMode')}</div>
+    <div class="jc-row"><label for="jc-money">Money to trade ($)</label>${inp('jc-money', JRC.money, 'money')}</div>
+    <div class="jc-row"><label for="jc-risk">Risk</label>${inp('jc-risk', JRC.risk, 'risk')}${seg(JRC.rtype, [['%', '%'], ['$', '$']], 'jrcRiskType')}</div>
+    <div class="jc-row"><label for="jc-price">${opt ? 'Premium ($)' : 'Share price ($)'}</label>${inp('jc-price', JRC.price[JRC.mode], 'price')}</div>
+    <div class="jc-row"><label for="jc-stop">Stop (% below entry)</label>${inp('jc-stop', JRC.stop[JRC.mode], 'stop')}</div>
+    <div class="jc-res" id="jc-res" aria-live="polite">${jrcResultHtml()}</div>`;
+}
+function jrcSet(key, v) { if (key === 'price' || key === 'stop') JRC[key][JRC.mode] = v; else JRC[key] = v; jrcPaintResult(); }   // every keystroke: the result follows at once
+function jrcRepaint() { const b = document.getElementById('jc-body'); if (b) b.innerHTML = jrcBody(); }
+function jrcMode(m) { JRC.mode = m; jrcRepaint(); }
+function jrcRiskType(t) { JRC.rtype = t; jrcRepaint(); }
+function jrCalcClose() { document.getElementById('jr-calc')?.remove(); document.removeEventListener('keydown', jrcKey, true); }
+function jrcKey(e) { if (e.key === 'Escape') { e.stopPropagation(); jrCalcClose(); } }
+function jrCalcOpen() {
+  jrCalcClose();
+  Object.assign(JRC, { mode: 'stock', money: '1000', rtype: '$', risk: '50', price: { stock: '', option: '' }, stop: { stock: '15', option: '100' } });   // always starts fresh; nothing is remembered
+  const m = document.createElement('div'); m.className = 'jr-modal'; m.id = 'jr-calc';
+  m.innerHTML = `<div class="jr-card" role="dialog" aria-label="Position-size calculator"><h3>Calculator <span class="jr-sp"></span><button type="button" class="jr-btn sm" onclick="jrCalcClose()" aria-label="Close">✕</button></h3><div id="jc-body">${jrcBody()}</div></div>`;
+  m.addEventListener('click', e => { if (e.target === m) jrCalcClose(); });
+  document.body.appendChild(m); document.addEventListener('keydown', jrcKey, true);
+  document.getElementById('jc-price')?.focus();
+}
 async function jrDeletedOpen() {
   document.getElementById('jr-del')?.remove();
   const m = document.createElement('div'); m.className = 'jr-modal'; m.id = 'jr-del';
@@ -19807,7 +19889,7 @@ function jrRender() {
   if (JR.tab === 'today') { const cut = body.indexOf('<!--jr-cards-->'); if (cut >= 0) { rest = body.slice(cut); body = body.slice(0, cut); rest = rest.replace('<!--jr-cards-->', '<!--jr-cards-->' + lgHtml('jr')); } }
   else if (JR.tab === 'open' || JR.tab === 'audit') body = lgHtml('jr') + body;   // STEP 302: what the rule ticks / colours mean
   if (typeof _syncStickyOffset === 'function') _syncStickyOffset();
-  root.innerHTML = `<div class="${JR.tab === 'today' ? 'jr-sticky' : ''}"><div class="jr-hd"><h2>JOURNAL</h2>${tabs}<button class="jr-btn sm" id="jr-deleted-btn" onclick="jrDeletedOpen()" title="Trades and plans you deleted in the last 30 days — restore them here">↩ Recently deleted</button>${JR.tab === 'plan' ? `<span class="jr-sp"></span>
+  root.innerHTML = `<div class="${JR.tab === 'today' ? 'jr-sticky' : ''}"><div class="jr-hd"><h2>JOURNAL</h2>${tabs}<button class="jr-btn sm" id="jr-deleted-btn" onclick="jrDeletedOpen()" title="Trades and plans you deleted in the last 30 days — restore them here">↩ Recently deleted</button><button type="button" class="jr-btn jr-calcbtn" id="jr-calc-btn" onclick="jrCalcOpen()" title="Position-size calculator: how many shares or contracts fit your money and your risk" aria-label="Calculator"><span class="jr-calcico" aria-hidden="true">🧮</span>Calculator</button>${JR.tab === 'plan' ? `<span class="jr-sp"></span>
     <input type="date" value="${JR.d}" onchange="JR.d=this.value||JR.d;jrRender()" style="background:var(--bg3);border:1px solid var(--border2);border-radius:5px;color:var(--text);padding:4px 7px;font-family:inherit;">
     <button class="jr-btn g" onclick="jrPlanAddMenu('penny',this)" title="Plan a stock trade: pick one from today's watch list or type a ticker">+ Stock plan ▾</button><button class="jr-btn" style="border-color:var(--orange);color:var(--orange);" onclick="jrPlanAddMenu('option',this)" title="Plan an options trade on a large cap from today's watch list">+ Options plan ▾</button>
     <button class="jr-btn" onclick="jrPlanAll(true)" title="Open every plan: add-on line, rules, notes">▸ Expand all</button><button class="jr-btn" onclick="jrPlanAll(false)" title="Fold every plan to its first line">▾ Collapse all</button>
