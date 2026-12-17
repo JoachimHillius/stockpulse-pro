@@ -19641,7 +19641,11 @@ function jrCss() {
 #jr-calc .jr-card{width:min(340px,94vw);max-height:92vh;overflow:auto;}
 #jr-calc .jc-row{display:flex;align-items:center;gap:8px;margin:0 0 9px;}
 #jr-calc .jc-row>label{flex:0 0 112px;font-size:11px;color:var(--text2);}
-#jr-calc .jc-in{flex:1;min-width:0;background:var(--bg3);border:1px solid var(--border2);border-radius:5px;color:var(--text);padding:6px 8px;font-size:16px;font-family:inherit;}   /* 16px: the iPhone does not zoom into it */
+#jr-calc .jc-fld{flex:1;min-width:0;display:flex;align-items:center;background:var(--bg3);border:1px solid var(--border2);border-radius:5px;padding:0 8px;}   /* the box holds the sign ($ before, % after) and the number */
+#jr-calc .jc-fld:focus-within{border-color:var(--cyan);}
+#jr-calc .jc-sg{color:var(--text2);font-size:14px;flex:0 0 auto;}
+#jr-calc .jc-sg:empty{display:none;}
+#jr-calc .jc-in{flex:1;min-width:0;background:transparent;border:0;outline:0;color:var(--text);padding:6px 4px;font-size:16px;font-family:inherit;}   /* 16px: the iPhone does not zoom into it */
 #jr-calc .jc-res{margin-top:12px;padding-top:10px;border-top:1px solid var(--border);}
 #jr-calc .jc-big{font-size:30px;font-weight:700;color:var(--green);line-height:1.1;margin-bottom:6px;}
 #jr-calc .jc-big.zero{color:var(--amber);}
@@ -19808,18 +19812,26 @@ function jrcPrice(millionths) {   // a price: 2 to 4 decimals, no useless zeros
   const t = jrcDiv(millionths, 100n), whole = t / 10000n, f = String(t % 10000n).padStart(4, '0').replace(/0+$/, '');
   return '$' + whole.toLocaleString('en-US') + '.' + f.padEnd(2, '0');
 }
-// in: { mode: 'stock'|'option', money, rtype: '$'|'%', risk, price, stop } (texts) -> null when something is empty, zero or negative
+// in: { mode: 'stock'|'option', money, rtype: '$'|'%', risk, price, stop, stype: '%'|'$', target, ttype: '%'|'$' } (texts) -> null when something is empty, zero or negative
+// Stop and target are % of the entry price, or dollars below / above it (an option: dollars of premium; one contract = 100 shares). The target never changes the quantity.
 function jrCalcCompute(i) {
   const M = jrcNum(i.money), R = jrcNum(i.risk), P = jrcNum(i.price), S = jrcNum(i.stop), opt = i.mode === 'option';
-  if (!M || !R || !P || !S || S > 100n * JRC_S) return null;
-  const unit = P * (opt ? 100n : 1n);
+  if (!M || !R || !P || !S) return null;
+  const mult = opt ? 100n : 1n, unit = P * mult, sDollar = i.stype === '$';
+  if (sDollar ? S > P : S > 100n * JRC_S) return null;   // a $ stop bigger than the price, or a % stop over 100%: no result
+  const lossN = sDollar ? S * mult : unit * S, lossD = sDollar ? 1n : 100000000n;   // the loss on one share / contract = lossN / lossD millionths
   const rN = i.rtype === '%' ? M * R : R, rD = i.rtype === '%' ? 100000000n : 1n;   // risk $ = rN / rD millionths
-  const byMoney = M / unit, byRisk = (rN * 100000000n) / (rD * unit * S), qty = byMoney < byRisk ? byMoney : byRisk;
-  return { qty, byMoney, byRisk, opt, unit, money: M, risk: jrcDiv(rN, rD), cost: qty * unit, loss: jrcDiv(qty * unit * S, 100000000n), stopPx: jrcDiv(P * (100000000n - S), 100000000n),
-    limit: byMoney === byRisk ? 'both' : byRisk < byMoney ? 'risk' : 'money', oneLoss: jrcDiv(unit * S, 100000000n) };
+  const byMoney = M / unit, byRisk = (rN * lossD) / (rD * lossN), qty = byMoney < byRisk ? byMoney : byRisk;
+  const out = { qty, byMoney, byRisk, opt, unit, money: M, risk: jrcDiv(rN, rD), cost: qty * unit, loss: jrcDiv(qty * lossN, lossD), stopPx: sDollar ? P - S : jrcDiv(P * (100000000n - S), 100000000n),
+    limit: byMoney === byRisk ? 'both' : byRisk < byMoney ? 'risk' : 'money', oneLoss: jrcDiv(lossN, lossD), tgt: null };
+  const T = jrcNum(i.target);   // empty, zero or invalid: only the two target lines are left out
+  if (T) { const tDollar = i.ttype === '$', tN = tDollar ? T * mult : unit * T, tD = tDollar ? 1n : 100000000n;
+    out.tgt = { px: tDollar ? P + T : jrcDiv(P * (100000000n + T), 100000000n), profit: jrcDiv(qty * tN, tD) }; }
+  return out;
 }
-const JRC = { mode: 'stock', money: '1000', rtype: '$', risk: '50', price: { stock: '', option: '' }, stop: { stock: '15', option: '100' } };
-function jrcInputs() { return { mode: JRC.mode, money: JRC.money, rtype: JRC.rtype, risk: JRC.risk, price: JRC.price[JRC.mode], stop: JRC.stop[JRC.mode] }; }
+const jrcFresh = () => ({ mode: 'stock', money: '1000', rtype: '$', risk: '50', price: { stock: '', option: '' }, stop: { stock: '15', option: '100' }, stype: { stock: '%', option: '%' }, target: { stock: '20', option: '20' }, ttype: { stock: '%', option: '%' }, memo: {} });
+const JRC = jrcFresh();
+function jrcInputs() { const m = JRC.mode; return { mode: m, money: JRC.money, rtype: JRC.rtype, risk: JRC.risk, price: JRC.price[m], stop: JRC.stop[m], stype: JRC.stype[m], target: JRC.target[m], ttype: JRC.ttype[m] }; }
 function jrcResultHtml() {
   const r = jrCalcCompute(jrcInputs()); if (!r) return '';   // empty, zero or negative input: no number, no error
   const unitW = r.opt ? ['contract', 'contracts'] : ['share', 'shares'], word = r.qty === 1n ? unitW[0] : unitW[1];
@@ -19833,29 +19845,53 @@ function jrcResultHtml() {
     <div class="jc-line"><span>Total cost</span><b id="jc-cost">${jrcMoney(r.cost)}</b></div>
     <div class="jc-line"><span>Stop price</span><b id="jc-stoppx">${jrcPrice(r.stopPx)}</b></div>
     <div class="jc-line"><span>Loss at the stop</span><b id="jc-loss">${jrcMoney(r.loss)}</b></div>
+    ${r.tgt ? `<div class="jc-line"><span>Target price</span><b id="jc-targetpx">${jrcPrice(r.tgt.px)}</b></div>
+    <div class="jc-line"><span>Profit at target</span><b id="jc-profit">${jrcMoney(r.tgt.profit)}</b></div>` : ''}
     <div class="jc-line"><span>Limited by</span><b id="jc-limit">${lim}</b></div>
     <div class="jc-why">Money allows ${r.byMoney.toLocaleString('en-US')}, risk allows ${r.byRisk.toLocaleString('en-US')}.</div>`;
 }
 function jrcPaintResult() { const el = document.getElementById('jc-res'); if (el) el.innerHTML = jrcResultHtml(); }
 function jrcBody() {
-  const opt = JRC.mode === 'option', seg = (cur, opts, fn) => `<div class="jr-seg">${opts.map(([v, l]) => `<button type="button" class="${cur === v ? 'on' : ''}" onclick="${fn}('${v}')">${l}</button>`).join('')}</div>`;
-  const inp = (id, val, key, ph = '') => `<input class="jc-in" id="${id}" type="text" inputmode="decimal" autocomplete="off" value="${jrEsc(val)}" placeholder="${ph}" oninput="jrcSet('${key}', this.value)">`;
+  const opt = JRC.mode === 'option', m = JRC.mode, seg = (cur, opts, fn) => `<div class="jr-seg">${opts.map(([v, l]) => `<button type="button" class="${cur === v ? 'on' : ''}" onclick="${fn}('${v}')">${l}</button>`).join('')}</div>`;
+  // the sign is inside the box: $ before the number, % after it
+  const fld = (id, val, key, sign) => `<span class="jc-fld"><span class="jc-sg">${sign === '$' ? '$' : ''}</span><input class="jc-in" id="${id}" type="text" inputmode="decimal" autocomplete="off" value="${jrEsc(val)}" oninput="jrcSet('${key}', this.value)"><span class="jc-sg">${sign === '%' ? '%' : ''}</span></span>`;
+  const line = (id, label, key, type, fn) => `<div class="jc-row"><label for="${id}">${label}</label>${fld(id, key === 'risk' ? JRC.risk : JRC[key][m], key, type)}${seg(type, [['%', '%'], ['$', '$']], fn)}</div>`;
   return `<div class="jc-row">${seg(JRC.mode, [['stock', 'Stocks'], ['option', 'Options']], 'jrcMode')}</div>
-    <div class="jc-row"><label for="jc-money">Money to trade ($)</label>${inp('jc-money', JRC.money, 'money')}</div>
-    <div class="jc-row"><label for="jc-risk">Risk</label>${inp('jc-risk', JRC.risk, 'risk')}${seg(JRC.rtype, [['%', '%'], ['$', '$']], 'jrcRiskType')}</div>
-    <div class="jc-row"><label for="jc-price">${opt ? 'Premium ($)' : 'Share price ($)'}</label>${inp('jc-price', JRC.price[JRC.mode], 'price')}</div>
-    <div class="jc-row"><label for="jc-stop">Stop (% below entry)</label>${inp('jc-stop', JRC.stop[JRC.mode], 'stop')}</div>
+    <div class="jc-row"><label for="jc-money">Money to trade</label>${fld('jc-money', JRC.money, 'money', '$')}</div>
+    ${line('jc-risk', 'Risk', 'risk', JRC.rtype, "jrcLineType.bind(null,'risk')")}
+    <div class="jc-row"><label for="jc-price">${opt ? 'Premium' : 'Share price'}</label>${fld('jc-price', JRC.price[m], 'price', '$')}</div>
+    ${line('jc-stop', 'Stop (below entry)', 'stop', JRC.stype[m], "jrcLineType.bind(null,'stop')")}
+    ${line('jc-target', 'Profit target (above entry)', 'target', JRC.ttype[m], "jrcLineType.bind(null,'target')")}
     <div class="jc-res" id="jc-res" aria-live="polite">${jrcResultHtml()}</div>`;
 }
-function jrcSet(key, v) { if (key === 'price' || key === 'stop') JRC[key][JRC.mode] = v; else JRC[key] = v; jrcPaintResult(); }   // every keystroke: the result follows at once
+function jrcSet(key, v) { if (key === 'price' || key === 'stop' || key === 'target') JRC[key][JRC.mode] = v; else JRC[key] = v; jrcPaintResult(); }   // every keystroke: the result follows at once
 function jrcRepaint() { const b = document.getElementById('jc-body'); if (b) b.innerHTML = jrcBody(); }
 function jrcMode(m) { JRC.mode = m; jrcRepaint(); }
-function jrcRiskType(t) { JRC.rtype = t; jrcRepaint(); }
+// % <-> $ on one line keeps the meaning (10% of a $1 stock = $0.10; risk 10% of $1,000 = $100). Stop and target need the price, risk needs the money:
+// without it the number cannot be converted, so the field is cleared. Switching back untouched restores exactly what was typed (no rounding drift).
+function jrcLineType(line, to) {
+  const m = JRC.mode, isRisk = line === 'risk', tk = line === 'stop' ? 'stype' : 'ttype';
+  const from = isRisk ? JRC.rtype : JRC[tk][m]; if (from === to) return;
+  const text = isRisk ? JRC.risk : JRC[line][m], memoKey = isRisk ? 'risk' : line + m, memo = JRC.memo[memoKey], baseText = isRisk ? JRC.money : JRC.price[m];
+  let next = '';   // an empty box just changes sign
+  if (String(text).trim()) {
+    if (memo && memo.from === to && memo.to === from && memo.toText === text && memo.base === baseText) next = memo.fromText;   // back where it came from, untouched
+    else {
+      const x = jrcNum(text), base = isRisk ? jrcNum(JRC.money) : jrcNum(JRC.price[m]);
+      if (x && base) { const out = from === '%' ? jrcDiv(base * x, 100000000n) : jrcDiv(x * 100000000n, base); next = out > 0n ? jrcFmt(out) : ''; }
+    }
+    JRC.memo[memoKey] = { from, to, fromText: text, toText: next, base: baseText };
+  }
+  if (isRisk) { JRC.rtype = to; JRC.risk = next; } else { JRC[tk][m] = to; JRC[line][m] = next; }
+  jrcRepaint();
+}
+const jrcRiskType = t => jrcLineType('risk', t);
+function jrcFmt(millionths) { const w = millionths / JRC_S, f = String(millionths % JRC_S).padStart(6, '0').replace(/0+$/, ''); return String(w) + (f ? '.' + f : ''); }   // 100000 -> "0.1", 100000000 -> "100"
 function jrCalcClose() { document.getElementById('jr-calc')?.remove(); document.removeEventListener('keydown', jrcKey, true); }
 function jrcKey(e) { if (e.key === 'Escape') { e.stopPropagation(); jrCalcClose(); } }
 function jrCalcOpen() {
   jrCalcClose();
-  Object.assign(JRC, { mode: 'stock', money: '1000', rtype: '$', risk: '50', price: { stock: '', option: '' }, stop: { stock: '15', option: '100' } });   // always starts fresh; nothing is remembered
+  Object.assign(JRC, jrcFresh());   // always starts fresh; nothing is remembered
   const m = document.createElement('div'); m.className = 'jr-modal'; m.id = 'jr-calc';
   m.innerHTML = `<div class="jr-card" role="dialog" aria-label="Position-size calculator"><h3>Calculator <span class="jr-sp"></span><button type="button" class="jr-btn sm" onclick="jrCalcClose()" aria-label="Close">✕</button></h3><div id="jc-body">${jrcBody()}</div></div>`;
   m.addEventListener('click', e => { if (e.target === m) jrCalcClose(); });
@@ -21997,6 +22033,17 @@ function jrLiveFSet(key, val) {
   try { localStorage.setItem(jrLfKey(tab), JSON.stringify(f)); } catch (_) { /**/ }
   jrEodScan(null, null, true);
 }
+// STEP 283: is the volume feed (Nasdaq pre-market / after-hours volume) answering? Read at every Live scan; no answer or an older database = no banner.
+async function jrFeedLoad() {
+  const E = JR.eod; let next = null;
+  try { const supa = await getSupabaseAsync(); const { data, error } = await supa.rpc('vol_feed_state'); const r = !error && Array.isArray(data) ? data[0] : null; next = r && r.down ? { down: true, since: r.down_since } : null; } catch (_) { next = null; }
+  const changed = JSON.stringify(next) !== JSON.stringify(E.feed || null); E.feed = next; return changed;
+}
+function jrFeedBanner() {
+  const f = JR.eod && JR.eod.feed; if (!f || !f.down) return '';
+  const t = f.since ? ' since ' + new Date(f.since).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + ' ET' : '';
+  return `<div class="jr-feed-warn" role="alert" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px;padding:7px 10px;border:1px solid var(--amber);border-radius:6px;background:rgba(255,193,7,.08);color:var(--text);font-size:11.5px;line-height:1.4;"><span aria-hidden="true">⚠</span><span><b>Volume feed is not answering${t}.</b> Movers still show, marked <b>volume n/a</b>; the Shares and $ filters cannot judge them. Prices, alerts and alarms are not affected.</span></div>`;
+}
 function jrLiveFBar() {
   const tab = JR.eod.tab, f = jrLiveF(tab), F0 = jrLf0(tab), inp = (key, w, tip) => `<input type="number" step="any" min="0" value="${f[key]}" title="${tip}" style="width:${w}px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:4px;font-family:inherit;" onchange="jrLiveFSet('${key}',this.value)">`;
   const seg = (opts, cur, key) => `<div class="jr-seg">${opts.map(([v, l, t]) => `<button class="${String(cur) === String(v) ? 'on' : ''}" title="${t || ''}" onclick="jrLiveFSet('${key}','${v}')">${l}</button>`).join('')}</div>`;
@@ -22231,8 +22278,10 @@ async function jrEodRun(k, tab, pastDate) {
     : k === 'mlive' ? supa.rpc('jr_big_live_scan', { p_list: 'mag', p_n: 20 })
     : k === 'mclose' ? supa.rpc('jr_eod_scan', { p_kind: 'large', p_n: JR_MAG.length, p_syms: JR_MAG, ...when })
     : supa.rpc('jr_eod_scan', { p_kind: k, p_n: 20, ...when });
+  const feedP = k === 'live' ? jrFeedLoad() : null;   // the volume-feed warning is read alongside the scan; it never stops it
   const { data, error } = await q;
   if (error) throw error;
+  if (feedP) await feedP.catch(() => {});
   let rows = data || [];
   const rowD = (rows.find(r => r.d) || {}).d;
   if (k === 'mlive' || k === 'mclose') {   // MAG 7+ always lists all 14, ranked
@@ -22813,7 +22862,7 @@ function jrEodRowHtml(r, i, opt) {
   return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
     <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${opt.tiers ? tierChip(r.symbol) : ''}${wmMarks(r.symbol)}${_wlSymBtns(r.symbol)}</td><td>${px(r.close)}</td>
     <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
-    <td title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">${r.rv == null ? '—' : r.rv + '×'}${live && r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
+    <td title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">${r.rv == null ? '—' : r.rv + '×'}${live && r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}${live && r.vol_na ? `<div class="vol-na" style="font-size:9.5px;color:var(--amber);white-space:nowrap;" title="Today's volume could not be measured right now (not zero). The price and the % change are real. The Shares and $ filters cannot judge this stock.">volume n/a</div>` : ''}</td>
     <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
     <td style="white-space:normal;max-width:420px;">${r._flow ? '<span style="color:var(--text3);">Not in this scan — listed for its call flow (price and change: that day\'s close)</span>' : jrEodWhy(r, live)}</td><td><b>${r._flow ? '—' : Math.round(r.score)}</b></td>
     ${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
@@ -22995,6 +23044,7 @@ function jrEodRender() {
     ${tab === 'mag' ? `<div class="wm-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;"><span style="position:relative;display:inline-flex;align-items:center;">
         <input id="jr-eod-q" type="text" value="${jrEsc(qText)}" placeholder="🔍 Search ticker" title="Type to filter the list (Esc clears)" style="width:150px;padding-right:26px;text-transform:uppercase;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" oninput="WM.q.scan=this.value.trim().toUpperCase().replace(/^\\$/,'');jrEodRender()" onkeydown="if(event.key==='Escape'){event.stopPropagation();this.value='';WM.q.scan='';jrEodRender()}"/>
         ${qText ? `<button type="button" onclick="WM.q.scan='';jrEodRender()" title="Clear (Esc)" style="position:absolute;right:3px;top:50%;transform:translateY(-50%);background:rgba(255,80,80,0.15);border:1px solid var(--red);border-radius:3px;color:var(--red);cursor:pointer;font-size:12px;font-weight:700;line-height:1;padding:1px 6px;">✕</button>` : ''}</span>${wmChipsHtml('scan')}</div>` : ''}
+    ${live && tab === 'small' ? jrFeedBanner() : ''}
     <div class="eod-info"${infoHide}>${live && tab !== 'mag' ? jrLiveFBar() : ''}
     ${jrEodSpBox(tab)}</div>
     <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}
