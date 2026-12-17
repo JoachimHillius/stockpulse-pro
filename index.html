@@ -265,6 +265,17 @@ body .ac-strip .ac-txt{flex:1 1 150px;}
 .ac-phone input{width:16px;height:16px;}
 .ac-phhint{font-size:11px;color:var(--text2);}
 .ac-phmsg{font-size:11px;font-weight:700;color:var(--text);border-left:3px solid var(--amber);padding-left:6px;flex:1 1 100%;}   /* the reason a tick did not stick, on its own line */
+#ac-all-modal{position:fixed;inset:0;z-index:10040;display:none;align-items:flex-start;justify-content:center;background:rgba(0,0,0,.6);padding:4vh 10px;overflow:auto;}   /* under #ac-modal, so Edit opens on top of it */
+#ac-all-modal .ac-card{width:min(900px,100%);box-sizing:border-box;border-color:var(--amber);}
+#ac-all-modal .ac-item{flex-wrap:wrap;}
+#ac-all-modal .ac-txt{flex:1 1 150px;}
+#ac-all-modal .ac-last{display:block;font-size:10px;color:var(--text2);margin:-2px 0 4px 0;}
+#ac-all-modal .ac-pick{display:flex;align-items:flex-start;gap:6px;}
+#ac-all-modal .ac-pick>input{margin-top:9px;flex:0 0 auto;width:16px;height:16px;}
+#ac-all-modal .ac-pick>.ac-item{flex:1 1 auto;min-width:0;}
+#ac-all-modal .ac-secthd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 4px;}
+#ac-all-modal .ac-ask{border:1px solid #ff9d9d;border-radius:6px;padding:8px 10px;margin:6px 0;font-size:12px;line-height:1.4;}
+#ac-all-modal .ac-ask .ac-new{margin-right:6px;}
 body .ac-strip .ac-all{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:0 18px;}
 #ac-banners{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:100000;display:flex;flex-direction:column;gap:6px;width:min(94vw,560px);pointer-events:none;}
 .ac-banner{pointer-events:auto;cursor:pointer;background:#1d4ed8;color:#fff;border:2px solid #1e3a8a;border-radius:8px;padding:10px 14px;font-size:13px;font-weight:700;white-space:pre-line;box-shadow:0 6px 24px rgba(0,0,0,.5);}
@@ -10071,7 +10082,7 @@ async function acLoad() {
   if (error) { console.warn('[alarms] not loaded:', error.message); return; }
   AC.rules = data || []; AC.loaded = true;
   _armedCount = AC.rules.filter(r => r.active).length; _triggeredCount = 0;
-  _updateAlarmBadge(); _wlAlarmStrip(); acBellsPaint(); acModalList();
+  _updateAlarmBadge(); _wlAlarmStrip(); acBellsPaint(); acModalList(); acAllPaint();
 }
 function loadArmedAlarmCount() { return acLoad(); }   // the old name, used by the page
 const acRulesFor = sym => AC.rules.filter(r => r.type === 5 ? (!r.symbols || r.symbols.includes(sym)) && JR_MAG.includes(sym) : (r.symbols || []).includes(sym));
@@ -10386,6 +10397,60 @@ function acStripHtml() {   // the Alarms list: ONE function, used by the Watchli
     ${phHtml()}
     ${horns.length ? `<span class="ac-master"><span>MAG 7+ horn</span>${acSw('horn', hornOn, `acHorn(${!hornOn})`, hornOn ? 'On' : 'Off', 'Master switch: all MAG 7+ horn alarms')}</span>` : ''}</div>
     <div class="ac-all">${AC.rules.map(r => acRowHtml(r, true)).join('')}</div>`;
+}
+// ── 🔔 Alarms: ALL my alarms in one window (Scan window header and Journal header). Same data (AC.rules, filled by acLoad) and the same row (acRowHtml) as the lists on the
+// Watchlist pages, so a change made in one place is drawn in all of them. Active = on; Old = fired or switched off, newest fired first.
+const acLastFired = r => {
+  if (!r.last_fired_at) return 'never fired';
+  const d = new Date(r.last_fired_at), tz = { timeZone: 'America/New_York' };
+  return 'last fired ' + d.toLocaleDateString('en-US', { ...tz, month: 'numeric', day: 'numeric', year: 'numeric' }) + ' ' + d.toLocaleTimeString('en-US', { ...tz, hour: 'numeric', minute: '2-digit' }) + ' ET';
+};
+function acAllSplit() {
+  const active = AC.rules.filter(r => r.active).sort((a, b) => acRuleWho(a).localeCompare(acRuleWho(b)) || a.id - b.id);
+  const old = AC.rules.filter(r => !r.active).sort((a, b) => (Date.parse(b.last_fired_at) || 0) - (Date.parse(a.last_fired_at) || 0) || b.id - a.id);
+  return { active, old };
+}
+function acAllOpen() {
+  if (!acAdmin()) { showToast('Alarms', 'Alarms are for the owner account', 'info'); return; }
+  AC.allSel = new Set(); AC.allAsk = false;
+  let m = document.getElementById('ac-all-modal');
+  if (!m) {
+    m = document.createElement('div'); m.id = 'ac-all-modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'All alarms');
+    m.addEventListener('click', e => { if (e.target === m) acAllClose(); });
+    document.body.appendChild(m);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && m.style.display === 'flex' && document.getElementById('ac-modal')?.style.display !== 'flex') { e.stopPropagation(); acAllClose(); } }, true);
+  }
+  m.style.display = 'flex'; acAllPaint();
+  if (!AC.loaded) acLoad();
+}
+function acAllClose() { const m = document.getElementById('ac-all-modal'); if (m) m.style.display = 'none'; }
+function acAllPick(id, on) { if (on) AC.allSel.add(id); else AC.allSel.delete(id); AC.allAsk = false; acAllPaint(); }
+function acAllAsk(on) { AC.allAsk = on && AC.allSel.size > 0; acAllPaint(); }
+async function acAllDelete() {
+  const ids = [...AC.allSel]; if (!ids.length) return;
+  const supa = await getSupabaseAsync(); if (!supa) return;
+  const { error } = await supa.from('alarm_rules').delete().in('id', ids);   // row security: only my own alarms can match
+  if (error) { showToast('Alarms', 'Not removed: ' + error.message, 'error'); return; }
+  AC.allSel = new Set(); AC.allAsk = false;
+  if (AC.form && ids.includes(AC.form.id)) AC.form = { id: null, type: 1, v: {} };
+  await acLoad();
+}
+function acAllPaint() {
+  const m = document.getElementById('ac-all-modal'); if (!m || m.style.display !== 'flex') return;
+  const { active, old } = acAllSplit(), have = new Set(AC.rules.map(r => r.id));
+  for (const id of [...(AC.allSel || [])]) if (!have.has(id)) AC.allSel.delete(id);   // an alarm that is gone cannot stay ticked
+  const picked = old.filter(r => AC.allSel.has(r.id)), names = picked.map(r => acRuleWho(r) || '—');
+  const row = (r, pick) => `<div class="${pick ? 'ac-pick' : ''}" data-acall="${r.id}">${pick ? `<input type="checkbox" class="ac-pickcb" aria-label="Select this alarm" ${AC.allSel.has(r.id) ? 'checked' : ''} onchange="acAllPick(${r.id},this.checked)">` : ''}<div style="flex:1 1 auto;min-width:0;">${acRowHtml(r, true)}<span class="ac-last">${acEsc(acLastFired(r))}</span></div></div>`;
+  const ask = AC.allAsk && picked.length ? `<div class="ac-ask" role="alertdialog" aria-label="Delete the selected alarms">Delete ${picked.length} alarm${picked.length > 1 ? 's' : ''}? <b>${acEsc(names.join(', '))}</b><div style="margin-top:6px;"><button type="button" class="ac-new" id="ac-all-yes" onclick="acAllDelete()" style="border-color:#ff9d9d;color:#ff9d9d;">Delete</button><button type="button" class="ac-new" id="ac-all-no" onclick="acAllAsk(false)">Cancel</button></div></div>` : '';
+  m.innerHTML = `<div class="ac-card">
+    <div class="ac-head"><b>🔔 ALL ALARMS</b><button type="button" class="ac-x" onclick="acAllClose()" aria-label="Close" title="Close">✕</button></div>
+    ${!AC.loaded ? '<div class="ac-hint">Loading…</div>' : !AC.rules.length ? '<div class="ac-hint" id="ac-all-none">No alarms yet. Click the 🔔 next to a ticker to make one.</div>' : `
+    <div class="ac-secthd"><b class="ac-title" id="ac-all-active-hd">Active (${active.length})</b></div>
+    ${active.length ? active.map(r => row(r, false)).join('') : '<div class="ac-hint">No active alarms.</div>'}
+    <div class="ac-secthd"><b class="ac-title" id="ac-all-old-hd">Old (${old.length})</b><span class="ac-hint" style="margin:0;">fired or switched off, newest fired first</span>
+      <button type="button" class="ac-new" id="ac-all-del" ${picked.length ? '' : 'disabled'} onclick="acAllAsk(true)" style="${picked.length ? 'border-color:#ff9d9d;color:#ff9d9d;' : 'opacity:.5;cursor:default;'}">Delete selected${picked.length ? ' (' + picked.length + ')' : ''}</button></div>
+    ${ask}${old.length ? old.map(r => row(r, true)).join('') : '<div class="ac-hint">No old alarms.</div>'}`}
+  </div>`;
 }
 function _wlAlarmStrip() {   // paints every Alarms list that is on the page right now
   document.querySelectorAll('.ac-strip').forEach(el => { const h = acStripHtml(); el.style.display = h ? 'block' : 'none'; el.innerHTML = h; });
@@ -19970,7 +20035,7 @@ function jrRender() {
   if (JR.tab === 'today') { const cut = body.indexOf('<!--jr-cards-->'); if (cut >= 0) { rest = body.slice(cut); body = body.slice(0, cut); rest = rest.replace('<!--jr-cards-->', '<!--jr-cards-->' + lgHtml('jr')); } }
   else if (JR.tab === 'open' || JR.tab === 'audit') body = lgHtml('jr') + body;   // STEP 302: what the rule ticks / colours mean
   if (typeof _syncStickyOffset === 'function') _syncStickyOffset();
-  root.innerHTML = `<div class="${JR.tab === 'today' ? 'jr-sticky' : ''}"><div class="jr-hd"><h2>JOURNAL</h2>${tabs}<button class="jr-btn sm" id="jr-deleted-btn" onclick="jrDeletedOpen()" title="Trades and plans you deleted in the last 30 days — restore them here">↩ Recently deleted</button><button type="button" class="jr-btn jr-calcbtn" id="jr-calc-btn" onclick="jrCalcOpen()" title="Position-size calculator: how many shares or contracts fit your money and your risk" aria-label="Calculator"><span class="jr-calcico" aria-hidden="true">🧮</span>Calculator</button>${JR.tab === 'plan' ? `<span class="jr-sp"></span>
+  root.innerHTML = `<div class="${JR.tab === 'today' ? 'jr-sticky' : ''}"><div class="jr-hd"><h2>JOURNAL</h2>${tabs}<button class="jr-btn sm" id="jr-deleted-btn" onclick="jrDeletedOpen()" title="Trades and plans you deleted in the last 30 days — restore them here">↩ Recently deleted</button><button type="button" class="jr-btn jr-calcbtn" id="jr-calc-btn" onclick="jrCalcOpen()" title="Position-size calculator: how many shares or contracts fit your money and your risk" aria-label="Calculator"><span class="jr-calcico" aria-hidden="true">🧮</span>Calculator</button><button type="button" class="jr-btn jr-calcbtn" id="jr-alarms-btn" onclick="acAllOpen()" title="All your alarms, also for tickers that are not on a list" aria-label="Alarms"><span class="jr-calcico" aria-hidden="true">🔔</span>Alarms</button>${JR.tab === 'plan' ? `<span class="jr-sp"></span>
     <input type="date" value="${JR.d}" onchange="JR.d=this.value||JR.d;jrRender()" style="background:var(--bg3);border:1px solid var(--border2);border-radius:5px;color:var(--text);padding:4px 7px;font-family:inherit;">
     <button class="jr-btn g" onclick="jrPlanAddMenu('penny',this)" title="Plan a stock trade: pick one from today's watch list or type a ticker">+ Stock plan ▾</button><button class="jr-btn" style="border-color:var(--orange);color:var(--orange);" onclick="jrPlanAddMenu('option',this)" title="Plan an options trade on a large cap from today's watch list">+ Options plan ▾</button>
     <button class="jr-btn" onclick="jrPlanAll(true)" title="Open every plan: add-on line, rules, notes">▸ Expand all</button><button class="jr-btn" onclick="jrPlanAll(false)" title="Fold every plan to its first line">▾ Collapse all</button>
@@ -23023,7 +23088,7 @@ function jrEodRender() {
   const infoBtn = infoFold ? `<button type="button" class="fbtn eod-infobtn" aria-expanded="${infoOpen}" onclick="jrInfoToggle()" style="align-self:flex-start;margin:0 0 8px;">${infoOpen ? '▴ Hide info & filters' : '▾ Show info & filters' + jrInfoActive(tab, live)}</button>` : '';
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;width:100%;height:100%;box-sizing:border-box;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.55);display:flex;flex-direction:column;padding:16px 18px;">
     <div class="eod-tabs" data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${JR_EOD_TABS.map(([t, l]) => [t, l, { small: E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20', large: E.mode.large === 'live' ? '$10+ and $100M+' : '$10+', mag: JR_MAG.length + ' stocks', etf: '2x / 3x · bull / bear' }[t]]).map(([t, l, sub]) =>
-      `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm ex-open-btn" onclick="exPopupOpen()" title="Your saved chart examples (add, view, delete)">📊 Charts</button><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
+      `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm ac-all-btn" onclick="acAllOpen()" title="All your alarms, also for tickers that are not in the scan or on a list">🔔 Alarms</button><button type="button" class="jr-btn sm ex-open-btn" onclick="exPopupOpen()" title="Your saved chart examples (add, view, delete)">📊 Charts</button><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
     <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + (D.d && D.d !== jrToday() ? ' · ' + jrShowMD(D.d) : '') : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(live ? D.d || jrToday() : D.d || rows.find(r => r.d)?.d ? jrDayAfter(D.d || rows.find(r => r.d).d) : next)}
       <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') + (live && !D.none ? ` · <span id="jr-eod-upd" title="Refreshes by itself every 60 seconds while this window is open">updated ${jrEodClock(D.at)}</span>` : '') : ''}</span></h3>
     ${D.rebuilt ? `<div id="jr-eod-rebuilt" style="font-size:11px;color:var(--amber);margin-bottom:4px;">Rebuilt from price history — after-hours, float rotation and phase line not available.</div>` : ''}
