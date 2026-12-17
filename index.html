@@ -265,6 +265,22 @@ body .ac-strip .ac-txt{flex:1 1 150px;}
 .ac-phone input{width:16px;height:16px;}
 .ac-phhint{font-size:11px;color:var(--text2);}
 .ac-phmsg{font-size:11px;font-weight:700;color:var(--text);border-left:3px solid var(--amber);padding-left:6px;flex:1 1 100%;}   /* the reason a tick did not stick, on its own line */
+/* scan indicators: three outside readings typed by hand (Supernova / PSD / SSE) */
+.ind-c{text-align:center;white-space:nowrap;}
+.ind-b{display:inline-block;min-width:34px;padding:1px 7px;border-radius:10px;border:1px solid var(--border2);background:var(--bg3);color:var(--text);font:inherit;font-size:11px;font-weight:700;cursor:pointer;line-height:1.5;}
+.ind-b small{font-size:8.5px;font-weight:400;opacity:.8;margin-left:2px;}
+.ind-b.ind-none{color:var(--text3);font-weight:400;}
+.ind-b.ind-old{opacity:.42;}
+.ind-b[data-col="purple"]{background:rgba(168,85,247,.22);border-color:#a855f7;color:#d8b4fe;}
+.ind-b[data-col="green"]{background:rgba(34,197,94,.2);border-color:#22c55e;color:#86efac;}
+.ind-b[data-col="yellow"]{background:rgba(250,204,21,.2);border-color:#facc15;color:#fde68a;}
+.ind-line{display:none;}
+.ind-read{font-size:10.5px;color:var(--text2);margin:0 0 6px;}
+@media(max-width:599px){#jr-eod .ind-c,.jr-plan .ind-c{display:none;}#jr-eod .ind-line,.jr-plan .ind-line{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px;}}   /* phone: the three badges sit on a second line under the ticker */
+#ind-edit{position:fixed;inset:0;z-index:10060;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);padding:10px;}
+#ind-edit .ind-card{background:var(--bg2);border:1px solid var(--border2);border-radius:10px;padding:14px 16px;width:min(320px,94vw);font-size:12px;box-sizing:border-box;}
+#ind-edit label{display:flex;flex-direction:column;gap:3px;margin:8px 0;font-size:10.5px;color:var(--text2);}
+#ind-edit input,#ind-edit select{background:var(--bg3);border:1px solid var(--border2);color:var(--text);border-radius:4px;padding:6px 8px;font:inherit;font-size:13px;}
 #ac-all-modal{position:fixed;inset:0;z-index:10040;display:none;align-items:flex-start;justify-content:center;background:rgba(0,0,0,.6);padding:4vh 10px;overflow:auto;}   /* under #ac-modal, so Edit opens on top of it */
 #ac-all-modal .ac-card{width:min(900px,100%);box-sizing:border-box;border-color:var(--amber);}
 #ac-all-modal .ac-item{flex-wrap:wrap;}
@@ -21955,20 +21971,22 @@ function jrWatchHtml() {
   const dOf = k => { const ds = rows.map(w => (JR.h5[w.symbol] || []).find(x => x.n === k + 1)?.d).filter(Boolean).sort(); return ds.length ? ds[ds.length - 1] : null; };
   const pc = v => v == null ? '<span style="color:var(--text3);">—</span>' : `<b class="${v > 0 ? 'jr-pos' : v < 0 ? 'jr-neg' : ''}">${v > 0 ? '+' : ''}${v.toFixed(1)}%</b>`;
   const px = v => v == null ? '—' : '$' + (v < 1 ? v.toFixed(4) : v.toFixed(2));
+  const indOn = jrIndOn();   // Supernova / PSD / SSE: the penny list, my admin account only
+  if (indOn && !JR_IND.ok && !JR_IND.busy) { JR_IND.busy = true; jrIndLoad().then(ch => { JR_IND.busy = false; if (ch && JR.tab === 'watch') jrRender(); }); }
   const sec = (kind, title, color) => {
-    const list = rows.filter(w => w.kind === kind), cap = JR_WCAP[kind], full = list.length >= cap;
+    const list = rows.filter(w => w.kind === kind), cap = JR_WCAP[kind], full = list.length >= cap, ind = indOn && kind === 'penny';
     const body = list.map((w, i) => { const x = q[w.symbol] || {};
       return `<tr><td>${i + 1}</td>
-        <td><a href="#" onclick="jcOpenFull('${jrEsc(w.symbol)}');return false;" title="Open the full chart" style="color:var(--text);font-weight:700;text-decoration:none;font-size:13px;">${jrEsc(w.symbol)}</a>${_wlSymBtns(w.symbol)}</td>
+        <td><a href="#" onclick="jcOpenFull('${jrEsc(w.symbol)}');return false;" title="Open the full chart" style="color:var(--text);font-weight:700;text-decoration:none;font-size:13px;">${jrEsc(w.symbol)}</a>${_wlSymBtns(w.symbol)}${ind ? jrIndLine(w.symbol) : ''}</td>
         <td>${px(x.close)}</td><td class="${x.chg > 0 ? 'jr-pos' : x.chg < 0 ? 'jr-neg' : ''}">${x.chg == null ? '—' : (x.chg > 0 ? '+' : '') + x.chg.toFixed(2) + '%'}</td>
-        <td>${x.vol == null ? '—' : _spFmtVol(x.vol)}</td>
+        <td>${x.vol == null ? '—' : _spFmtVol(x.vol)}</td>${ind ? jrIndCells(w.symbol) : ''}
         ${[1, 2, 3, 4].map(k => { const h = (JR.h5[w.symbol] || []).find(y => y.n === k + 1); return `<td style="text-align:right;white-space:nowrap;line-height:1.25;">${pc(h ? h.chg : null)}<div style="font-size:10px;color:var(--text3);">${h && h.vol != null ? _spFmtVol(h.vol) : ''}</div></td>`; }).join('')}
         <td style="width:24%;">${w.note || JR.wopen === w.id ? `<span style="font-size:10.5px;color:var(--text3);">📝 note below ↓</span>`
           : `<input placeholder="+ why I'm watching it" onfocus="jrWatchOpenNote(${w.id})" style="width:100%;">`}</td>
         <td style="white-space:nowrap;"><button class="jr-btn sm" onclick="jcOpenFull('${jrEsc(w.symbol)}')" title="Full chart with your drawings">📈 Chart</button>
           <button class="jr-btn sm g" onclick="jrWatchToPlan(${w.id})" title="Make a ${kind === 'penny' ? 'penny' : 'options'} plan for this ticker on the Plan tab">→ Plan</button>
           <button class="jr-btn del sm" onclick="jrWatchDel(${w.id})" title="Take it off today's list">✕</button></td></tr>
-        ${w.note || JR.wopen === w.id ? `<tr><td></td><td colspan="10" style="padding:0 0 8px;white-space:normal;"><div class="jr-micw">
+        ${w.note || JR.wopen === w.id ? `<tr><td></td><td colspan="${10 + (ind ? 3 : 0)}" style="padding:0 0 8px;white-space:normal;"><div class="jr-micw">
           <textarea id="jr-wn-${w.id}" rows="2" placeholder="Why ${jrEsc(w.symbol)} is on the list — setup, levels, news, what you're waiting for…" onchange="jrWatchNote(${w.id},this.value)" onblur="jrWatchNoteBlur(${w.id},this)"
             style="width:100%;resize:vertical;min-height:40px;line-height:1.45;">${jrEsc(w.note || '')}</textarea>${jrMicBtn()}</div></td></tr>` : ''}`; }).join('');
     return `<div class="jr-card" style="margin-top:12px;"><h3 style="color:${color};">${title} <span style="color:var(--text2);font-weight:400;text-transform:none;letter-spacing:0;">${list.length} / ${cap}</span>
@@ -21978,7 +21996,7 @@ function jrWatchHtml() {
             oninput="jrWatchSearch('${kind}',this.value)" onkeydown="jrWatchKey(event,'${kind}')" onblur="setTimeout(()=>{const d=document.getElementById('jr-wdd-${kind}');if(d)d.style.display='none'},200)">
           <div id="jr-wdd-${kind}" class="jr-dd" style="display:none;position:absolute;top:100%;left:0;z-index:50;min-width:240px;"></div></span>
         <button class="jr-btn sm" onclick="jrWatchPick('${kind}')" ${full ? 'disabled' : ''} title="Pick from your Watchlist page — biggest movers and volume on top">+ Add from Watchlist</button></h3>
-      ${list.length ? `<table class="jr-tbl jr-plan" style="width:100%;"><tr><th>#</th><th>Ticker</th><th>Last close</th><th>Change</th><th>Volume</th>${[1, 2, 3, 4].map(k => { const d = dOf(k); return `<th style="text-align:right;" title="Change and volume ${k} trading day${k > 1 ? 's' : ''} before the last close">${k}d ago${d ? `<div style="font-weight:400;color:var(--text3);letter-spacing:0;">${jrShowMD(d)}</div>` : ''}</th>`; }).join('')}<th>Note</th><th></th></tr>${body}</table>`
+      ${list.length ? `${ind ? jrIndNote(list.map(w => w.symbol)) + lgHtml('watch-penny') : ''}<table class="jr-tbl jr-plan" style="width:100%;"><tr><th>#</th><th>Ticker</th><th>Last close</th><th>Change</th><th>Volume</th>${ind ? jrIndTh : ''}${[1, 2, 3, 4].map(k => { const d = dOf(k); return `<th style="text-align:right;" title="Change and volume ${k} trading day${k > 1 ? 's' : ''} before the last close">${k}d ago${d ? `<div style="font-weight:400;color:var(--text3);letter-spacing:0;">${jrShowMD(d)}</div>` : ''}</th>`; }).join('')}<th>Note</th><th></th></tr>${body}</table>`
         : `<div style="color:var(--text3);padding:8px 0;">Nothing on the ${kind === 'penny' ? 'penny' : 'large-cap'} list for this day yet — type a ticker or use <b>+ Add from Watchlist</b>.</div>`}</div>`;
   };
   return `<div style="color:var(--text2);font-size:11px;margin-bottom:4px;">Your short list for the day — up to <b>20 large caps</b> and <b>20 penny stocks</b>. It starts empty every day (or <b>Copy previous day</b>); lists older than 30 days are deleted automatically. Price, change and volume = the latest daily close; <b>1d–4d ago</b> = the change (green up / red down) and volume of each of the 4 trading days before it. <b>→ Plan</b> puts the ticker on the Plan tab; 📈 opens the chart.</div>
@@ -22179,7 +22197,7 @@ async function popStart() {   // called once the user is signed in; builds the s
 const JR_EOD_MINW = 420, JR_EOD_MINH = 280;
 const jrEodMinOn = () => !POP.is && !!jrEodS().min;   // the pop-out is never the shrunk bar
 const jrEodS = () => JR.eodWin || (JR.eodWin = (() => { try { return { ...JSON.parse(localStorage.getItem('jr_eod_win') || '{}'), min: sessionStorage.getItem('jr_eod_min') === '1' }; } catch (_) { return {}; } })());
-function jrEodSave() { const S = jrEodS(); try { localStorage.setItem('jr_eod_win', JSON.stringify({ x: S.x, y: S.y, w: S.w, h: S.h, tab: S.tab })); sessionStorage.setItem('jr_eod_min', S.min ? '1' : '0'); } catch (_) {} }
+function jrEodSave() { const S = jrEodS(); try { localStorage.setItem('jr_eod_win', JSON.stringify({ x: S.x, y: S.y, w: S.w, wv: S.wv, h: S.h, tab: S.tab })); sessionStorage.setItem('jr_eod_min', S.min ? '1' : '0'); } catch (_) {} }
 const jrEodPhone = () => window.matchMedia('(max-width: 599px)').matches;
 function jrEodTop() { const h = document.querySelector('.header'); return Math.max(0, h ? Math.round(h.getBoundingClientRect().bottom) : 0); }   // never over the top menu
 function jrEodPlace() {
@@ -22189,7 +22207,7 @@ function jrEodPlace() {
   if (S.min) {   // the small bar in the bottom-right corner (phone: along the bottom)
     st.top = st.height = 'auto'; st.bottom = '10px'; if (jrEodPhone()) { st.left = '8px'; st.right = '8px'; st.width = 'auto'; } else { st.left = 'auto'; st.right = '12px'; st.width = 'auto'; } return; }
   if (jrEodPhone()) { st.left = '0'; st.right = '0'; st.width = 'auto'; st.top = top0 + 'px'; st.bottom = '0'; st.height = 'auto'; return; }
-  const w = cl(S.w || Math.min(1120, Math.round(W * 0.96)), Math.min(JR_EOD_MINW, W), W), h = cl(S.h || Math.round((Hh - top0) * 0.88), Math.min(JR_EOD_MINH, Hh - top0), Hh - top0);
+  const w = cl((S.w && S.wv === 2 ? S.w : 0) || Math.min(1360, Math.round(W * 0.98)), Math.min(JR_EOD_MINW, W), W), h = cl(S.h || Math.round((Hh - top0) * 0.88), Math.min(JR_EOD_MINH, Hh - top0), Hh - top0);
   const x = cl(S.x == null ? Math.round((W - w) / 2) : S.x, 0, W - w), y = cl(S.y == null ? top0 + Math.round((Hh - top0 - h) / 2) : S.y, top0, Hh - h);
   st.left = x + 'px'; st.top = y + 'px'; st.width = w + 'px'; st.height = h + 'px'; st.right = 'auto'; st.bottom = 'auto';
 }
@@ -22206,8 +22224,8 @@ function jrEodWire(m) {
     e.preventDefault();
     const r = m.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, top0 = jrEodTop(), cl = (v, a, b) => Math.max(a, Math.min(b, v));
     const move = ev => {
-      if (rs) { S.w = cl(r.width + ev.clientX - sx, Math.min(JR_EOD_MINW, innerWidth - r.left), innerWidth - r.left); S.h = cl(r.height + ev.clientY - sy, Math.min(JR_EOD_MINH, innerHeight - r.top), innerHeight - r.top); S.x = r.left; S.y = r.top; }
-      else { S.w = r.width; S.h = r.height; S.x = cl(r.left + ev.clientX - sx, 0, innerWidth - r.width); S.y = cl(r.top + ev.clientY - sy, top0, innerHeight - r.height); }
+      if (rs) { S.wv = 2; S.w = cl(r.width + ev.clientX - sx, Math.min(JR_EOD_MINW, innerWidth - r.left), innerWidth - r.left); S.h = cl(r.height + ev.clientY - sy, Math.min(JR_EOD_MINH, innerHeight - r.top), innerHeight - r.top); S.x = r.left; S.y = r.top; }
+      else { S.wv = 2; S.w = r.width; S.h = r.height; S.x = cl(r.left + ev.clientX - sx, 0, innerWidth - r.width); S.y = cl(r.top + ev.clientY - sy, top0, innerHeight - r.height); }
       jrEodPlace();
     };
     const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); jrEodSave(); };
@@ -22343,10 +22361,12 @@ async function jrEodRun(k, tab, pastDate) {
     : k === 'mlive' ? supa.rpc('jr_big_live_scan', { p_list: 'mag', p_n: 20 })
     : k === 'mclose' ? supa.rpc('jr_eod_scan', { p_kind: 'large', p_n: JR_MAG.length, p_syms: JR_MAG, ...when })
     : supa.rpc('jr_eod_scan', { p_kind: k, p_n: 20, ...when });
+  const indP = jrIndOn() ? jrIndLoad() : null;   // the typed indicators are read alongside the scan; they never stop it
   const feedP = k === 'live' ? jrFeedLoad() : null;   // the volume-feed warning is read alongside the scan; it never stops it
   const { data, error } = await q;
   if (error) throw error;
   if (feedP) await feedP.catch(() => {});
+  if (indP) await indP.catch(() => {});
   let rows = data || [];
   const rowD = (rows.find(r => r.d) || {}).d;
   if (k === 'mlive' || k === 'mclose') {   // MAG 7+ always lists all 14, ranked
@@ -22888,6 +22908,71 @@ async function tierLoad(rows) {
   TIERS.busy = false;
 }
 const tierChip = sym => { const t = TIERS.map.get(sym); return t && t.tier === 'both' ? ` <span class="jr-both" title="${jrEsc('In both lists: ' + t.why)}">BOTH</span>` : ''; };
+// ── Scan indicators: Supernova grade, PSD and SSE are read from other sites BY HAND (by me or my assistant) and typed in. Nothing is fetched from those sites.
+// One row per user, ticker and New York day in public.scan_indicators (row level security: only my own rows). They are shown, never used: no Score, sort, alert or alarm reads them.
+const JR_IND = { rows: {}, ok: false };
+const JR_IND_KEYS = { supernova: 'Supernova grade', psd: 'Power Surge Detector', sse: 'Squeeze Score Engine' };
+const jrIndOn = () => typeof acAdmin === 'function' && acAdmin();
+const jrIndNy = t => new Date(t).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+async function jrIndLoad() {   // today's rows only; true when something changed
+  if (!jrIndOn()) return false;
+  try {
+    const supa = await getSupabaseAsync(); if (!supa) return false;
+    const { data, error } = await supa.from('scan_indicators').select('*').eq('d', jrToday());
+    if (error) { JR_IND.ok = false; return false; }   // the table is not there yet: no columns of values, dashes only
+    const next = {}; for (const r of data || []) if (r.d === jrToday()) next[r.symbol] = r;   // yesterday's values are never shown
+    const changed = JSON.stringify(next) !== JSON.stringify(JR_IND.rows) || !JR_IND.ok; JR_IND.rows = next; JR_IND.ok = true; return changed;
+  } catch (_) { return false; }
+}
+function jrIndRow(sym) { const r = JR_IND.rows[sym]; return r && r.d === jrToday() ? r : null; }
+function jrIndBadge(sym, key) {
+  const r = jrIndRow(sym), name = JR_IND_KEYS[key], v = r ? r[key] : null, click = `jrIndEdit('${sym}','${key}')`;
+  if (v == null || v === '') return `<button type="button" class="ind-b ind-none" onclick="${click}" title="${name}: no value for today. Click to type one.">—</button>`;
+  const at = r[key + '_at'], col = r[key + '_color'], old = at && Date.now() - Date.parse(at) > 15 * 60e3, kind = key === 'sse' ? r.sse_kind : '';
+  const txt = key === 'supernova' ? jrEsc(v) : jrEsc(String(+v)) + (kind ? `<small>${kind === 'rotation' ? 'rot' : 'score'}</small>` : '');
+  return `<button type="button" class="ind-b${old ? ' ind-old' : ''}" data-col="${['purple', 'green', 'yellow'].includes(col) ? col : 'none'}" onclick="${click}" title="${name}${kind ? ' (' + kind + ')' : ''}${at ? ' · read at ' + jrIndNy(at) : ''}${old ? ' · older than 15 minutes' : ''}. Click to change or clear.">${txt}</button>`;
+}
+const jrIndCells = sym => ['supernova', 'psd', 'sse'].map(k => `<td class="ind-c" data-ind="${k}">${jrIndBadge(sym, k)}</td>`).join('');
+const jrIndLine = sym => `<div class="ind-line">${['supernova', 'psd', 'sse'].map(k => `<span data-ind="${k}">${k === 'supernova' ? '🚀 ' : k === 'psd' ? 'PSD ' : 'SSE '}${jrIndBadge(sym, k)}</span>`).join('')}</div>`;
+const jrIndTh = '<th class="ind-c" title="Supernova grade A–D (typed by hand)">Super<br>nova<br>🚀</th><th class="ind-c" title="Power Surge Detector (typed by hand)">PSD</th><th class="ind-c" title="Squeeze Score Engine (typed by hand)">SSE</th>';
+function jrIndNote(syms) {   // above the table: the OLDEST read time of everything shown
+  let oldest = 0; for (const s of syms) { const r = jrIndRow(s); if (!r) continue; for (const k of Object.keys(JR_IND_KEYS)) { const t = Date.parse(r[k + '_at']); if (r[k] != null && t && (!oldest || t < oldest)) oldest = t; } }
+  return oldest ? `<div class="ind-read" id="ind-read">Indicators read at ${jrIndNy(oldest)}${Date.now() - oldest > 15 * 60e3 ? ' (older than 15 minutes, shown dimmed)' : ''}</div>` : '';
+}
+function jrIndEdit(sym, key) {
+  if (!jrIndOn()) return;
+  const r = jrIndRow(sym) || {}, v = r[key] ?? '', col = r[key + '_color'] || 'none';
+  document.getElementById('ind-edit')?.remove();
+  const m = document.createElement('div'); m.id = 'ind-edit'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', JR_IND_KEYS[key]);
+  m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+  m.innerHTML = `<div class="ind-card"><b>${jrEsc(sym)} · ${JR_IND_KEYS[key]}</b>
+    <label>${key === 'supernova' ? 'Grade (A, B, C or D)' : 'Value'}<input id="ind-v" type="text" inputmode="${key === 'supernova' ? 'text' : 'decimal'}" maxlength="8" value="${jrEsc(v)}" autocomplete="off"></label>
+    ${key === 'sse' ? `<label>Kind<select id="ind-kind"><option value="rotation"${r.sse_kind !== 'score' ? ' selected' : ''}>Rotation</option><option value="score"${r.sse_kind === 'score' ? ' selected' : ''}>Score</option></select></label>` : ''}
+    <label>Colour<select id="ind-col">${['none', 'purple', 'green', 'yellow'].map(c => `<option value="${c}"${c === col ? ' selected' : ''}>${c[0].toUpperCase() + c.slice(1)}</option>`).join('')}</select></label>
+    <div id="ind-err" style="color:var(--red);min-height:14px;font-size:11px;"></div>
+    <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:6px;"><button type="button" class="jr-btn sm" id="ind-clear" onclick="jrIndSave('${sym}','${key}',true)">Clear</button><button type="button" class="jr-btn sm" id="ind-cancel" onclick="document.getElementById('ind-edit').remove()">Cancel</button><button type="button" class="jr-btn g sm" id="ind-save" onclick="jrIndSave('${sym}','${key}',false)">Save</button></div></div>`;
+  document.body.appendChild(m); document.getElementById('ind-v')?.focus();
+}
+async function jrIndSave(sym, key, clear) {
+  const err = t => { const e = document.getElementById('ind-err'); if (e) e.textContent = t; };
+  const raw = (document.getElementById('ind-v')?.value || '').trim(), col = document.getElementById('ind-col')?.value || 'none';
+  const row = { symbol: sym, d: jrToday() };
+  if (clear || !raw) { row[key] = null; row[key + '_color'] = null; row[key + '_at'] = null; if (key === 'sse') row.sse_kind = null; }
+  else {
+    if (key === 'supernova') { const g = raw.toUpperCase(); if (!/^[ABCD]$/.test(g)) return err('Type A, B, C or D.'); row[key] = g; }
+    else { const n = Number(raw.replace(/,/g, '')); if (!Number.isFinite(n) || Math.abs(n) > 1e9) return err('Type a number.'); row[key] = n; }
+    if (key === 'sse') row.sse_kind = document.getElementById('ind-kind')?.value === 'score' ? 'score' : 'rotation';
+    row[key + '_color'] = col === 'none' ? 'none' : col; row[key + '_at'] = new Date().toISOString();
+  }
+  try {
+    const supa = await getSupabaseAsync(); if (!supa) return err('Not signed in.');
+    const { error } = await supa.from('scan_indicators').upsert(row, { onConflict: 'user_id,symbol,d' });
+    if (error) return err('Not saved: ' + error.message);
+  } catch (e) { return err('Not saved: ' + (e.message || e)); }
+  document.getElementById('ind-edit')?.remove();
+  await jrIndLoad(); jrIndRepaint();
+}
+function jrIndRepaint() { if (document.getElementById('jr-eod') && JR.eod) jrEodRender(); if (JR.tab === 'watch' && document.getElementById('page-journal')?.classList.contains('active')) jrRender(); }
 function jrEodRowHtml(r, i, opt) {
   const E = JR.eod, next = jrNextTD(), live = opt.live, px = v => v == null ? '—' : '$' + (v < 1 ? (+v).toFixed(4) : (+v).toFixed(2));
   const lk = opt.one ? (r.close >= 10 ? 'large' : 'penny') : jrEodLk();
@@ -22897,7 +22982,7 @@ function jrEodRowHtml(r, i, opt) {
   const pick = opt.one
     ? `<button class="jr-btn g sm" ${onList || room <= 0 ? 'disabled' : ''} onclick="jrWatchAdd('${lk}',['${r.symbol}'],false,'${next}').then(ok=>ok&&jrEodRender())" title="${onList ? 'Already on the list for ' + jrShowMD(next) : room <= 0 ? 'The ' + lk + ' list is full' : 'Add to the ' + lk + ' list for ' + jrShowMD(next)}">${onList ? '✓ on list' : '+ Add'}</button>`
     : `<input type="checkbox" ${on || onList ? 'checked' : ''} ${dis ? 'disabled' : ''} title="${onList ? 'Already on the list for ' + jrShowMD(next) : dis ? 'The list is full' : 'Add to the list for ' + jrShowMD(next)}" onchange="jrEodTog('${r.symbol}')">`;
-  if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${_wlSymBtns(r.symbol)}</td><td colspan="${opt.mag ? 7 : 6}" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}
+  if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${_wlSymBtns(r.symbol)}</td><td colspan="${(opt.mag ? 7 : 6) + (opt.ind ? 3 : 0)}" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}
     <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart">📈 Chart</button></td></tr>`;
   if (opt.etf) {   // STEP 270: leveraged / inverse ETF — leverage chip, and the underlying with its own % change today. No list checkbox: ETFs never go on the stock lists
     const lev = r.leverage == null ? null : Math.abs(Number(r.leverage)), bear = r.direction === 'bear', bull = r.direction === 'bull';
@@ -22925,11 +23010,11 @@ function jrEodRowHtml(r, i, opt) {
     ${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
   }
   return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
-    <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${opt.tiers ? tierChip(r.symbol) : ''}${wmMarks(r.symbol)}${_wlSymBtns(r.symbol)}</td><td>${px(r.close)}</td>
+    <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${opt.tiers ? tierChip(r.symbol) : ''}${wmMarks(r.symbol)}${_wlSymBtns(r.symbol)}${opt.ind ? jrIndLine(r.symbol) : ''}</td><td>${px(r.close)}</td>
     <td class="${r.chg > 0 ? 'jr-pos' : r.chg < 0 ? 'jr-neg' : ''}"><b>${r.chg == null ? '—' : (r.chg > 0 ? '+' : '') + r.chg + '%'}</b></td>
     <td title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">${r.rv == null ? '—' : r.rv + '×'}${live && r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}${live && r.vol_na ? `<div class="vol-na" style="font-size:9.5px;color:var(--amber);white-space:nowrap;" title="Today's volume could not be measured right now (not zero). The price and the % change are real. The Shares and $ filters cannot judge this stock.">volume n/a</div>` : ''}</td>
     <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
-    <td style="white-space:normal;max-width:420px;">${r._flow ? '<span style="color:var(--text3);">Not in this scan — listed for its call flow (price and change: that day\'s close)</span>' : jrEodWhy(r, live)}</td><td><b>${r._flow ? '—' : Math.round(r.score)}</b></td>
+    <td style="white-space:normal;max-width:420px;">${r._flow ? '<span style="color:var(--text3);">Not in this scan — listed for its call flow (price and change: that day\'s close)</span>' : jrEodWhy(r, live)}</td><td><b>${r._flow ? '—' : Math.round(r.score)}</b></td>${opt.ind ? jrIndCells(r.symbol) : ''}
     ${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
 }
 const jrEodWhen = ms => new Date(ms).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(',', '') + ' ET';
@@ -23046,7 +23131,8 @@ function jrEodRender() {
   const head = `<tr><th></th><th>#</th><th>Ticker</th><th>${live ? 'Price' : 'Close'}</th><th>Change</th><th title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">Rel. vol</th><th>$ traded</th><th>Why</th><th title="Higher = more signals lined up">Score</th><th></th></tr>`;
   const etfHead = `<tr><th></th><th>#</th><th>Ticker</th><th>${live ? 'Price' : 'Close'}</th><th>Change</th><th title="The stock or index the fund follows, and its own change today">Underlying</th><th title="${live ? 'Volume today so far (incl. pre-market) ÷ the 20-day average at this time of day' : 'That day\'s volume ÷ the 20-day average'}">Rel. vol</th><th>$ traded</th><th>Why</th><th title="Higher = more signals lined up">Score</th><th></th></tr>`;
   const baseHead = tab !== 'mag' ? head : mag ? headMag : head.replace('<th></th></tr>', '<th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>');
-  const mainHead = tab === 'etf' ? etfHead : tab === 'small' ? baseHead : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
+  const indOn = tab === 'small' && jrIndOn();   // Supernova / PSD / SSE columns: the Small stocks scan, my admin account only
+  const mainHead = tab === 'etf' ? etfHead : tab === 'small' ? (indOn ? baseHead.replace('>Score</th>', '>Score</th>' + jrIndTh) : baseHead) : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
   if (tab === 'mag') { mtLoad(); mrLoad(); }
   if (live && tab !== 'mag' && tab !== 'etf') jrEodSpPxEnsure(false);
   if (tab !== 'mag' && tab !== 'etf' && _spRows === null && !_spLoading) jrEodSpLoad();   // the box reads the Single Pattern data; load it once if nothing has yet
@@ -23112,9 +23198,9 @@ function jrEodRender() {
     ${live && tab === 'small' ? jrFeedBanner() : ''}
     <div class="eod-info"${infoHide}>${live && tab !== 'mag' ? jrLiveFBar() : ''}
     ${jrEodSpBox(tab)}</div>
-    <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}
-      ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { live, mag, best: tab === 'mag', flow: flags, tiers: live && tab !== 'mag' && tab !== 'etf', etf: tab === 'etf' })).join('')
-        : `<tr><td colspan="${tab === 'mag' ? 12 : tab === 'large' ? 11 : 10}" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live && tab === 'etf' ? 'No ETFs match these filters right now — try a smaller % or a lower $ traded.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
+    <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}${indOn ? jrIndNote(list.map(r => r.symbol)) : ''}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}
+      ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { ind: indOn, live, mag, best: tab === 'mag', flow: flags, tiers: live && tab !== 'mag' && tab !== 'etf', etf: tab === 'etf' })).join('')
+        : `<tr><td colspan="${tab === 'mag' ? 12 : tab === 'large' ? 11 : 10 + (indOn ? 3 : 0)}" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live && tab === 'etf' ? 'No ETFs match these filters right now — try a smaller % or a lower $ traded.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
       <button class="jr-btn" onclick="jrEodClose()">Close</button>
       <button class="jr-btn g" ${E.sel.size ? '' : 'disabled'} onclick="jrEodAdd()">Add ${E.sel.size || ''} to the ${lk} list for ${jrShowMD(next)}</button></div></div>${jrEodPhone() ? '' : '<div class="eod-rs" title="Drag to resize" style="position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 55%,var(--green) 55%,var(--green) 63%,transparent 63%,transparent 75%,var(--green) 75%,var(--green) 83%,transparent 83%);border-bottom-right-radius:10px;"></div>'}`;
@@ -24133,6 +24219,10 @@ const LG_ITEMS = {
   why_spk: { s: 'N spikes', col: true, m: 'Number of 🚀 / 📈 alerts (5 or more shown).', h: 'Counted for that session.', d: '—' },
   why_ah: { s: '+x% AH', col: true, m: 'After-hours move vs the close (5% or more shown).', h: 'After-hours price vs the regular close.', d: '—' },
   scan_cols: { s: 'Rel. vol · $ traded · Score', col: true, m: 'Relative volume, dollars traded and a score of how many signals line up.', h: "Live: today's volume so far vs yesterday's full day · Last close: that day's volume ÷ the 20-day average. $ traded = shares × price. Higher score = more signals.", d: 'Tick the box to add it to tomorrow\'s list.' },
+  ind_nova: { s: '🚀', t: 'Supernova grade A–D', col: true, m: '🚀 Supernova grade A–D (typed by hand).', h: 'A reading from an outside site, typed in by you or your assistant. It does not change the Score, sorting, alerts or alarms.', d: 'Click a badge to type or clear it.' },
+  ind_psd: { s: 'PSD', t: 'Power Surge Detector', col: true, m: 'PSD = Power Surge Detector (typed by hand).', h: 'A number from an outside site. Shown only; it changes nothing else.', d: 'Click a badge to type or clear it.' },
+  ind_sse: { s: 'SSE', t: 'Squeeze Score Engine', col: true, m: 'SSE = Squeeze Score Engine (typed by hand).', h: 'A number from an outside site, marked as a rotation or a score. Shown only; it changes nothing else.', d: 'Click a badge to type or clear it.' },
+  ind_col: { s: '<span class="ind-b" data-col="purple">●</span><span class="ind-b" data-col="green">●</span><span class="ind-b" data-col="yellow">●</span>', t: 'purple · green · yellow = the colour you saved', col: true, m: 'Purple, green or yellow: the colour of a badge is the one you saved with it.', h: 'No colour = grey. A dimmed badge was read more than 15 minutes ago.', d: '—' },
   sh_unit: { s: 'sh', col: true, m: 'sh = shares — e.g. 2.2M sh = 2.2 million shares traded today so far.', h: 'The small number under REL. VOL / VOL. PACE.', d: '—' },
   mag_cols: { s: 'Vol. pace · Odds', col: true, m: 'Volume pace and the odds of one more square (MAG 7+ live).', h: "Pace = today's volume ÷ (20-day average × the share of a normal day done by now). Odds = the historical chance (12 months of MAG 7+ days) that it moves one more square, given its square and pace.", d: '—' },
   sp_arrows: { s: '↑ ↓ →', col: true, m: 'The 5 days before the signal, then | the signal day (bold).', h: '↑ closed higher · ↓ closed lower · → flat.', d: '—' },
@@ -24159,7 +24249,8 @@ const LG_ITEMS = {
 // which symbols each page uses: line = the one-line key (symbols only), the drop-down shows every id listed
 const LG_PAGES = {
   tg: ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'chase', 'abcd', 'dbrk', 'star', 'tg_meter', 'spike', 'tg_chips', 'tg_bars'],
-  'scan-small': ['up_s', 'up_w', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'why_run', 'why_multi', 'why_hi', 'why_float', 'why_spk', 'why_ah', 'scan_cols', 'sh_unit'],
+  'scan-small': ['up_s', 'up_w', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'why_run', 'why_multi', 'why_hi', 'why_float', 'why_spk', 'why_ah', 'scan_cols', 'ind_nova', 'ind_psd', 'ind_sse', 'ind_col', 'sh_unit'],
+  'watch-penny': ['ind_nova', 'ind_psd', 'ind_sse', 'ind_col'],
   'scan-large': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'why_run', 'why_multi', 'why_hi', 'why_float', 'why_spk', 'why_ah', 'scan_cols', 'sh_unit'],
   'scan-mag': ['up_s', 'up_w', 'dn_w', 'dn_s', 'flat', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'mag_cols', 'scan_cols', 'sh_unit'],
   'sp-penny': ['up_s', 'up_w', 'top', 'fire2', 'fire1', 'fifty', 'abcd', 'phase', 'bell', 'added', 'sp_arrows', 'sp_status', 'sp_crt', 'sp_news', 'sp_vol'],

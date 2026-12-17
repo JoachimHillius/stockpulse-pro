@@ -142,8 +142,8 @@ async function run(bt, bname, opts, label) {
     // ---- drag
     const bar = await rect(page, '#jr-eod [data-eod-drag]'); const gap = await page.evaluate(() => { const b = document.querySelector('#jr-eod [data-eod-drag]'), last = [...b.querySelectorAll(':scope > button:not(.pop-btn):not(.ex-open-btn):not(.ac-all-btn)')].pop(), pop = b.querySelector('.ac-all-btn') || b.querySelector('.ex-open-btn') || b.querySelector('.pop-btn'); return Math.round((last.getBoundingClientRect().right + pop.getBoundingClientRect().left) / 2); });   // the empty stretch between the last tab and Pop out (a tab button does not drag)
     const gx = gap, gy = bar.t + Math.round(bar.h / 2);
-    await page.mouse.move(gx, gy); await page.mouse.down(); await page.mouse.move(gx - 100, gy + 30, { steps: 6 }); await page.mouse.up();
-    const R1 = await rect(page); ok(near(R1.l, R.l - 100) && near(R1.t, R.t + 30) && R1.w === R.w, `${tag}: dragging the top bar moves the window (${R.l},${R.t} → ${R1.l},${R1.t})`);
+    await page.mouse.move(gx, gy); await page.mouse.down(); const dx = Math.min(100, R.l); await page.mouse.move(gx - dx, gy + 30, { steps: 6 }); await page.mouse.up();   // the window is wider now, so it may start less than 100 px from the left edge
+    const R1 = await rect(page); ok(near(R1.l, R.l - dx) && near(R1.t, R.t + 30) && R1.w === R.w, `${tag}: dragging the top bar moves the window (${R.l},${R.t} → ${R1.l},${R1.t})`);
     let g = await rect(page, '#jr-eod [data-eod-drag]'); await page.mouse.move(g.l + g.w * 0.62, g.t + g.h / 2); await page.mouse.down(); await page.mouse.move(R.vw + 2000, R.vh + 2000, { steps: 4 }); await page.mouse.up();
     const R2 = await rect(page); ok(R2.r <= R2.vw && R2.b <= R2.vh && R2.l >= 0, `${tag}: dragged far past the bottom-right it stays on screen (${R2.l},${R2.t}–${R2.r},${R2.b} of ${R2.vw}×${R2.vh})`);
     g = await rect(page, '#jr-eod [data-eod-drag]'); await page.mouse.move(g.l + g.w * 0.62, g.t + g.h / 2); await page.mouse.down(); await page.mouse.move(-3000, -3000, { steps: 4 }); await page.mouse.up();
