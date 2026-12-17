@@ -276,7 +276,7 @@ body .ac-strip .ac-txt{flex:1 1 150px;}
 .ind-b[data-col="yellow"]{background:rgba(250,204,21,.2);border-color:#facc15;color:#fde68a;}
 .ind-line{display:none;}
 .ind-read{font-size:10.5px;color:var(--text2);margin:0 0 6px;}
-@media(max-width:599px){#jr-eod .ind-c,.jr-plan .ind-c{display:none;}#jr-eod .ind-line,.jr-plan .ind-line{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px;}}   /* phone: the three badges sit on a second line under the ticker */
+@media(max-width:599px){#jr-eod .ind-c,.jr-plan .ind-c{display:none;}#jr-eod .ind-line,.jr-plan .ind-line{display:flex;gap:3px;flex-wrap:nowrap;white-space:nowrap;margin-top:3px;}#jr-eod .ind-line .ind-b,.jr-plan .ind-line .ind-b{min-width:0;padding:1px 5px;font-size:10.5px;}}   /* phone: the three badges sit on a second line under the ticker */
 #ind-edit{position:fixed;inset:0;z-index:10060;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);padding:10px;}
 #ind-edit .ind-card{background:var(--bg2);border:1px solid var(--border2);border-radius:10px;padding:14px 16px;width:min(320px,94vw);font-size:12px;box-sizing:border-box;}
 #ind-edit label{display:flex;flex-direction:column;gap:3px;margin:8px 0;font-size:10.5px;color:var(--text2);}
@@ -22933,7 +22933,7 @@ function jrIndBadge(sym, key) {
   return `<button type="button" class="ind-b${old ? ' ind-old' : ''}" data-col="${['purple', 'green', 'yellow'].includes(col) ? col : 'none'}" onclick="${click}" title="${name}${kind ? ' (' + kind + ')' : ''}${at ? ' · read at ' + jrIndNy(at) : ''}${old ? ' · older than 15 minutes' : ''}. Click to change or clear.">${txt}</button>`;
 }
 const jrIndCells = sym => ['supernova', 'psd', 'sse'].map(k => `<td class="ind-c" data-ind="${k}">${jrIndBadge(sym, k)}</td>`).join('');
-const jrIndLine = sym => `<div class="ind-line">${['supernova', 'psd', 'sse'].map(k => `<span data-ind="${k}">${k === 'supernova' ? '🚀 ' : k === 'psd' ? 'PSD ' : 'SSE '}${jrIndBadge(sym, k)}</span>`).join('')}</div>`;
+const jrIndLine = sym => `<div class="ind-line">${['supernova', 'psd', 'sse'].map(k => `<span data-ind="${k}">${jrIndBadge(sym, k)}</span>`).join('')}</div>`;
 const jrIndTh = '<th class="ind-c" title="Supernova grade A–D (typed by hand)">Super<br>nova<br>🚀</th><th class="ind-c" title="Power Surge Detector (typed by hand)">PSD</th><th class="ind-c" title="Squeeze Score Engine (typed by hand)">SSE</th>';
 function jrIndNote(syms) {   // above the table: the OLDEST read time of everything shown
   let oldest = 0; for (const s of syms) { const r = jrIndRow(s); if (!r) continue; for (const k of Object.keys(JR_IND_KEYS)) { const t = Date.parse(r[k + '_at']); if (r[k] != null && t && (!oldest || t < oldest)) oldest = t; } }

@@ -103,7 +103,8 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   await page.click('#ind-clear'); await page.waitForTimeout(900); b = await cellOf('K1', 'psd'); a = await cellOf('K1', 'supernova');
   ok(b.txt === '—' && a.txt === 'C', `${tag}: Clear removes just that value (PSD back to a dash, the grade stays)`);
   // 8) fits
-  v = await view(); ok(v.scrollX === false || phone, `${tag}: no column is cut off: the table does not scroll sideways inside the window (scroll ${v.scrollX})`);
+  await page.evaluate(() => { SPA.me.role = 'user'; }); await scan(); const baseX = (await view()).scrollX; await page.evaluate(() => { SPA.me.role = 'admin'; }); await scan();
+  v = await view(); ok(v.scrollX === false || (phone && baseX === true), `${tag}: no column is cut off: the table does not scroll sideways inside the window (scroll ${v.scrollX}; without indicators ${baseX})`);
   ok(v.winRight <= v.vw + 1, `${tag}: the window fits the screen (${Math.round(v.winRight)} of ${v.vw})`);
   if (!phone) ok(v.winW > 1130, `${tag}: the Scan window is wider than before (${Math.round(v.winW)} px)`);
   if (phone) {
