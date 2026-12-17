@@ -61,7 +61,7 @@ delete ENV.CRON_SECRET;
 ok(await status({ 'x-cron-secret': '' }) === 401 && await status({}) === 401, 'with no secret configured, an empty header still gets nothing');
 const source = (name) => fs.readFileSync(new URL(name + '/index.ts', root), 'utf8');
 ok(PUBLIC.every((name) => !source(name).includes('_shared/guard')), 'only the login is open: ' + PUBLIC.join(', '));
-ok(USER_AUTH.every((name) => /auth\.getUser\(token\)/.test(source(name)) && !/user_id|userId/.test(source(name).replace(/const userId = who[^\n]*\n/, '').replace(/\.eq\('user_id', userId\)/g, '').replace(/userId \+ ':'/g, '').replace(/if \(whoErr \|\| !userId\)/g, ''))), 'a signed-in-user function reads the user from the token, never from the request: ' + USER_AUTH.join(', '));
+ok(USER_AUTH.every((name) => /auth\.getUser\(token\)/.test(source(name)) && !/body\.(user_?id|endpoint|keys|p256dh)/.test(source(name)) && /x-cron-secret/.test(source(name))), 'a signed-in-user function reads the user from the token (never from the request) and keeps real alarm pushes for the server secret: ' + USER_AUTH.join(', '));
 ok(!/body\.bars/.test(source('abcd-scan')), 'abcd-scan takes no price bars from the request');
 ok(!all.some((name) => /eyJ[A-Za-z0-9_-]{20,}|sb_secret_|[0-9]{8,10}:[A-Za-z0-9_-]{35}/.test(source(name))), 'no key written in any function');
 const app = fs.readFileSync(new URL('../../index.html', import.meta.url), 'utf8');

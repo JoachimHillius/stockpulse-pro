@@ -120,9 +120,9 @@ async function run(bt, bname, ctxOpts, label) {
   ok(f.type === '5' && /EDIT ALARM/.test(f.subs) && /ALL ALARMS/.test(f.subs), `${tag}: the horn row opens the horn alarm (the pop-up lists all alarms)`);
   await page.evaluate(() => acClose());
   const sw = id => page.evaluate(i => [...document.querySelectorAll(`#wl-alarm-strip [data-acrule="${i}"] .ac-sw`)].map(b => b.textContent.trim() + (b.classList.contains('on') ? '*' : '')).join('/'), id);
-  ok(await sw(2) === 'On*/Telegram*/Computer/Repeat', `${tag}: switches on a row: On / Telegram / Computer / Repeat (${await sw(2)})`);
+  ok(await sw(2) === 'On*/Telegram*/Computer/Phone/Repeat', `${tag}: switches on a row: On / Telegram / Computer / Phone / Repeat (${await sw(2)})`);
   await page.locator(`${strip} [data-acrule="2"] .ac-sw.rep`).click(); await page.waitForTimeout(250);
-  ok(same(patches().at(-1).body, { repeat: true }) && await sw(2) === 'On*/Telegram*/Computer/Repeat*', `${tag}: Repeat switch on an active alarm → {repeat:true}`);
+  ok(same(patches().at(-1).body, { repeat: true }) && await sw(2) === 'On*/Telegram*/Computer/Phone/Repeat*', `${tag}: Repeat switch on an active alarm → {repeat:true}`);
   await page.locator(`${strip} [data-acrule="2"] .ac-sw.rep`).click(); await page.waitForTimeout(250);
   ok(same(patches().at(-1).body, { repeat: false }), `${tag}: and off again → {repeat:false}`);
 

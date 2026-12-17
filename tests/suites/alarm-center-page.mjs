@@ -170,7 +170,7 @@ async function run(bt, bname, ctxOpts, label) {
   const strip = page.locator('#wl-alarm-strip');
   ok(await strip.isVisible() || await page.evaluate(() => getComputedStyle(document.getElementById('wl-alarm-strip')).display === 'block'), `${tag}: the Alarms list is filled in`);
   const rows = await page.evaluate(() => [...document.querySelectorAll('#wl-alarm-strip .ac-item')].map(r => ({ id: r.dataset.acrule, sw: [...r.querySelectorAll('.ac-sw')].map(s => s.textContent.trim()).join('/'), del: !!r.querySelector('.ac-del') })));
-  ok(rows.length === db.rules.length && rows.every(r => r.sw === 'On/Telegram/Computer/Repeat' || r.sw === 'Off/Telegram/Computer/Repeat') && rows.every(r => r.del), `${tag}: every alarm has On/Off, Telegram, Computer, Repeat (STEP 258) and delete (${rows.length} alarms)`);
+  ok(rows.length === db.rules.length && rows.every(r => r.sw === 'On/Telegram/Computer/Phone/Repeat' || r.sw === 'Off/Telegram/Computer/Phone/Repeat') && rows.every(r => r.del), `${tag}: every alarm has On/Off, Telegram, Computer, Phone, Repeat (STEP 258) and delete (${rows.length} alarms)`);
   const rid = db.rules.find(r => r.symbols && r.symbols[0] === 'IBM').id;
   const sw = cls => page.locator(`#wl-alarm-strip [data-acrule="${rid}"] .ac-sw.${cls}`);
   await sw('tg').click(); await page.waitForTimeout(250);
