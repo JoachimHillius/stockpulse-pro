@@ -49,20 +49,12 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   ok(calls.at(-1).p_min_shares === 1000000, `${tag}: the Shares 1M filter is on and these rows still show (the database keeps unknown volume)`);
   ok(v.warn === null, `${tag}: feed working: no warning`);
   // the feed goes down
-  const at = async hhmm => { await page.clock.setFixedTime(new Date(`2026-12-17T${hhmm}:00-05:00`)); };   // a fixed ET time of day (December: UTC-5)
-  await at('07:00'); feed = { down: true, down_since: new Date(Date.now() - 20 * 60e3).toISOString() }; await scan(); v = await view();
-  ok(v.warn && /volume is not answering/.test(v.warn) && /volume n\/a/.test(v.warn) && /not affected/.test(v.warn), `${tag}: feed down: a clear warning (${v.warn && v.warn.slice(0, 120)})`);
+  feed = { down: true, down_since: new Date(Date.now() - 20 * 60e3).toISOString() }; await scan(); v = await view();
+  ok(v.warn && /Volume feed is not answering/.test(v.warn) && /volume n\/a/.test(v.warn) && /not affected/.test(v.warn), `${tag}: feed down: a clear warning (${v.warn && v.warn.slice(0, 120)})`);
   ok(/since \d{1,2}:\d{2} (AM|PM) ET/.test(v.warn || ''), `${tag}: the warning says since when`);
   ok(v.warnVisible && v.warnFits && !v.warnInFold, `${tag}: the warning is visible, fits the width, and is outside the foldable filter box`);
   ok(v.naCount === 2, `${tag}: movers are still listed while the feed is down`);
   if (w < 600) { const open = await page.evaluate(() => { const b = [...document.querySelectorAll('#jr-eod button, #jr-eod a, #jr-eod span')].find(x => /Show info|Hide info/.test(x.textContent || '')); return !!b; }); ok(open, `${tag}: (phone) the info fold exists, and the warning is shown without opening it`); }
-  ok(/^Pre-market volume is not answering/.test((v.warn || '').replace(/^⚠\s*/, '')), `${tag}: before the open the warning says PRE-MARKET volume`);
-  // the same feed state at other times of day: only pre-market (4:00-9:30) and after-hours (16:00-20:00) volume come from Nasdaq
-  for (const [t, want] of [['03:59', ''], ['04:00', 'Pre-market'], ['09:29', 'Pre-market'], ['09:30', ''], ['10:31', ''], ['15:59', ''], ['16:00', 'After-hours'], ['19:59', 'After-hours'], ['20:00', '']]) {
-    await at(t); await scan(); const w = (await view()).warn || '';
-    ok(want ? new RegExp('^' + want + ' volume is not answering').test(w.replace(/^⚠\s*/, '')) : w === '', `${tag}: feed down at ${t} ET: ${want ? 'warning says ' + want : 'NO warning (Yahoo carries the volume)'}`);
-  }
-  await at('07:00'); await scan();
   // back
   feed = { down: false }; await scan(); v = await view(); ok(v.warn === null && v.naCount === 2, `${tag}: feed back: the warning is gone`);
   // an older database without the state function: no warning, no error

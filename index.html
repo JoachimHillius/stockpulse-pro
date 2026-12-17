@@ -22106,11 +22106,8 @@ async function jrFeedLoad() {
 }
 function jrFeedBanner() {
   const f = JR.eod && JR.eod.feed; if (!f || !f.down) return '';
-  // only the pre-market (4:00-9:30 ET) and after-hours (16:00-20:00 ET) numbers come from Nasdaq; in the regular session Yahoo carries the volume, so there is nothing to warn about
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value])), mins = Number(p.hour) * 60 + Number(p.minute);
-  const what = mins >= 240 && mins < 570 ? 'Pre-market' : mins >= 960 && mins < 1200 ? 'After-hours' : ''; if (!what) return '';
   const t = f.since ? ' since ' + new Date(f.since).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + ' ET' : '';
-  return `<div class="jr-feed-warn" role="alert" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px;padding:7px 10px;border:1px solid var(--amber);border-radius:6px;background:rgba(255,193,7,.08);color:var(--text);font-size:11.5px;line-height:1.4;"><span aria-hidden="true">⚠</span><span><b>${what} volume is not answering${t}.</b> Movers still show, marked <b>volume n/a</b>; the Shares and $ filters cannot judge them. Prices, alerts and alarms are not affected.</span></div>`;
+  return `<div class="jr-feed-warn" role="alert" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px;padding:7px 10px;border:1px solid var(--amber);border-radius:6px;background:rgba(255,193,7,.08);color:var(--text);font-size:11.5px;line-height:1.4;"><span aria-hidden="true">⚠</span><span><b>Volume feed is not answering${t}.</b> Movers still show, marked <b>volume n/a</b>; the Shares and $ filters cannot judge them. Prices, alerts and alarms are not affected.</span></div>`;
 }
 function jrLiveFBar() {
   const tab = JR.eod.tab, f = jrLiveF(tab), F0 = jrLf0(tab), inp = (key, w, tip) => `<input type="number" step="any" min="0" value="${f[key]}" title="${tip}" style="width:${w}px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:4px;font-family:inherit;" onchange="jrLiveFSet('${key}',this.value)">`;
