@@ -102,8 +102,8 @@ const hasBackground = () => typeof (globalThis as any).EdgeRuntime?.waitUntil ==
 // Today's running volume: regular session from Yahoo, pre-market / after-hours from Nasdaq; previous day's full volume from price_history.
 // STEP 257: the movers run asks for more symbols at once and measures them with more parallel requests (same run time as 60 symbols at 6); other callers keep 60 / 6.
 // 12/17: 30 parallel calls on top of ~100 stocks per run ended with Nasdaq refusing every connection (also from another network). Gentler: 12 at a time, 48 per run,
-// and a run STOPS asking Nasdaq as soon as the first 6 calls all fail (the next run tries again 2 minutes later).
-const MOVERS_PER_RUN = 48, MOVERS_PARALLEL = 12, MOVERS_BUDGET_MS = 45_000, NASDAQ_GIVE_UP_AFTER = 6;
+// and a run STOPS asking Nasdaq as soon as the first 3 calls all fail (the next run tries again 2 minutes later).
+const MOVERS_PER_RUN = 48, MOVERS_PARALLEL = 12, MOVERS_BUDGET_MS = 45_000, NASDAQ_GIVE_UP_AFTER = 3;
 // Every share counted once. Yahoo's day total (meta.regularMarketVolume) is the truth for the regular session; the 1-minute bars are used ONLY when that total is missing.
 // (12/17: LVWR's bars summed to 499.6M, exactly double the total of 255.7M. Taking the larger of the two stored the doubled number.)
 // Facts: the total already contains the pre-market shares (WIMI: Nasdaq pre 133.3M, Yahoo total 167.8M; pre + total would say 301M).
