@@ -237,6 +237,7 @@ td .wl-symbtns{display:block;line-height:1.1;text-align:left;margin:0 -4px;}   /
 .ac-chk{display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;}
 .ac-f.ac-chk{flex-direction:row;}
 .ac-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:8px 0;}
+@media(max-width:599px){#ac-modal .ac-row{gap:6px 9px;}#ac-modal .ac-chk{gap:4px;}}   /* Telegram | Computer | Phone | Repeat stay on one row at 390px */
 .ac-hint{font-size:10px;color:var(--text2);margin:3px 0;line-height:1.35;}
 .ac-mag{display:grid;grid-template-columns:repeat(4,1fr);gap:3px 8px;font-size:11px;margin:2px 0 6px;}
 .ac-save{flex:1;padding:8px;background:rgba(0,212,255,.13);border:1px solid var(--cyan);border-radius:5px;color:#8cecff;font-weight:700;font-size:12px;cursor:pointer;}
@@ -254,16 +255,17 @@ td .wl-symbtns{display:block;line-height:1.1;text-align:left;margin:0 -4px;}   /
 .ac-ed,.ac-del{background:none;border:none;color:var(--text2);cursor:pointer;font-size:13px;padding:0 3px;}
 .ac-ed{white-space:nowrap;}
 .ac-del{color:#ff9d9d;}
-#wl-alarm-strip .ac-item{flex-wrap:wrap;}   /* on a phone the switches drop under the text instead of squeezing it to nothing */
-#wl-alarm-strip .ac-txt{flex:1 1 150px;}
+body .ac-strip .ac-item{flex-wrap:wrap;}   /* on a phone the switches drop under the text instead of squeezing it to nothing */
+body .ac-strip .ac-txt{flex:1 1 150px;}
 .ac-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:4px;}
 .ac-title{color:var(--amber);font-size:12px;}
 .ac-new{background:var(--bg3);border:1px solid var(--border2);color:var(--text);border-radius:4px;padding:3px 10px;font-size:11px;cursor:pointer;}
 .ac-master{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;}
 .ac-phone{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;cursor:pointer;}
 .ac-phone input{width:16px;height:16px;}
+.ac-phhint{font-size:11px;color:var(--text2);}
 .ac-phmsg{font-size:11px;font-weight:700;color:var(--text);border-left:3px solid var(--amber);padding-left:6px;flex:1 1 100%;}   /* the reason a tick did not stick, on its own line */
-#wl-alarm-strip .ac-all{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:0 18px;}
+body .ac-strip .ac-all{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:0 18px;}
 #ac-banners{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:100000;display:flex;flex-direction:column;gap:6px;width:min(94vw,560px);pointer-events:none;}
 .ac-banner{pointer-events:auto;cursor:pointer;background:#1d4ed8;color:#fff;border:2px solid #1e3a8a;border-radius:8px;padding:10px 14px;font-size:13px;font-weight:700;white-space:pre-line;box-shadow:0 6px 24px rgba(0,0,0,.5);}
 .ac-banner.horn{background:#dc2626;border-color:#7f1d1d;font-size:15px;}
@@ -964,7 +966,7 @@ button:active:not(:disabled), button.sp-press:not(:disabled){transform:scale(.95
     <button class="btn btn-cyan btn-sm" onclick="toggleAddStockPopup()" style="margin-left:8px;">+ Add Stock</button>
     <button class="btn btn-cyan btn-sm" id="wl-addt-btn" onclick="wlAddtOpen()" title="Add many tickers at once: type them, pick a starter list, or upload a CSV / Excel file / screenshot">+ Add tickers</button>
   </div>
-  <div id="wl-alarm-strip" style="display:none;flex-wrap:wrap;gap:6px;align-items:center;font-size:11px;margin:-2px 0 8px;"></div>
+  <div id="wl-alarm-strip" class="ac-strip" style="display:none;flex-wrap:wrap;gap:6px;align-items:center;font-size:11px;margin:-2px 0 8px;"></div>
   <div id="add-stock-popup" style="display:none;background:var(--bg2);border:1px solid var(--cyan);border-radius:6px;padding:14px;margin-bottom:8px;">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
       <span style="font-size:12px;font-weight:600;letter-spacing:1px;color:var(--cyan);">ADD STOCK TO WATCHLIST</span>
@@ -10135,6 +10137,7 @@ function acRenderModal() {
     <div class="ac-row">
       <label class="ac-chk"><input type="checkbox" id="ac-tg"${v.to_telegram === false ? '' : ' checked'}> Telegram</label>
       <label class="ac-chk"><input type="checkbox" id="ac-pc"${v.to_computer === false ? '' : ' checked'}> Computer</label>
+      <label class="ac-chk" title="Also ring on your phone, even when it is locked and this computer is off"><input type="checkbox" id="ac-ph"${v.to_phone === true ? ' checked' : ''} onchange="acPhoneTick(this)"> Phone</label>
       <label class="ac-chk"><input type="checkbox" id="ac-rep"${(v.repeat ?? f.type === 5) ? ' checked' : ''} onchange="AC.form.repeatTouched = true"> Repeat</label>
     </div>
     <div class="ac-hint">Repeat: at most once every 15 minutes. Without it the alarm fires once and switches itself off.</div>
@@ -10150,7 +10153,7 @@ function acRenderModal() {
 function acTypeChange() {   // keep what was typed that still applies when the type changes
   const f = AC.form, t = +document.getElementById('ac-type').value;
   // Repeat starts ticked for the horn only until it is touched; after that the box keeps what was chosen
-  f.type = t; f.v = { ...f.v, repeat: f.repeatTouched ? document.getElementById('ac-rep').checked : undefined, to_telegram: document.getElementById('ac-tg').checked, to_computer: document.getElementById('ac-pc').checked, note: document.getElementById('ac-note').value, say: document.getElementById('ac-say').value };
+  f.type = t; f.v = { ...f.v, repeat: f.repeatTouched ? document.getElementById('ac-rep').checked : undefined, to_telegram: document.getElementById('ac-tg').checked, to_computer: document.getElementById('ac-pc').checked, to_phone: document.getElementById('ac-ph').checked, note: document.getElementById('ac-note').value, say: document.getElementById('ac-say').value };
   acRenderModal();
 }
 function acNew() { AC.form = { id: null, type: 1, v: {} }; acRenderModal(); }
@@ -10169,18 +10172,18 @@ const acFiredAt = r => {   // "fired 4:18 AM" (New York time; with the date when
 };
 function acRowHtml(r, wide) {
   const fired = acFiredAt(r), open = wide ? `acOpenRule(${r.id})` : `acEdit(${r.id})`;
-  const to = `<span class="ac-to">${r.to_telegram ? '✈ Telegram' : ''}${r.to_telegram && r.to_computer ? ' · ' : ''}${r.to_computer ? '🖥 Computer' : ''}${r.repeat ? ' · repeat' : ''}</span>`;
+  const to = `<span class="ac-to">${[r.to_telegram ? '✈ Telegram' : '', r.to_computer ? '🖥 Computer' : '', r.to_phone ? '📱 Phone' : '', r.repeat ? 'repeat' : ''].filter(Boolean).join(' · ')}</span>`;
   return `<div class="ac-item${r.active ? '' : ' off'}${fired ? ' fired' : ''}" data-acrule="${r.id}">
     ${acSw('act', r.active, `acPatch(${r.id},{active:${!r.active}})`, r.active ? 'On' : 'Off', r.active ? 'Switch this alarm off' : 'Switch this alarm on')}
     <span class="ac-txt" role="button" tabindex="0" onclick="${open}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();${open}}" title="Open this alarm"><b>${acEsc(acRuleWho(r))}</b> <i>${acEsc(AC_TYPES[r.type])}</i> ${acEsc(acRuleText(r))}${r.note ? ' · ' + acEsc(r.note) : ''}${fired ? ` <span class="ac-fired">${fired}</span>` : ''}${wide ? '' : '<br>'}${to}</span>
     ${fired ? `<button type="button" class="ac-rearm" onclick="acRearm(${r.id})" title="Switch this alarm on again">↻ Re-arm</button>` : ''}
-    ${wide ? acSw('tg', r.to_telegram, `acPatch(${r.id},{to_telegram:${!r.to_telegram}})`, 'Telegram', 'Send to Telegram') + acSw('pc', r.to_computer, `acPatch(${r.id},{to_computer:${!r.to_computer}})`, 'Computer', 'Pop-up and sound on this computer') + acSw('rep', r.repeat, `acRepeat(${r.id})`, 'Repeat', 'Fire again after 15 minutes (a one-shot alarm switches itself off)') : ''}
+    ${wide ? acSw('tg', r.to_telegram, `acPatch(${r.id},{to_telegram:${!r.to_telegram}})`, 'Telegram', 'Send to Telegram') + acSw('pc', r.to_computer, `acPatch(${r.id},{to_computer:${!r.to_computer}})`, 'Computer', 'Pop-up and sound on this computer') + acSw('ph', r.to_phone === true, `acPhoneSw(${r.id})`, 'Phone', 'Also ring on your phone (even when it is locked)') + acSw('rep', r.repeat, `acRepeat(${r.id})`, 'Repeat', 'Fire again after 15 minutes (a one-shot alarm switches itself off)') : ''}
     <button type="button" class="ac-ed" onclick="${open}" title="Edit" aria-label="Edit this alarm">${wide ? '✎ Edit' : '✎'}</button>
     <button type="button" class="ac-del" onclick="acDelete(${r.id})" title="Delete this alarm" aria-label="Delete this alarm">✕</button></div>`;
 }
 function acFormFor(r) {   // every field of a saved alarm, for the form
   const p = r.params || {};
-  return { id: r.id, type: r.type, repeatTouched: true, v: { symbols: r.symbols || undefined, level: p.level, direction: p.direction, pct: p.pct, window: p.window, dir: p.dir, mult: p.mult, shares: p.shares, to_telegram: r.to_telegram, to_computer: r.to_computer, repeat: r.repeat, note: r.note, say: r.say } };
+  return { id: r.id, type: r.type, repeatTouched: true, v: { symbols: r.symbols || undefined, level: p.level, direction: p.direction, pct: p.pct, window: p.window, dir: p.dir, mult: p.mult, shares: p.shares, to_telegram: r.to_telegram, to_computer: r.to_computer, to_phone: r.to_phone === true, repeat: r.repeat, note: r.note, say: r.say } };
 }
 function acEdit(id) {
   const r = AC.rules.find(x => x.id === id); if (!r) return;
@@ -10195,7 +10198,10 @@ function acOpenRule(id) {   // a click on an alarm in the Watchlist list: the po
 function acBuild() {   // the form -> a row for alarm_rules, or an error text
   const f = AC.form, type = f.type, val = id => document.getElementById(id)?.value;
   const row = { type, to_telegram: document.getElementById('ac-tg').checked, to_computer: document.getElementById('ac-pc').checked, repeat: document.getElementById('ac-rep').checked, note: (val('ac-note') || '').trim() || null, say: (val('ac-say') || '').trim().slice(0, 120) || null };
-  if (!row.to_telegram && !row.to_computer) return { error: 'Tick Telegram, Computer or both' };
+  const ph = document.getElementById('ac-ph');
+  const was = AC.form.id != null ? AC.rules.find(x => x.id === AC.form.id) : null;
+  if (ph && (ph.checked || (was && 'to_phone' in was))) row.to_phone = ph.checked;   // an old alarm that was never touched keeps exactly the row it had (and a database without the column is never asked for it)
+  if (!row.to_telegram && !row.to_computer && !row.to_phone) return { error: 'Tick Telegram, Computer, Phone or more than one' };
   if (type !== 5) {
     const syms = [...new Set(String(val('ac-syms') || '').toUpperCase().split(/[\s,;]+/).map(s => s.replace(/^\$/, '')).filter(Boolean))];
     if (!syms.length || syms.length > 50 || syms.some(s => !/^[A-Z][A-Z.\-]{0,6}$/.test(s))) return { error: 'Type a ticker, e.g. NVDA' };
@@ -10225,8 +10231,34 @@ async function acSave() {
   const { error } = f.id != null ? await supa.from('alarm_rules').update(b.row).eq('id', f.id) : await supa.from('alarm_rules').insert(b.row);
   if (error) { showToast('Alarms', 'Not saved: ' + error.message, 'error'); return; }
   showToast(AC.sym || 'Alarms', f.id != null ? '🔔 Alarm changed' : '🔔 Alarm saved', 'info');
+  if (b.row.to_phone) acCheckPhone();
   AC.form = { id: null, type: f.type, v: {} };
   await acLoad(); acRenderModal();
+}
+// ── Phone per alarm (phase 2). The choice is saved with the alarm (shared across devices); the server sends the push, so it works with no browser open.
+const AC_NO_PHONE = 'No phone set up yet. Open StockPulse from your iPhone Home Screen and tick Alarm on phone once.';
+function acOpenFromLink() {   // /?t=NVDA (what a phone alarm opens): the stock pop-up for that ticker; the address is tidied so a reload does not reopen it
+  try {
+    const q = new URLSearchParams(location.search), sym = _symOk(q.get('t')); if (!sym) return;
+    history.replaceState(null, '', location.pathname + location.hash);
+    setTimeout(() => { try { showHoverPopup(sym); } catch (e) { console.warn('[alarm link]', e.message || e); } }, 900);
+  } catch (_) { /* a bad link just opens the app */ }
+}
+async function acPhoneCount() {   // how many phones are registered for this user (null = could not tell)
+  try { const supa = await getSupabaseAsync(); const { count, error } = await supa.from('push_subscriptions').select('id', { count: 'exact', head: true }); return error ? null : (count || 0); } catch (_) { return null; }
+}
+async function acCheckPhone() { if ((await acPhoneCount()) === 0) showToast('Alarms', AC_NO_PHONE, 'info'); }
+async function acPhoneHere() {   // inside the Home Screen app on the iPhone, ticking Phone also registers THIS phone, in the same step (permission is asked from this tap)
+  if (!(phIsIos() && phStandalone()) || PH.on || PH.busy) return;
+  await phToggle(true);
+  if (!PH.on && PH.msg) showToast('Alarms', PH.msg, 'info');
+}
+function acPhoneTick(el) { if (el && el.checked) acPhoneHere(); }
+async function acPhoneSw(id) {   // the Phone button on the Watchlist alarm list
+  const r = AC.rules.find(x => x.id === id); if (!r) return;
+  const on = r.to_phone !== true;
+  await acPatch(id, { to_phone: on });
+  if (on) { await acPhoneHere(); acCheckPhone(); }
 }
 async function acPatch(id, patch) {
   const supa = await getSupabaseAsync(); if (!supa) return;
@@ -10306,7 +10338,7 @@ async function phToggle(want) {
       const j = sub.toJSON(), label = (phIsIos() ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Computer');
       const { data: id, error } = await supa.rpc('push_register', { p_endpoint: sub.endpoint, p_keys: j.keys, p_label: label });
       if (error) { await sub.unsubscribe().catch(() => {}); throw new Error('Could not save this phone: ' + error.message); }
-      PH.on = true; PH.id = id; showToast('Alarms', 'This phone is ready. Send a test alarm to check it.', 'bull');
+      PH.on = true; PH.id = id; showToast('Alarms', 'This phone is ready. Only alarms with Phone ticked will ring on it. Send a test alarm to check it.', 'bull');
     }
   } catch (e) { PH.on = false; PH.id = null; PH.msg = e.message || String(e); }
   PH.busy = false; _wlAlarmStrip();
@@ -10326,9 +10358,10 @@ async function phTest() {
   PH.busy = false; _wlAlarmStrip();
 }
 function phHtml() {
-  return `<label class="ac-phone" title="Alarms you set here also ring on this phone, even when it is locked"><input type="checkbox" id="ph-box"${PH.on ? ' checked' : ''}${PH.busy ? ' disabled' : ''} onchange="phToggle(this.checked)"> 📱 Alarm on phone</label>`
-    + (PH.on ? `<button type="button" class="ac-new" id="ph-test"${PH.busy ? ' disabled' : ''} onclick="phTest()">Send test alarm</button>` : '')
-    + (PH.msg ? `<span class="ac-phmsg" id="ph-msg" role="status">${acEsc(PH.msg)}</span>` : '');
+  return `<label class="ac-phone" title="Turns this phone on or off. Only alarms with Phone ticked will ring on it, even when it is locked."><input type="checkbox" class="ph-box"${PH.on ? ' checked' : ''}${PH.busy ? ' disabled' : ''} onchange="phToggle(this.checked)"> 📱 Alarm on phone</label>`
+    + (PH.on ? `<span class="ac-phhint ph-hint">Only alarms with Phone ticked ring on this phone.</span>` : '')
+    + (PH.on ? `<button type="button" class="ac-new ph-test"${PH.busy ? ' disabled' : ''} onclick="phTest()">Send test alarm</button>` : '')
+    + (PH.msg ? `<span class="ac-phmsg ph-msg" role="status">${acEsc(PH.msg)}</span>` : '');
 }
 // a different account signs in on this phone, or this one signs out: the old account must stop getting alarms here
 async function phCheckOwner() {
@@ -10344,17 +10377,18 @@ async function phSignOutCleanup() {
   try { const sub = await phSub(); if (sub) await Promise.race([phDrop(sub), new Promise(r => setTimeout(r, 4000))]); } catch (_) { /* never in the way of signing out */ }
 }
 // ── the Alarms list on the Watchlist page (where the old alarm badges were) ──
-function _wlAlarmStrip() {
-  const el = document.getElementById('wl-alarm-strip'); if (!el) return;
-  if (!acAdmin() || !AC.loaded || !AC.rules.length) { el.style.display = 'none'; el.innerHTML = ''; return; }   // like the old strip: only there once an alarm exists (the 🔔 next to a ticker makes the first one)
+function acStripHtml() {   // the Alarms list: ONE function, used by the Watchlist page and by Journal > Watchlist, from the same AC.rules, so a change shows in both
+  if (!acAdmin() || !AC.loaded || !AC.rules.length) return '';   // like the old strip: only there once an alarm exists (the 🔔 next to a ticker makes the first one)
   const horns = AC.rules.filter(r => r.type === 5), hornOn = horns.some(r => r.active);
-  el.style.display = 'block'; phRefresh();   // reads this device's real state once; the strip is redrawn when it knows
-
-  el.innerHTML = `<div class="ac-bar"><b class="ac-title">🔔 Alarms (${AC.rules.length})</b>
+  phRefresh();   // reads this device's real state once; the lists are redrawn when it knows
+  return `<div class="ac-bar"><b class="ac-title">🔔 Alarms (${AC.rules.length})</b>
     <button type="button" class="ac-new" onclick="acOpen('')">＋ New alarm</button>
     ${phHtml()}
     ${horns.length ? `<span class="ac-master"><span>MAG 7+ horn</span>${acSw('horn', hornOn, `acHorn(${!hornOn})`, hornOn ? 'On' : 'Off', 'Master switch: all MAG 7+ horn alarms')}</span>` : ''}</div>
     <div class="ac-all">${AC.rules.map(r => acRowHtml(r, true)).join('')}</div>`;
+}
+function _wlAlarmStrip() {   // paints every Alarms list that is on the page right now
+  document.querySelectorAll('.ac-strip').forEach(el => { const h = acStripHtml(); el.style.display = h ? 'block' : 'none'; el.innerHTML = h; });
 }
 // ── the computer side: new events every 15 s ──
 function acStart() {
@@ -10443,6 +10477,17 @@ async function acTest() {   // the 🔊 Test button: the sound and the voice for
   const ev = { horn: row.type === 5, say: row.say || acAutoSay(row.type, sym, row.params) };
   await acUnlock();
   AC.q = AC.q.then(() => acAnnounce(ev)).catch(() => {});
+  if (row.to_phone) acTestPhone();   // Phone ticked: the test goes to the phone as well
+}
+async function acTestPhone() {
+  try {
+    const supa = await getSupabaseAsync();
+    const { data, error } = await supa.functions.invoke('send-push', { body: { action: 'test_mine' } });
+    if (error || !data) { let m = 'The phone test did not go out.'; try { const r = error && error.context && await error.context.json(); if (r && r.error) m = r.error; } catch (_) { /* generic text */ } showToast('Alarms', m, 'error'); return; }
+    if (data.none) showToast('Alarms', AC_NO_PHONE, 'info');
+    else if (data.sent) showToast('Alarms', '📱 Test sent to your phone', 'bull');
+    else showToast('Alarms', 'The phone did not accept the test. Tick Alarm on phone again on that phone.', 'error');
+  } catch (e) { showToast('Alarms', 'The phone test did not go out.', 'error'); }
 }
 async function acPlay(horn) {
   const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return false;
@@ -21874,6 +21919,7 @@ function jrWatchHtml() {
   return `<div style="color:var(--text2);font-size:11px;margin-bottom:4px;">Your short list for the day — up to <b>20 large caps</b> and <b>20 penny stocks</b>. It starts empty every day (or <b>Copy previous day</b>); lists older than 30 days are deleted automatically. Price, change and volume = the latest daily close; <b>1d–4d ago</b> = the change (green up / red down) and volume of each of the 4 trading days before it. <b>→ Plan</b> puts the ticker on the Plan tab; 📈 opens the chart.</div>
     <div style="margin:8px 0 2px;"><button class="jr-btn g" onclick="jrEodScan()" title="Scan — 3 tabs: Small stocks · Large caps · MAG 7+, each 🌅 Live or Last close — plus Scan tickers">🔎 Scan</button>
       <span style="font-size:11px;color:var(--text3);margin-left:6px;">🌅 Live in the morning · last close in the evening (it also goes to Telegram at 8 PM ET) · Scan a ticker inside</span></div>
+    ${(() => { const h = typeof acStripHtml === 'function' ? acStripHtml() : ''; return `<div id="jr-alarm-strip" class="ac-strip" style="display:${h ? 'block' : 'none'};flex-wrap:wrap;gap:6px;align-items:center;font-size:11px;margin:8px 0 4px;">${h}</div>`; })()}
     ${sec('large', 'Large caps — watch list (options)', 'var(--cyan)')}${sec('penny', 'Penny stocks — watch list', 'var(--green)')}`;
 }
 let _jrWT = null;
@@ -25786,6 +25832,7 @@ async function spaEnter() {
   document.getElementById('spa-gate')?.remove();
   spaApply();
   if (me.role === 'admin' && typeof acStart === 'function') acStart();   // STEP 249: alarm pop-ups, sound and the alarm list
+  acOpenFromLink();   // a tap on a phone alarm opens /?t=TICKER
   if (typeof popStart === 'function') popStart();   // STEP 305: ?view=scan / ?view=watch
   if (me.role !== 'admin' && !me.welcomed_at) setTimeout(spaWelcome, 600);
 }
