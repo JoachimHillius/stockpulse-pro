@@ -104,10 +104,25 @@ const hasBackground = () => typeof (globalThis as any).EdgeRuntime?.waitUntil ==
 // 12/17: 30 parallel calls on top of ~100 stocks per run ended with Nasdaq refusing every connection (also from another network). Gentler: 12 at a time, 48 per run,
 // and a run STOPS asking Nasdaq as soon as the first 6 calls all fail (the next run tries again 2 minutes later).
 const MOVERS_PER_RUN = 48, MOVERS_PARALLEL = 12, MOVERS_BUDGET_MS = 45_000, NASDAQ_GIVE_UP_AFTER = 6;
-async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt: { budgetMs?: number; stat?: VolStat } = {}): Promise<Record<string, any>> {
+// Every share counted once. Facts from Yahoo's 1-minute chart (12/17): the FIRST regular-session bar already contains the pre-market shares
+// (WIMI: Nasdaq pre 133.3M, 9:30 bar 135.0M, regular bars 167.8M = Yahoo's total 167.8M; pre + regular would say 301M), and so does regularMarketVolume.
+// Not always: HUBC on 12/16 had 63M pre-market and Yahoo's total was 4.1M, so there the pre-market shares are added.
+// After-hours is the other way round: the regular bars stop at 4:00 PM, and Yahoo's total keeps growing only by the late prints of the closing auction
+// (AMOD 12/16: Yahoo's total = the official daily volume = 448.9M while Nasdaq counted 179M after-hours on top), so after-hours is added, unless Yahoo's total clearly holds it.
+function combineVolume(i: { pre: number; post: number; barsReg: number; firstBar: number | null; meta: number; nowS: number; tp: any }) {
+  const { pre, post, barsReg, firstBar, meta, nowS, tp } = i;
+  if (nowS < tp.regular.start) return { pre, reg: 0, post: 0, total: pre, preIncluded: false, postInMeta: false };
+  const postInMeta = nowS >= tp.post.start && post > 0 && meta - barsReg >= 0.9 * post;   // the quote grew by about the after-hours amount beyond the regular bars
+  const metaReg = postInMeta ? Math.max(meta - post, 0) : meta;
+  const regAll = Math.max(barsReg, metaReg);   // the regular session as Yahoo counts it; it may contain the pre-market shares
+  const preIncluded = pre <= 0 ? true : firstBar != null ? firstBar >= 0.9 * pre : metaReg >= pre;   // before the first trade bar exists, only the quote can tell
+  const reg = preIncluded ? Math.max(regAll - pre, 0) : regAll;
+  return { pre, reg, post, total: pre + reg + post, preIncluded, postInMeta };
+}
+async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt: { budgetMs?: number; stat?: VolStat; dry?: boolean; assume?: Record<string, any>; day?: string } = {}): Promise<Record<string, any>> {
   const syms = [...new Set(symsIn)].slice(0, cap);
   if (!syms.length) return {};
-  const today = etParts().date, stat = opt.stat || newStat(), stopAt = opt.budgetMs ? Date.now() + opt.budgetMs : Infinity;
+  const today = opt.day || etParts().date, stat = opt.stat || newStat(), stopAt = opt.budgetMs ? Date.now() + opt.budgetMs : Infinity;
   const { data: prevRows } = await supa.from('price_history').select('symbol,trading_date,volume').in('symbol', syms).lt('trading_date', today)
     .gte('trading_date', new Date(Date.now() - 12 * 864e5).toISOString().slice(0, 10)).order('trading_date', { ascending: false }).limit(2000);
   const prev: Record<string, any> = {};
@@ -115,6 +130,8 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
   const { data: haveRows } = await supa.from('vol_accum').select('symbol,pre_vol,reg_vol,post_vol,today_vol').in('symbol', syms).eq('d', today);
   const have: Record<string, any> = {};
   for (const r of haveRows || []) have[r.symbol] = r;
+  if (opt.assume) for (const k of Object.keys(opt.assume)) have[k] = { ...(have[k] || {}), ...opt.assume[k] };   // read-only check: pretend these readings are saved
+  const diag: Record<string, any> = {};
   const out: Record<string, any> = {}, zero: any[] = [], unknown: string[] = [], touched: string[] = [];
   // Only a call made while ITS session is running counts for the feed monitor: a missing pre-market number asked for during the regular session is a catch-up and says nothing about whether the feed works now.
   const ask = async (s: string, type: 'pre' | 'post', live: boolean): Promise<Ext> => {
@@ -130,20 +147,22 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
   let i = 0;
   await Promise.all(Array.from({ length: parallel }, async () => { while (i < syms.length && Date.now() < stopAt) { const s = syms[i++];
     try {
-      const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s.replace('.', '-'))}?range=1d&interval=1m&includePrePost=true`,
+      const span = opt.day ? `period1=${Math.floor(Date.parse(opt.day + 'T08:00:00Z') / 1000)}&period2=${Math.floor(Date.parse(opt.day + 'T23:59:00Z') / 1000) + 3600}` : 'range=1d';   // a past day, for the read-only check only
+      const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s.replace('.', '-'))}?${span}&interval=1m&includePrePost=true`,
         { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) });
       const res = (await r.json())?.chart?.result?.[0];
       const tp = res?.meta?.currentTradingPeriod, ts: number[] = res?.timestamp || [], vol: number[] = res?.indicators?.quote?.[0]?.volume || [];
       if (!tp) { unknown.push(s); continue; }   // Yahoo gave nothing usable: unknown, not zero
       const day = new Date(tp.regular.start * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
       const v = { pre: 0, reg: 0, post: 0 };
+      let barsReg = 0, firstBar: number | null = null;
       if (day === today) for (let k = 0; k < ts.length; k++) {
         const t = ts[k], x = vol[k] || 0;
-        if (t >= tp.pre.start && t < tp.pre.end) v.pre += x; else if (t >= tp.regular.start && t < tp.regular.end) v.reg += x; else if (t >= tp.post.start && t < tp.post.end) v.post += x;
+        if (t >= tp.pre.start && t < tp.pre.end) v.pre += x;
+        else if (t >= tp.regular.start && t < tp.regular.end) { barsReg += x; if (firstBar === null && x > 0) firstBar = x; }
+        else if (t >= tp.post.start && t < tp.post.end) v.post += x;
       }
-      // Yahoo's regularMarketVolume is the whole day's consolidated volume and already INCLUDES the pre-market shares (12/17: LVWR had 151M three seconds after the open, 131M of it from pre-market;
-      // on past days reg_vol was 99% of the daily total even for stocks with 200M pre-market shares). So it is the total, and pre + reg would count pre-market twice.
-      const nowS = Date.now() / 1000, cur = nowS < tp.regular.start ? 'pre' : nowS < tp.regular.end ? 'reg' : 'post';
+      const nowS = opt.day ? tp.post.end + 60 : Date.now() / 1000, cur = nowS < tp.regular.start ? 'pre' : nowS < tp.regular.end ? 'reg' : 'post';
       const meta = day === today && nowS >= tp.regular.start ? Number(res.meta.regularMarketVolume) || 0 : 0;
       let curUnknown = false, preKnown = have[s]?.pre_vol != null, postKnown = nowS < tp.post.start || have[s]?.post_vol != null;
       // the numbers already saved are never lost: pre-market only grows until the open, after-hours only grows after the close, and neither changes after that
@@ -161,10 +180,9 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
         if (x.st === 'ok') { postKnown = true; if ((x.v as number) > v.post) v.post = x.v as number; }
         else if (cur === 'post') curUnknown = true;
       }
-      // every share once: the regular bars plus pre-market (plus after-hours once it has started), or the quote's day total, whichever is larger. reg_vol is what is left after pre and post.
-      const counted = v.pre + v.reg + v.post;
-      const total = Math.max(counted, meta);
-      v.reg = Math.max(0, total - v.pre - v.post);
+      const c = combineVolume({ pre: v.pre, post: v.post, barsReg, firstBar, meta, nowS, tp });
+      v.reg = c.reg; const total = c.total;
+      if (opt.dry) diag[s] = { day, pre_saved_or_nasdaq: Math.round(v.pre), first_regular_bar: firstBar, regular_bars: barsReg, yahoo_total: meta, pre_included_in_yahoo: c.preIncluded, after_hours_in_yahoo_total: c.postInMeta, pre_vol: Math.round(c.pre), reg_vol: Math.round(c.reg), post_vol: Math.round(c.post), today_vol: Math.round(c.total) };
       if (curUnknown && !(Number(have[s]?.today_vol) > 0)) { unknown.push(s); continue; }   // the session that is running right now has no answer: UNKNOWN
       const p = prev[s];
       const row = { symbol: s, d: today, pre_vol: preKnown ? Math.round(v.pre) : null, reg_vol: Math.round(v.reg), post_vol: postKnown ? Math.round(v.post) : null, today_vol: Math.round(total),
@@ -173,6 +191,7 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
       else if (day === today) { if (Number(have[s]?.today_vol) > 0) touched.push(s); else zero.push(row); }   // every source answered and nothing traded: a real zero (kept out of the alert numbers, as before); an earlier reading is never lowered
     } catch (_) { unknown.push(s); } } }));
   stat.unknown += unknown.length;
+  if (opt.dry) return diag;   // the read-only check saves nothing
   const rows = [...Object.values(out), ...zero];
   // no answer: an UNKNOWN reading (NULL), so the next run moves on to other movers, and nothing downstream mistakes it for 0.
   // A stock that already has a real reading today only gets marked as tried now (its numbers stay).
@@ -285,6 +304,12 @@ Deno.serve(guard(async (req: Request) => {
     if (body.mode === 'vol') {   // the app pop-up
       const syms = (Array.isArray(body.symbols) ? body.symbols : []).map((x: any) => String(x).toUpperCase()).filter((x: string) => /^[A-Z][A-Z.\-]{0,6}$/.test(x)).slice(0, 10);
       return Response.json(await volAccum(supa, syms));
+    }
+
+    if (body.mode === 'measure_dry') {   // read-only: the real volume maths on live Yahoo data, saving nothing. assume = readings to pretend are saved ({SYM: {pre_vol, post_vol}}); day = a past ET date
+      const syms = (Array.isArray(body.symbols) ? body.symbols : []).map((x: any) => String(x).toUpperCase()).filter((x: string) => /^[A-Z][A-Z.\-]{0,6}$/.test(x)).slice(0, 12);
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(String(body.day || '')) ? String(body.day) : undefined;
+      return Response.json(await volAccum(supa, syms, 12, 3, { dry: true, assume: body.assume && typeof body.assume === 'object' ? body.assume : undefined, day }));
     }
 
     if (body.mode === 'probe') {   // read-only: what every volume source says from THIS server (status, time, number) — nothing is saved

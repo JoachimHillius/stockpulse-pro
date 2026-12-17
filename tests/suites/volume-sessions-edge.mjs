@@ -13,9 +13,9 @@ const call = async body => (await handler(new Request('http://x', { method: 'POS
 const keepAlive = setInterval(() => {}, 1000);
 const todayTxt = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
 // the session clock is the chart's own: "now" sits at offsetFromOpen seconds after the regular session opened (negative = before)
-let sinceOpen = -3600, metaVol = 0, regBars = 0, nasPre = 33150858, nasPost = 5000000, nas = 'ok', nasCalls = 0, flushes = 0;
+let sinceOpen = -3600, metaVol = 0, regBars = 0, firstBarV = 0, nasPre = 33150858, nasPost = 5000000, nas = 'ok', nasCalls = 0, flushes = 0;
 const chart = sym => { const n = Math.floor(Date.now() / 1000), open = n - sinceOpen, ts = [n - 120, n - 60];
-  const bars = sinceOpen < 0 ? [0, 0] : [regBars / 2, regBars / 2];
+  const bars = sinceOpen < 0 ? [0, 0] : [firstBarV, Math.max(regBars - firstBarV, 0)];   // the first regular bar holds the pre-market shares when Yahoo includes them
   if (sinceOpen >= 0) { ts[0] = open + 1; ts[1] = open + 2; }   // the regular-session bars stay in the day's data after the close
   return Response.json({ chart: { result: [{ meta: { symbol: sym, regularMarketVolume: metaVol, currentTradingPeriod: { pre: { start: open - 19800, end: open }, regular: { start: open, end: open + 23400 }, post: { start: open + 23400, end: open + 37800 } } }, timestamp: ts, indicators: { quote: [{ volume: bars }] } }] } }); };
 globalThis.fetch = async (url, init = {}) => {
@@ -43,46 +43,62 @@ const saved = (o = {}) => ({ symbol: 'SESA', d: todayET, pre_vol: 131695490, reg
 const run = async () => call({ mode: 'movers' });
 const sess = (t, extra = {}) => { sinceOpen = t; Object.assign(globalThis, extra); };
 
+const ctx = (o) => { sinceOpen = o.since; metaVol = o.meta ?? 0; regBars = o.bars ?? 0; firstBarV = o.first ?? 0; nas = o.nas ?? 'ok'; nasPre = o.nasPre ?? nasPre; nasPost = o.nasPost ?? nasPost; };
+const near = (a, b, pct = 0.5) => Math.abs(a - b) <= b * pct / 100;
 // 9:29 — still pre-market: Nasdaq's number is the total
-sinceOpen = -60; metaVol = 0; regBars = 0; nas = 'ok'; nasPre = 131700000; setup([saved()]); await run();
+ctx({ since: -60, nasPre: 131700000 }); setup([saved()]); await run();
 ok(row().pre_vol === 131700000 && row().today_vol === 131700000 && row().reg_vol === 0, `9:29: pre-market 131.7M, total 131.7M (${JSON.stringify(row())})`);
-// 9:29, Nasdaq down: the saved number stays
-nas = 'down'; setup([saved()]); await run();
+ctx({ since: -60, nas: 'down' }); setup([saved()]); await run();
 ok(row().pre_vol === 131695490 && row().today_vol === 131695490, `9:29, Nasdaq down: the saved pre-market number stays (${row().pre_vol})`);
-// 9:30:03 — the session changed. Yahoo's day total (151.0M) already contains the 131.7M pre-market shares
-sinceOpen = 3; metaVol = 151003921; regBars = 19000000; nas = 'ok'; setup([saved({ pre_vol: 131695490 })]); await run();
-ok(row().pre_vol === 131695490, `9:30: the pre-market number is NOT lost (${row().pre_vol}, it was saved as 0 before the fix)`);
-ok(nasCalls === 0, `9:30: pre-market is final, Nasdaq is not asked (${nasCalls} calls)`);
-ok(row().today_vol === 151003921 && row().reg_vol === 151003921 - 131695490 && row().post_vol === 0, `9:30: every share once: total = Yahoo's 151.0M, not 131.7M + 151.0M (${row().today_vol} / reg ${row().reg_vol})`);
-ok(row().pre_vol + row().reg_vol + row().post_vol === row().today_vol, '9:30: pre + regular + after-hours add up to the total');
-nas = 'down'; setup([saved({ pre_vol: 131695490 })]); await run();
-ok(row().pre_vol === 131695490 && row().today_vol === 151003921 && notes.every(n => n.p_ok === 0 && n.p_fail === 0) && texts().length === 0 && nasCalls === 0, `9:30, Nasdaq down: nothing lost, nothing reported to the feed monitor`);
-// 9:31: it grows, pre stays
-sinceOpen = 70; metaVol = 160000000; setup([saved({ pre_vol: 131695490, reg_vol: 19308431, today_vol: 151003921 })]); await run();
+// 9:30:03 — the session changed, the first bar does not exist yet; Yahoo's total (151.0M) already holds the pre-market shares
+ctx({ since: 3, meta: 151003921, bars: 0, first: 0 }); setup([saved()]); await run();
+ok(row().pre_vol === 131695490 && nasCalls === 0, `9:30: the pre-market number is NOT lost (${row().pre_vol}) and Nasdaq is not asked (${nasCalls})`);
+ok(row().today_vol === 151003921 && row().reg_vol === 151003921 - 131695490, `9:30:03: no bar yet, Yahoo's total covers pre-market: total 151.0M, regular ${row().reg_vol} (not 131.7M + 151.0M)`);
+// WIMI 12:25: Nasdaq pre 133.3M, first bar 135.0M, regular bars 167.8M, Yahoo total 167.8M
+ctx({ since: 10500, nasPre: 133252070, meta: 167800000, bars: 167800000, first: 135000000 }); setup([saved({ pre_vol: 133252070, today_vol: 133252070 })]); await run();
+ok(near(row().today_vol, 167800000, 2) && row().pre_vol === 133252070 && near(row().reg_vol, 34547930, 1), `WIMI: total ${row().today_vol} = Yahoo's 167.8M (not 301M); pre 133.3M, regular ${row().reg_vol}`);
+ok(row().pre_vol + row().reg_vol + row().post_vol === row().today_vol, 'WIMI: pre + regular + after-hours = the total');
+// LVWR: pre 131.7M, first bar 153.6M, regular bars 239.2M, total 239.3M
+ctx({ since: 10500, meta: 239300000, bars: 239200000, first: 153600000 }); setup([saved()]); await run();
+ok(near(row().today_vol, 239300000, 2), `LVWR: total ${row().today_vol} = Yahoo's 239.3M`);
+// IMCC: pre 83.7M, first bar 85.5M, regular bars 112.7M
+ctx({ since: 10500, meta: 112700000, bars: 112700000, first: 85500000 }); setup([saved({ pre_vol: 83702367, today_vol: 83702367 })]); await run();
+ok(near(row().today_vol, 112700000, 2), `IMCC: total ${row().today_vol} = Yahoo's 112.7M`);
+// the first bar is 90% of pre-market: still included; below that it is not
+ctx({ since: 10500, meta: 150000000, bars: 150000000, first: 0.9 * 131695490 }); setup([saved()]); await run(); ok(row().today_vol === 150000000, `first bar = 90% of pre-market: included (${row().today_vol})`);
+ctx({ since: 10500, meta: 150000000, bars: 150000000, first: 0.89 * 131695490 }); setup([saved()]); await run(); ok(row().today_vol === 131695490 + 150000000, `first bar = 89% of pre-market: not included, added (${row().today_vol})`);
+// HUBC 12/16: pre 63M, Yahoo's total only 4.1M, first bar 0.5M: Yahoo clearly does not hold it, so it is added
+ctx({ since: 10500, meta: 4144501, bars: 4144501, first: 500000 }); setup([saved({ pre_vol: 63000161, today_vol: 63000161 })]); await run();
+ok(row().today_vol === 63000161 + 4144501 && row().reg_vol === 4144501 && row().pre_vol === 63000161, `HUBC: pre-market 63.0M is added to the regular 4.1M = 67.1M (${row().today_vol})`);
+// Nasdaq down in regular hours: nothing lost, no calls, no report
+ctx({ since: 10500, nas: 'down', meta: 167800000, bars: 167800000, first: 135000000 }); setup([saved({ pre_vol: 133252070, today_vol: 133252070 })]); await run();
+ok(row().pre_vol === 133252070 && near(row().today_vol, 167800000, 0.1) && nasCalls === 0 && notes.every(n => n.p_ok === 0 && n.p_fail === 0) && texts().length === 0, 'regular hours, Nasdaq down: pre-market kept, total right, no calls, no report');
+// 9:31
+ctx({ since: 70, meta: 160000000, bars: 160000000, first: 135000000 }); setup([saved({ pre_vol: 131695490, today_vol: 151003921 })]); await run();
 ok(row().pre_vol === 131695490 && row().today_vol === 160000000, `9:31: total follows Yahoo (${row().today_vol}), pre-market unchanged`);
-// the regular bars are bigger than the pre-market-free part of the quote: the larger honest count wins, still no double count
-metaVol = 0; regBars = 30000000; setup([saved({ pre_vol: 100000000, today_vol: 100000000 })]); await run();
-ok(row().today_vol === 130000000 && row().reg_vol === 30000000, `a quote that is missing: pre-market + regular bars = 130M (${row().today_vol})`);
-// no pre-market number ever saved, regular hours, Nasdaq down: unknown pre stays NULL (asked again later), the total is Yahoo's
-metaVol = 50000000; regBars = 20000000; nas = 'down'; setup([saved({ pre_vol: null, reg_vol: null, today_vol: null })]); await run();
-ok(row().pre_vol === null && row().today_vol === 50000000, `regular hours, pre-market never measured, Nasdaq down: pre stays unknown (null), total from Yahoo (${row().pre_vol} / ${row().today_vol})`);
-ok(notes.length === 1 && notes[0].p_ok === 0 && notes[0].p_fail === 0 && texts().length === 0, `...and the feed monitor hears nothing (a catch-up call is not the live feed): ${JSON.stringify(notes[0])}`);
+// pre-market never measured, regular hours, Nasdaq down: pre unknown (NULL), asked again later; nothing is reported
+ctx({ since: 10500, nas: 'down', meta: 50000000, bars: 50000000, first: 1000000 }); setup([saved({ pre_vol: null, reg_vol: null, today_vol: null })]); await run();
+ok(row().pre_vol === null && row().today_vol === 50000000, `regular hours, pre-market never measured, Nasdaq down: pre stays unknown, total from Yahoo (${row().pre_vol} / ${row().today_vol})`);
+ok(notes.length === 1 && notes[0].p_ok === 0 && notes[0].p_fail === 0 && texts().length === 0, `...and the feed monitor hears nothing: ${JSON.stringify(notes[0])}`);
 verdict = 'down'; setup([saved({ pre_vol: null, reg_vol: null, today_vol: null })]); await run(); ok(texts().length === 0, 'regular hours: even if the monitor said "down", NO Telegram message'); verdict = null;
-// 10 stocks asking Nasdaq in the regular session: gentle
 // 15:59 / 16:00 / 16:01
-sinceOpen = 23400 - 60; metaVol = 380000000; regBars = 240000000; nas = 'down'; setup([saved({ pre_vol: 100000000, post_vol: null, today_vol: 380000000 })]); await run();
-ok(row().today_vol === 380000000 && row().pre_vol === 100000000 && notes[0].p_ok === 0 && notes[0].p_fail === 0 && texts().length === 0 && nasCalls === 0, `15:59, Nasdaq down: no warning, no Nasdaq calls (${nasCalls})`);
-sinceOpen = 23400 + 60; metaVol = 330000000; nas = 'ok'; nasPost = 5000000; setup([saved({ pre_vol: 100000000, post_vol: null, reg_vol: 280000000, today_vol: 380000000 })]); await run();
-ok(row().pre_vol === 100000000 && row().post_vol === 5000000 && row().today_vol === 100000000 + 240000000 + 5000000 && row().reg_vol === 240000000, `16:01: after-hours 5M joins pre 100M + regular 240M = 345M, once (${JSON.stringify(row())})`);
-nas = 'down'; setup([saved({ pre_vol: 100000000, post_vol: 3000000, reg_vol: 240000000, today_vol: 343000000 })]); verdict = 'down'; await run();
-ok(row().post_vol === 3000000 && row().pre_vol === 100000000 && row().today_vol === 343000000, `16:01, Nasdaq down: the saved pre and after-hours numbers stay (${row().pre_vol} / ${row().post_vol})`);
+ctx({ since: 23400 - 60, nas: 'down', meta: 340000000, bars: 340000000, first: 101000000 }); setup([saved({ pre_vol: 100000000, post_vol: null, today_vol: 340000000 })]); await run();
+ok(row().today_vol === 340000000 && row().pre_vol === 100000000 && notes[0].p_ok === 0 && notes[0].p_fail === 0 && texts().length === 0 && nasCalls === 0, `15:59, Nasdaq down: no warning, no Nasdaq calls (${nasCalls})`);
+// 16:01 AMOD-like: the quote grew only by late closing prints (9M), after-hours 80M is added on top
+ctx({ since: 23400 + 60, nas: 'ok', nasPost: 80000000, meta: 349000000, bars: 340000000, first: 101000000 }); setup([saved({ pre_vol: 100000000, post_vol: null, today_vol: 340000000 })]); await run();
+ok(row().pre_vol === 100000000 && row().post_vol === 80000000 && row().reg_vol === 249000000 && row().today_vol === 429000000, `16:01: pre 100M + regular 249M + after-hours 80M = 429M, once (${JSON.stringify(row())})`);
+// ... and if Yahoo's total DID grow by the after-hours amount, it is not added twice
+ctx({ since: 23400 + 600, nas: 'ok', nasPost: 80000000, meta: 420000000, bars: 340000000, first: 101000000 }); setup([saved({ pre_vol: 100000000, post_vol: null, today_vol: 340000000 })]); await run();
+ok(row().post_vol === 80000000 && row().reg_vol === 240000000 && row().today_vol === 420000000, `Yahoo's total already holds the after-hours shares: total stays 420M, not 500M (${row().today_vol})`);
+ctx({ since: 23400 + 60, nas: 'down', meta: 349000000, bars: 340000000, first: 101000000 }); setup([saved({ pre_vol: 100000000, post_vol: 40000000, reg_vol: 249000000, today_vol: 389000000 })]); verdict = 'down'; await run();
+ok(row().post_vol === 40000000 && row().pre_vol === 100000000 && row().today_vol === 389000000, `16:01, Nasdaq down: the saved pre and after-hours numbers stay (${row().pre_vol} / ${row().post_vol})`);
 ok(notes[0].p_fail === 1 && texts().length === 1 && /after-hours/.test(texts()[0]) && !/pre-market/.test(texts()[0]), `16:01, Nasdaq down: the message says AFTER-HOURS volume (${texts()[0] && texts()[0].slice(0, 90)})`);
 verdict = null;
 // 20:00 and later: after-hours is final
-sinceOpen = 37800 + 5; nas = 'down'; metaVol = 450000000; regBars = 0; setup([saved({ pre_vol: 100000000, post_vol: 5000000, reg_vol: 240000000, today_vol: 345000000 })]); await run();
-ok(nasCalls === 0 && row().post_vol === 5000000 && row().pre_vol === 100000000 && row().today_vol === 450000000, `20:00: both totals final and kept, Nasdaq not asked, total = Yahoo's day total (${JSON.stringify(row())})`);
+ctx({ since: 37800 + 5, nas: 'down', meta: 349000000, bars: 340000000, first: 101000000 }); setup([saved({ pre_vol: 100000000, post_vol: 40000000, reg_vol: 249000000, today_vol: 389000000 })]); await run();
+ok(nasCalls === 0 && row().post_vol === 40000000 && row().pre_vol === 100000000 && row().today_vol === 389000000, `20:00: both totals final and kept, Nasdaq not asked, nothing counted twice (${JSON.stringify(row())})`);
 // pre-market down: message names PRE-MARKET
-sinceOpen = -600; metaVol = 0; regBars = 0; nas = 'down'; verdict = 'down'; setup([]); DB.rpc.vol_movers_list = () => ['A1', 'A2', 'A3', 'A4'].map(symbol => ({ symbol })); await run();
+sinceOpen = -600; metaVol = 0; regBars = 0; firstBarV = 0; nas = 'down'; verdict = 'down'; setup([]); DB.rpc.vol_movers_list = () => ['A1', 'A2', 'A3', 'A4'].map(symbol => ({ symbol })); await run();
 ok(texts().length === 1 && /pre-market/.test(texts()[0]) && !/after-hours/.test(texts()[0]), `pre-market, Nasdaq down: message says PRE-MARKET volume (${texts()[0] && texts()[0].slice(0, 90)})`);
 verdict = 'up'; nas = 'ok'; setup([]); DB.rpc.vol_movers_list = () => ['A1', 'A2', 'A3', 'A4'].map(symbol => ({ symbol })); await run();
 ok(texts().length === 1 && /back/.test(texts()[0]) && /pre-market/i.test(texts()[0]), 'pre-market, Nasdaq back: ONE "back" message');
