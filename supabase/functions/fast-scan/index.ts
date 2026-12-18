@@ -67,28 +67,99 @@ const fvol = (v: number) => v >= 1e9 ? (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? (
 // st 'fail' = no usable answer (timeout, blocked, rate limit, server error, broken page): v is null = UNKNOWN. Never turn this into 0.
 // 12/17: from this server Nasdaq answers in 9-10 s (it was fast before), so 8 s gave up on every call. It gets 20 s, once per stock; the work is in the background and in parallel, so the wait costs nothing.
 const NASDAQ_TIMEOUT_MS = Number(Deno.env.get('NASDAQ_TIMEOUT_MS')) || 20_000;
-type Ext = { v: number | null; st: 'ok' | 'fail'; ms: number; why?: string };
+type Ext = { v: number | null; st: 'ok' | 'fail' | 'skip'; ms: number; why?: string; n?: number };   // 'skip' = we chose not to ask (backing off / asked recently): says nothing about the source; n = HTTP calls made
 async function nasdaqExt(sym: string, type: 'pre' | 'post', timeoutMs = NASDAQ_TIMEOUT_MS): Promise<Ext> {
   const t0 = Date.now();
+  let n = 0;   // HTTP calls made: the stocks -> etf second try counts too
   for (const cls of ['stocks', 'etf']) {
     try {
+      n++;
       const r = await fetch(`https://api.nasdaq.com/api/quote/${encodeURIComponent(sym.replace('.', '/'))}/extended-trading?markettype=${type}&assetclass=${cls}&time=0`,
         { headers: { 'User-Agent': UA, Accept: 'application/json, text/plain, */*', Origin: 'https://www.nasdaq.com', Referer: 'https://www.nasdaq.com/' }, signal: AbortSignal.timeout(timeoutMs) });
-      if (r.status === 429 || r.status === 403 || r.status >= 500) { try { await r.body?.cancel(); } catch (_) { /**/ } return { v: null, st: 'fail', ms: Date.now() - t0, why: r.status === 429 ? 'rate limit' : r.status === 403 ? 'blocked' : 'server error' }; }
+      if (r.status === 429 || r.status === 403 || r.status >= 500) { try { await r.body?.cancel(); } catch (_) { /**/ } return { v: null, st: 'fail', ms: Date.now() - t0, n, why: r.status === 429 ? 'rate limit' : r.status === 403 ? 'blocked' : 'server error' }; }
       if (!r.ok) { try { await r.body?.cancel(); } catch (_) { /**/ } continue; }
       const j = await r.json();
-      if (!j?.data?.infoTable) return { v: null, st: 'fail', ms: Date.now() - t0, why: 'unreadable answer' };   // an error or block page is not "no volume"
+      if (!j?.data?.infoTable) return { v: null, st: 'fail', ms: Date.now() - t0, n, why: 'unreadable answer' };   // an error or block page is not "no volume"
       const upd = String((j?.data?.lastUpdateInfo || []).join(' '));
       const row = j.data.infoTable.rows?.[0];
       if (!row?.volume) continue;
       // only today's session counts (before 4 AM Nasdaq still shows yesterday's numbers)
       const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
-      if (upd && !upd.includes(today)) return { v: 0, st: 'ok', ms: Date.now() - t0 };
+      if (upd && !upd.includes(today)) return { v: 0, st: 'ok', ms: Date.now() - t0, n };
       const v = Number(String(row.volume).replace(/[^0-9]/g, ''));
-      return isFinite(v) ? { v, st: 'ok', ms: Date.now() - t0 } : { v: null, st: 'fail', ms: Date.now() - t0, why: 'unreadable answer' };
-    } catch (e) { return { v: null, st: 'fail', ms: Date.now() - t0, why: (e as any)?.name === 'TimeoutError' ? 'timeout' : 'no connection' }; }
+      return isFinite(v) ? { v, st: 'ok', ms: Date.now() - t0, n } : { v: null, st: 'fail', ms: Date.now() - t0, n, why: 'unreadable answer' };
+    } catch (e) { return { v: null, st: 'fail', ms: Date.now() - t0, n, why: (e as any)?.name === 'TimeoutError' ? 'timeout' : 'no connection' }; }
   }
-  return { v: 0, st: 'ok', ms: Date.now() - t0 };   // answered for stocks and ETFs: no trades reported
+  return { v: 0, st: 'ok', ms: Date.now() - t0, n };   // answered for stocks and ETFs: no trades reported
+}
+// ---- Pre-market / after-hours volume sources, and the rules for knocking on them (12/18) ----
+// Nasdaq has refused every call since 12/17 10:06 ET, and the movers run kept knocking every 2 minutes. Now every source has the same discipline:
+//  * DOWN (3 failed calls in a row, counted across runs): ONE test call every 30 minutes, nothing else. A good answer ends the back-off.
+//  * UP: at most 6 calls at the same time, at most 60 calls per run (last week's level: 60 stocks per run, 1 call each), the biggest movers first
+//    (the movers list is already in that order), and the same stock is not asked again within 10 minutes. The rest show "volume n/a" (or keep their saved reading).
+// The state lives in public.nasdaq_ask_log, because every run is a new process. If that table cannot be read, NO call is made (fail closed).
+// A second source is plugged in by adding one entry to VOLUME_SOURCES: it gets its own back-off state and is tried after the ones before it. There is only Nasdaq today.
+// Never a proxy, another server, another address or another identity: the same plain request from the same place, just fewer of them.
+type VolumeSource = { name: string; ext: (sym: string, type: 'pre' | 'post', timeoutMs?: number) => Promise<Ext> };
+const VOLUME_SOURCES: VolumeSource[] = [{ name: 'nasdaq', ext: nasdaqExt }];
+const SRC_PARALLEL = 6, SRC_CALLS_PER_RUN = 60, SRC_RESPACE_MS = 10 * 60_000, SRC_TEST_EVERY_MS = 30 * 60_000, SRC_FAILS_TO_DOWN = 3;
+type Gate = { src: VolumeSource; ready: boolean; fails: number; lastAt: number; okInRun: boolean; testing: boolean; testDone: Promise<void> | null; endTest: () => void; calls: number; running: number; waiters: Array<() => void>; asked: Map<string, number>; fresh: Map<string, number> };
+async function loadGates(supa: any, syms: string[], dry: boolean): Promise<Gate[]> {
+  return await Promise.all(VOLUME_SOURCES.map(async (src): Promise<Gate> => {
+    const g: Gate = { src, ready: false, fails: 0, lastAt: 0, okInRun: false, testing: false, testDone: null, endTest: () => {}, calls: 0, running: 0, waiters: [], asked: new Map(), fresh: new Map() };
+    if (dry) return g;   // the read-only check never calls a source
+    try {
+      const { data, error } = await supa.from('nasdaq_ask_log').select('symbol,kind,asked_at,fails').in('kind', [`${src.name}:feed`, `${src.name}:pre`, `${src.name}:post`]).in('symbol', ['*', ...syms]);
+      if (error) { console.error('[volume-source] state unreadable, no calls:', String(error.message).slice(0, 100)); return g; }
+      const feed = (data || []).find((r: any) => r.symbol === '*');
+      if (feed) { g.fails = Number(feed.fails) || 0; g.lastAt = Date.parse(feed.asked_at) || 0; }
+      else { const { data: st } = await supa.from('vol_feed_status').select('down').eq('id', 1).maybeSingle(); if (st?.down) g.fails = SRC_FAILS_TO_DOWN; }   // no state yet and the monitor says down: start backed off (the first test is due at once)
+      for (const r of data || []) if (r.symbol !== '*') g.asked.set(`${r.symbol}:${r.kind.split(':')[1]}`, Date.parse(r.asked_at) || 0);
+      g.ready = true;
+    } catch (e) { console.error('[volume-source] state unreadable, no calls:', String(e).slice(0, 100)); }
+    return g;
+  }));
+}
+const gateDown = (g: Gate) => g.fails >= SRC_FAILS_TO_DOWN;
+// may this call go out now? Returns null to go ahead, or the reason it must not.
+function gateCheck(g: Gate, sym: string, type: 'pre' | 'post'): string | null {
+  const now = Date.now();
+  if (!g.ready) return 'state unavailable';
+  if (gateDown(g)) {
+    if (g.testing || now - g.lastAt < SRC_TEST_EVERY_MS) return 'backing off';
+    g.testing = true; g.testDone = new Promise<void>(r => { g.endTest = r; }); return null;   // the ONE test call; the others wait for its answer
+  }
+  if (g.calls >= SRC_CALLS_PER_RUN) return 'run limit';
+  if (now - (g.asked.get(`${sym}:${type}`) || 0) < SRC_RESPACE_MS) return 'asked recently';
+  return null;
+}
+async function gateCall(g: Gate, sym: string, type: 'pre' | 'post', stat: VolStat): Promise<Ext> {
+  // until the source has answered once in this run, no more calls are out at the same time than failures are left before it counts as down (3 in a row): a refusal costs 3 calls, not 6
+  const room = () => g.okInRun ? SRC_PARALLEL : Math.max(1, Math.min(SRC_PARALLEL, SRC_FAILS_TO_DOWN - g.fails));
+  while (g.running >= room()) await new Promise<void>(r => g.waiters.push(r));
+  g.running++;
+  try {
+    // the checks were made before this call waited for a free slot: look again, the run may have been paused or used up its calls meanwhile
+    if (stat.paused || (!gateDown(g) && g.calls >= SRC_CALLS_PER_RUN)) return { v: null, st: 'skip', ms: 0, why: stat.paused ? 'paused' : 'run limit' };
+    const wasTest = gateDown(g);
+    g.calls++;   // counted when it goes out, so calls in flight count too
+    const x = await g.src.ext(sym, type);
+    const now = Date.now();
+    g.calls += (x.n || 1) - 1; g.asked.set(`${sym}:${type}`, now); g.fresh.set(`${sym}:${type}`, now);
+    if (x.st === 'ok') { g.fails = 0; g.okInRun = true; } else g.fails++;
+    if (x.st !== 'ok' && gateDown(g)) { g.lastAt = now; stat.paused = true; }   // three in a row (or the test failed): stop for this run, next test in 30 minutes
+    if (wasTest) { g.lastAt = now; g.testing = false; g.endTest(); }
+    return x;
+  } finally { g.running--; g.waiters.shift()?.(); }
+}
+async function saveGates(supa: any, gates: Gate[]) {
+  for (const g of gates) {
+    if (!g.ready) continue;
+    const rows: any[] = [{ symbol: '*', kind: `${g.src.name}:feed`, asked_at: new Date(g.lastAt || Date.now()).toISOString(), fails: g.fails }];
+    for (const [k, t] of g.fresh) { const [symbol, type] = k.split(':'); rows.push({ symbol, kind: `${g.src.name}:${type}`, asked_at: new Date(t).toISOString(), fails: 0 }); }
+    if (g.calls === 0 && !g.fresh.size) rows.length = 0;
+    if (rows.length) { const { error } = await supa.from('nasdaq_ask_log').upsert(rows, { onConflict: 'symbol,kind' }); if (error) console.error('[volume-source] state not saved:', String(error.message).slice(0, 100)); }
+  }
 }
 // What one measuring pass saw, for the feed monitor: how many Nasdaq calls worked / failed, why, and how long they took.
 type VolStat = { ok: number; fail: number; why: Record<string, number>; ms: number[]; unknown: number; callOk: number; callFail: number; paused: boolean; sess: '' | 'pre' | 'post' };
@@ -102,8 +173,8 @@ const hasBackground = () => typeof (globalThis as any).EdgeRuntime?.waitUntil ==
 // Today's running volume: regular session from Yahoo, pre-market / after-hours from Nasdaq; previous day's full volume from price_history.
 // STEP 257: the movers run asks for more symbols at once and measures them with more parallel requests (same run time as 60 symbols at 6); other callers keep 60 / 6.
 // 12/17: 30 parallel calls on top of ~100 stocks per run ended with Nasdaq refusing every connection (also from another network). Gentler: 12 at a time, 48 per run,
-// and a run STOPS asking Nasdaq as soon as the first 3 calls all fail (the next run tries again 2 minutes later).
-const MOVERS_PER_RUN = 48, MOVERS_PARALLEL = 12, MOVERS_BUDGET_MS = 45_000, NASDAQ_GIVE_UP_AFTER = 3;
+// 12/18: the knocking rules (down = one test call per 30 minutes; up = 6 at a time, 60 per run, same stock once per 10 minutes) are the VOLUME_SOURCES gate above.
+const MOVERS_PER_RUN = 48, MOVERS_PARALLEL = 12, MOVERS_BUDGET_MS = 45_000;
 // Every share counted once. Yahoo's day total (meta.regularMarketVolume) is the truth for the regular session; the 1-minute bars are used ONLY when that total is missing.
 // (12/17: LVWR's bars summed to 499.6M, exactly double the total of 255.7M. Taking the larger of the two stored the doubled number.)
 // Facts: the total already contains the pre-market shares (WIMI: Nasdaq pre 133.3M, Yahoo total 167.8M; pre + total would say 301M).
@@ -135,15 +206,25 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
   const diag: Record<string, any> = {};
   const out: Record<string, any> = {}, zero: any[] = [], unknown: string[] = [], touched: string[] = [];
   // Only a call made while ITS session is running counts for the feed monitor: a missing pre-market number asked for during the regular session is a catch-up and says nothing about whether the feed works now.
+  const gates = await loadGates(supa, syms, !!opt.dry);
   const ask = async (s: string, type: 'pre' | 'post', live: boolean): Promise<Ext> => {
-    if (stat.paused) return { v: null, st: 'fail', ms: 0, why: 'paused' };   // this run already saw Nasdaq refuse us: stop knocking
-    const x = await nasdaqExt(s, type);
-    if (x.st === 'ok') stat.callOk++; else stat.callFail++;
-    if (stat.callOk === 0 && stat.callFail >= NASDAQ_GIVE_UP_AFTER) stat.paused = true;   // the first calls of the run all failed: Nasdaq is refusing us, stop knocking
-    if (!live) return x;
-    stat.sess = type;
-    stat.ms.push(x.ms); if (x.st === 'ok') stat.ok++; else { stat.fail++; stat.why[x.why || 'failed'] = (stat.why[x.why || 'failed'] || 0) + 1; }
-    return x;
+    let last: Ext = { v: null, st: 'skip', ms: 0, why: 'no source' };
+    for (const g of gates) {
+      if (stat.paused) return { v: null, st: 'skip', ms: 0, why: 'paused' };   // this run already saw the source refuse us: stop knocking
+      if (g.testing && g.testDone) await within(g.testDone, 30_000, undefined);   // a test call is out: wait for its answer, then go on by the rules (up again, or still backing off)
+      const why = gateCheck(g, s, type);
+      if (why) { last = { v: null, st: 'skip', ms: 0, why }; continue; }   // not asked: says nothing about the source, so the feed monitor does not hear of it
+      const x = await gateCall(g, s, type, stat);
+      if (x.st === 'skip') { last = x; continue; }
+      if (x.st === 'ok') stat.callOk++; else stat.callFail++;
+      if (live) {   // only a call made while ITS session is running counts for the feed monitor (a catch-up in another session says nothing about the feed now)
+        stat.sess = type; stat.ms.push(x.ms);
+        if (x.st === 'ok') stat.ok++; else { stat.fail++; stat.why[x.why || 'failed'] = (stat.why[x.why || 'failed'] || 0) + 1; }
+      }
+      if (x.st === 'ok') return x;
+      last = x;
+    }
+    return last;
   };
   let i = 0;
   await Promise.all(Array.from({ length: parallel }, async () => { while (i < syms.length && Date.now() < stopAt) { const s = syms[i++];
@@ -199,6 +280,7 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
       else if (day === today) { if (Number(have[s]?.today_vol) > 0) touched.push(s); else zero.push(row); }   // every source answered and nothing traded: a real zero (kept out of the alert numbers, as before); an earlier reading is never lowered
     } catch (_) { unknown.push(s); } } }));
   stat.unknown += unknown.length;
+  if (!opt.dry) await saveGates(supa, gates);
   if (opt.dry) return diag;   // the read-only check saves nothing
   const rows = [...Object.values(out), ...zero];
   // no answer: an UNKNOWN reading (NULL), so the next run moves on to other movers, and nothing downstream mistakes it for 0.
@@ -325,8 +407,8 @@ Deno.serve(guard(async (req: Request) => {
       const timed = async (f: () => Promise<any>) => { const t0 = Date.now(); try { return { ...(await f()), ms: Date.now() - t0 }; } catch (e) { return { error: (e as any)?.name === 'TimeoutError' ? 'timeout' : 'no connection', ms: Date.now() - t0 }; } };
       const waitMs = Math.min(Math.max(Number(body.timeout_ms) || NASDAQ_TIMEOUT_MS, 1000), 25_000);   // the probe may wait longer than a real run does, to learn how slow Nasdaq really is
       const [nasPre, nasPost, yahoo, ys] = await Promise.all([
-        timed(async () => { const x = await nasdaqExt(sym, 'pre', waitMs); return { ok: x.st === 'ok', volume: x.v, why: x.why }; }),
-        timed(async () => { const x = await nasdaqExt(sym, 'post', waitMs); return { ok: x.st === 'ok', volume: x.v, why: x.why }; }),
+        timed(async () => { if (body.nasdaq !== true) return { ok: false, volume: null, why: 'not asked (probe asks Nasdaq only with nasdaq:true)' }; const x = await nasdaqExt(sym, 'pre', waitMs); return { ok: x.st === 'ok', volume: x.v, why: x.why }; }),
+        timed(async () => { if (body.nasdaq !== true) return { ok: false, volume: null, why: 'not asked (probe asks Nasdaq only with nasdaq:true)' }; const x = await nasdaqExt(sym, 'post', waitMs); return { ok: x.st === 'ok', volume: x.v, why: x.why }; }),
         timed(async () => { const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym.replace('.', '-'))}?range=1d&interval=1m&includePrePost=true`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) });
           const res = (await r.json().catch(() => null))?.chart?.result?.[0]; const tp = res?.meta?.currentTradingPeriod, ts: number[] = res?.timestamp || [], vol: number[] = res?.indicators?.quote?.[0]?.volume || [];
           let pre = 0, bars = 0; if (tp) ts.forEach((t, k) => { if (t >= tp.pre.start && t < tp.pre.end) { bars++; pre += vol[k] || 0; } });

@@ -56,13 +56,13 @@ ok(notes.length === 1 && notes[0].p_ok === 8 && notes[0].p_fail === 0 && texts()
 // 2) the feed is DOWN: unknown, never 0
 for (const [mode, why] of [['down', 'no connection'], ['slow', 'timeout'], ['blocked', 'blocked'], ['limited', 'rate limit'], ['error', 'server error'], ['junk', 'unreadable answer']]) {
   nas = mode; setup(); const t0 = Date.now(); res = await call({ mode: 'movers' }); const secs = (Date.now() - t0) / 1000;
-  ok(res.measured === 0 && res.unknown === 8 && res.nasdaq_failed === 8 && res.nasdaq_ok === 0, `${mode}: nothing measured, 8 UNKNOWN (${JSON.stringify(res)})`);
+  ok(res.measured === 0 && res.unknown === 8 && res.nasdaq_failed === 3 && res.nasdaq_ok === 0, `${mode}: nothing measured, 8 UNKNOWN (${JSON.stringify(res)})`);
   ok(all().every(r => r && r.today_vol === null && r.pre_vol === null && r.reg_vol === null && r.post_vol === null), `${mode}: every reading is saved as unknown (NULL), not 0`);
-  ok(notes.length === 1 && notes[0].p_ok === 0 && notes[0].p_fail === 8 && notes[0].p_why === why, `${mode}: the monitor is told every call failed, with the reason "${why}" (${notes[0] && notes[0].p_why})`);
+  ok(notes.length === 1 && notes[0].p_ok === 0 && notes[0].p_fail === 3 && notes[0].p_why === why, `${mode}: the monitor is told every call failed, with the reason "${why}" (${notes[0] && notes[0].p_why})`);
   if (mode === 'slow') ok(secs < 8 && secs >= 2.5, `slow: each call gives up at the limit, all 8 in parallel (${secs.toFixed(1)} s, not one after the other)`);
-  if (mode === 'junk') ok(nasCalls === 8, 'junk: an unreadable answer is not retried as another kind');
+  if (mode === 'junk') ok(nasCalls === 3, 'junk: an unreadable answer is not retried as another kind (3 calls, then the run stops)');
 }
-nas = 'down'; setup(); await call({ mode: 'movers' }); ok(nasCalls === 8, 'down: one try per stock (a failure does not trigger a second request)');
+nas = 'down'; setup(); await call({ mode: 'movers' }); ok(nasCalls === 3, 'down: 3 failed calls in a row and the run stops (a failure does not trigger a second request)');
 
 // 3) a real zero is not unknown
 nas = 'zero'; setup(); res = await call({ mode: 'movers' });
@@ -79,7 +79,8 @@ await call({ mode: 'movers' }); ok(va('FDA')[0].today_vol === 700, 'a later "no 
 
 // 5) recovered: the unknown readings are measured again and become numbers
 nas = 'down'; setup(); await call({ mode: 'movers' });
-const unknownRows = DB.tables.vol_accum.map(r => ({ ...r })); nas = 'ok'; DB.rpc.vol_feed_note = a => { notes.push(a); return 'up'; }; notes = [];
+const unknownRows = DB.tables.vol_accum.map(r => ({ ...r })); DB.tables.nasdaq_ask_log.forEach(r => { r.asked_at = new Date(Date.now() - 31 * 60_000).toISOString(); });   // 31 minutes later: the test call is due
+nas = 'ok'; DB.rpc.vol_feed_note = a => { notes.push(a); return 'up'; }; notes = [];
 res = await call({ mode: 'movers' });
 ok(res.measured === 8 && all().every(r => r.today_vol === 33150858) && unknownRows.every(r => r.today_vol === null), 'recovered: the same stocks now have real numbers');
 ok(texts().length === 1 && /back/i.test(texts()[0]) && flushes === 1, `recovered: ONE "volume feed is back" message, sent at once (${texts().join(' | ').slice(0, 80)})`);
@@ -112,11 +113,11 @@ ok(askedFinal === 1, `in the regular session a stock with a pre-market reading i
 globalThis.fetch = finalChart;
 
 // 8) probe: read-only look at every source from this server
-nas = 'ok'; yahooBars = 1000; setup(); DB.calls = []; res = await call({ mode: 'probe', symbol: 'lvwr' });
+nas = 'ok'; yahooBars = 1000; setup(); DB.calls = []; res = await call({ mode: 'probe', symbol: 'lvwr', nasdaq: true });
 ok(res.symbol === 'LVWR' && res.nasdaq_pre.ok === true && res.nasdaq_pre.volume === 33150858 && typeof res.nasdaq_pre.ms === 'number' && res.yahoo_chart.premarket_volume === 3000 && res.yahoo_chart.bars_in_premarket === 3 && res.yahoo_session.session === true, `probe: shows each source's answer and time (${JSON.stringify(res).slice(0, 150)}…)`);
 ok(!DB.calls.some(c => ['insert', 'upsert', 'update', 'delete'].includes(c[0])), 'probe: saves nothing');
-nas = 'slow'; res = await call({ mode: 'probe', symbol: 'LVWR' }); ok(res.nasdaq_pre.ok === false && res.nasdaq_pre.why === 'timeout', 'probe: a slow Nasdaq is reported as a timeout');
-nas = 'ok'; res = await call({ mode: 'probe', symbol: '../../etc' }); ok(/^[A-Z.\-]{1,7}$/.test(res.symbol), 'probe: the symbol is cleaned');
+nas = 'slow'; res = await call({ mode: 'probe', symbol: 'LVWR', nasdaq: true }); ok(res.nasdaq_pre.ok === false && res.nasdaq_pre.why === 'timeout', 'probe: a slow Nasdaq is reported as a timeout');
+nas = 'ok'; res = await call({ mode: 'probe', symbol: '../../etc', nasdaq: true }); ok(/^[A-Z.\-]{1,7}$/.test(res.symbol), 'probe: the symbol is cleaned');
 
 // 9) Yahoo has volume: it still counts when Nasdaq is down (a number is better than n/a)
 nas = 'down'; yahooBars = 1000; setup(); res = await call({ mode: 'movers' });
