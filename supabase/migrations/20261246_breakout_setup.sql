@@ -7,6 +7,7 @@
 -- Each setup also gets a CHECKLIST of 5 boxes (previous runner, small float, strong sector, similar stocks ran, news) and a RED FLAG (share sale / offering in the last 30 days).
 -- The boxes are worked out in SQL when the setup is found and refreshed every evening; every box is saved with its value and date (breakout_boxes) so we can test later which boxes work.
 -- The red flag comes from the official SEC EDGAR files, read by fast-scan (mode breakout_flags) at 8:01 PM ET, a few calls with an identifying User-Agent. If EDGAR does not answer it says "not checked", never "none".
+-- ALSO in this file (section 9): the same-day pattern "jump, sideways, breakout" (SETUP TODAY / BREAKOUT TODAY) with its price memory.
 -- A setup stays active for 5 trading days and ends early only when the price falls below 65% of the top.
 -- Active setups are kept on fast_watch (through alarm_needed_symbols, which fast_promote() already protects), so fast-scan prices them every minute.
 -- Nothing here calls any outside service. Muted tickers (tg_mute) get nothing. Every message is claimed in breakout_sent first, so a job that runs twice sends nothing twice.
@@ -234,15 +235,14 @@ language sql stable security definer set search_path = public as $fn$
 $fn$;
 
 
--- work out and SAVE the five boxes and the red flag for one setup and evening
-create or replace function public.breakout_boxes_one(p_id bigint, p_d date)
-returns void language plpgsql security definer set search_path = public as $fn$
-declare s public.breakout_setups; v_prev int; v_float numeric; v_fat date; v_out boolean := false; v_sector text; v_ind text; v_chg numeric; v_rank int;
+-- the five boxes and the red flag for one stock (no saving): used for the evening setups (breakout_boxes_one) and for the same-day pattern (intraday_boxes)
+create or replace function public.breakout_boxes_calc(p_symbol text, p_run_day date, p_d date)
+returns public.breakout_boxes language plpgsql security definer set search_path = public as $fn$
+declare s public.breakout_setups; b public.breakout_boxes; v_prev int; v_float numeric; v_fat date; v_out boolean := false; v_sector text; v_ind text; v_chg numeric; v_rank int;
   v_sim jsonb; v_news text; v_nat timestamptz; v_nstate text; v_fs text; v_ft text; v_fd date; v_fp numeric; v_sold boolean; v_fresh boolean;
   v_ok1 boolean; v_ok2 boolean; v_ok3 boolean; v_ok4 boolean; v_ok5 boolean;
 begin
-  select * into s from public.breakout_setups where id = p_id;
-  if not found then return; end if;
+  s.symbol := p_symbol; s.run_day := p_run_day;
   -- 1. previous runner: big days (high at least 1.3x the open) in the year before the run day
   select count(*)::int into v_prev from public.price_history
   where symbol = s.symbol and trading_date >= s.run_day - 365 and trading_date < s.run_day and open > 0 and high >= 1.3 * open;
@@ -273,16 +273,32 @@ begin
   v_ok3 := v_rank is not null and v_rank <= 3;
   v_ok4 := jsonb_array_length(v_sim) >= 1;
   v_ok5 := v_nstate = 'found';
+  b.d := p_d; b.prev_n := v_prev; b.prev_ok := v_ok1; b.float_shares := v_float; b.float_at := v_fat; b.float_outdated := v_out; b.float_ok := v_ok2;
+  b.sector := v_sector; b.industry := v_ind; b.sector_chg := v_chg; b.sector_rank := v_rank; b.sector_ok := v_ok3; b.sim := v_sim; b.sim_ok := v_ok4;
+  b.news_state := v_nstate; b.news_head := left(v_news, 120); b.news_at := v_nat; b.news_ok := v_ok5; b.boxes := v_ok1::int + v_ok2::int + v_ok3::int + v_ok4::int + v_ok5::int;
+  b.flag_state := v_fs; b.flag_text := v_ft; b.flag_date := v_fd; b.flag_px := v_fp; b.checked_at := now();
+  return b;
+end $fn$;
+
+-- work out and SAVE the five boxes and the red flag for one setup and evening
+create or replace function public.breakout_boxes_one(p_id bigint, p_d date)
+returns void language plpgsql security definer set search_path = public as $fn$
+declare s public.breakout_setups; b public.breakout_boxes;
+begin
+  select * into s from public.breakout_setups where id = p_id;
+  if not found then return; end if;
+  b := public.breakout_boxes_calc(s.symbol, s.run_day, p_d);
   insert into public.breakout_boxes (setup_id, d, prev_n, prev_ok, float_shares, float_at, float_outdated, float_ok, sector, industry, sector_chg, sector_rank, sector_ok,
                                      sim, sim_ok, news_state, news_head, news_at, news_ok, boxes, flag_state, flag_text, flag_date, flag_px)
-  values (p_id, p_d, v_prev, v_ok1, v_float, v_fat, v_out, v_ok2, v_sector, v_ind, v_chg, v_rank, v_ok3, v_sim, v_ok4, v_nstate, left(v_news, 120), v_nat, v_ok5,
-          (v_ok1::int + v_ok2::int + v_ok3::int + v_ok4::int + v_ok5::int), v_fs, v_ft, v_fd, v_fp)
+  values (p_id, p_d, b.prev_n, b.prev_ok, b.float_shares, b.float_at, b.float_outdated, b.float_ok, b.sector, b.industry, b.sector_chg, b.sector_rank, b.sector_ok,
+          b.sim, b.sim_ok, b.news_state, b.news_head, b.news_at, b.news_ok, b.boxes, b.flag_state, b.flag_text, b.flag_date, b.flag_px)
   on conflict (setup_id, d) do update set prev_n = excluded.prev_n, prev_ok = excluded.prev_ok, float_shares = excluded.float_shares, float_at = excluded.float_at,
     float_outdated = excluded.float_outdated, float_ok = excluded.float_ok, sector = excluded.sector, industry = excluded.industry, sector_chg = excluded.sector_chg,
     sector_rank = excluded.sector_rank, sector_ok = excluded.sector_ok, sim = excluded.sim, sim_ok = excluded.sim_ok, news_state = excluded.news_state,
     news_head = excluded.news_head, news_at = excluded.news_at, news_ok = excluded.news_ok, boxes = excluded.boxes, flag_state = excluded.flag_state,
     flag_text = excluded.flag_text, flag_date = excluded.flag_date, flag_px = excluded.flag_px, checked_at = now();
 end $fn$;
+
 
 -- every active setup, for the evening p_d
 create or replace function public.breakout_boxes_refresh(p_d date)
@@ -423,3 +439,78 @@ end $fn$;
 revoke all on function public.breakout_flags_kick() from public, anon, authenticated;
 grant execute on function public.breakout_flags_kick() to service_role;
 select cron.schedule('breakout-flags-eve', '1 0,1 * * 2-6', 'select public.breakout_flags_kick()');
+
+-- 9) SAME-DAY PATTERN "jump, sideways, breakout" (TKLF 12/18). The rules are in supabase/functions/_shared/intraday.ts (fast-scan runs them every minute).
+--    Messages: ⭐⭐⭐ SETUP TODAY (sideways found) and ⭐⭐⭐ BREAKOUT TODAY, each once per stock and day. They REPLACE the normal A-B-C-D (abcd-scan) message for that stock.
+--    Price memory: one price per minute, only for stocks on fast_watch that are up 20% or more today, kept 1 day. Nothing is fetched for it: fast-scan already has the prices.
+create table if not exists public.intraday_px (
+  symbol text not null check (symbol ~ '^[A-Z][A-Z0-9.\-]{0,9}$'),
+  d date not null,
+  at timestamptz not null,
+  px numeric not null,
+  day_low numeric,          -- the session low at that minute (the jump may start before the memory does)
+  primary key (symbol, at)
+);
+create index if not exists intraday_px_day on public.intraday_px (d, symbol);
+create table if not exists public.intraday_sent (
+  symbol text not null check (symbol ~ '^[A-Z][A-Z0-9.\-]{0,9}$'),
+  d date not null,
+  kind text not null check (kind in ('S', 'B')),   -- S = setup, B = breakout
+  px numeric,
+  at timestamptz not null default now(),
+  primary key (symbol, d, kind)
+);
+alter table public.intraday_px enable row level security;
+alter table public.intraday_sent enable row level security;
+revoke all on public.intraday_px from public, anon, authenticated;
+revoke all on public.intraday_sent from public, anon, authenticated;
+
+-- today's prices as 5-minute points (one row per stock: a JSON list), so a long day is still one short answer
+create or replace function public.intraday_series(p_symbols text[])
+returns table(symbol text, pts jsonb) language sql stable security definer set search_path = public as $fn$
+  select x.symbol, jsonb_agg(jsonb_build_object('t', x.b, 'hi', x.hi, 'lo', x.lo, 'low0', x.dl) order by x.b)
+  from (select p.symbol, floor(extract(epoch from p.at) / 300)::bigint * 300 b, max(p.px) hi, min(p.px) lo, min(p.day_low) dl
+        from public.intraday_px p
+        where p.d = (now() at time zone 'America/New_York')::date and p.symbol = any(p_symbols)
+        group by 1, 2) x
+  group by x.symbol
+$fn$;
+
+-- one message = one claim; muted tickers get nothing; a job that runs twice sends nothing twice
+create or replace function public.intraday_claim(p_symbol text, p_kind text, p_px numeric default null)
+returns boolean language plpgsql security definer set search_path = public as $fn$
+declare v_got int;
+begin
+  if p_kind not in ('S', 'B') or p_symbol is null or p_symbol !~ '^[A-Z][A-Z0-9.\-]{0,9}$' then return false; end if;
+  if exists (select 1 from public.tg_mute m where m.symbol = p_symbol) then return false; end if;
+  insert into public.intraday_sent (symbol, d, kind, px) values (p_symbol, (now() at time zone 'America/New_York')::date, p_kind, p_px) on conflict do nothing;
+  get diagnostics v_got = row_count;
+  return v_got = 1;
+end $fn$;
+
+-- abcd-scan asks this before it sends its own C / D message: a stock with a same-day pattern message today gets only the pattern message
+create or replace function public.intraday_has(p_symbol text)
+returns boolean language sql stable security definer set search_path = public as $fn$
+  select exists (select 1 from public.intraday_sent s where s.symbol = p_symbol and s.d = (now() at time zone 'America/New_York')::date)
+$fn$;
+
+-- the five boxes and the red flag for the stock, as of today (the same rules as the evening setups; the run day is today)
+create or replace function public.intraday_boxes(p_symbol text)
+returns public.breakout_boxes language sql stable security definer set search_path = public as $fn$
+  select * from public.breakout_boxes_calc(p_symbol, (now() at time zone 'America/New_York')::date, (now() at time zone 'America/New_York')::date)
+$fn$;
+
+-- the price memory lives 1 day
+create or replace function public.intraday_clean() returns int
+language plpgsql security definer set search_path = public as $fn$
+declare v int;
+begin
+  delete from public.intraday_px where at < now() - interval '1 day';
+  get diagnostics v = row_count;
+  delete from public.intraday_sent where d < (now() at time zone 'America/New_York')::date - 30;
+  return v;
+end $fn$;
+
+revoke all on function public.intraday_series(text[]), public.intraday_claim(text, text, numeric), public.intraday_has(text), public.intraday_boxes(text), public.intraday_clean() from public, anon, authenticated;
+grant execute on function public.intraday_series(text[]), public.intraday_claim(text, text, numeric), public.intraday_has(text), public.intraday_boxes(text), public.intraday_clean() to service_role;
+select cron.schedule('intraday-clean', '17 * * * *', 'select public.intraday_clean()');

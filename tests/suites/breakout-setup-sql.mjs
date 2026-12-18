@@ -213,6 +213,32 @@ await flatRun('SYNS', 2.0); await flatRun('SYNT', 2.1);
 ok(!(await onlyHas('SYNS')) && (await onlyHas('SYNT')), 'an unadjusted reverse split (a flat day at exactly 2.0x) is ignored; a flat day at 2.1x is a real run');
 await db.exec(`delete from price_history where symbol in ('SYNS', 'SYNT'); delete from telegram_outbox; delete from flush_log`);
 
+
+// ---- the same-day pattern: price memory, claims, boxes
+const ET = (await q(`select (now() at time zone 'America/New_York')::date d`))[0].d.toISOString().slice(0, 10);
+ok(['intraday_px', 'intraday_sent'].every(x => new RegExp('alter table public\\.' + x + ' enable row level security').test(migration) && new RegExp('revoke all on public\\.' + x + ' from public, anon, authenticated').test(migration)), 'price memory and sent log: row level security on, nothing for anon or signed-in users');
+await db.exec(`insert into intraday_px (symbol, d, at, px, day_low) select 'TKLF', '${ET}', now() - interval '12 minutes' + g * interval '1 minute', 2 + g * 0.01, 1.45 from generate_series(0, 11) g;
+  insert into intraday_px (symbol, d, at, px, day_low) values ('OLDD', '${ET}', now() - interval '26 hours', 1, 1)`);
+const ser = await q(`select * from public.intraday_series(array['TKLF', 'NONE'])`);
+ok(ser.length === 1 && ser[0].symbol === 'TKLF' && ser[0].pts.length >= 2 && ser[0].pts.every(p => p.low0 === 1.45 && p.hi >= p.lo), 'the memory comes back as 5-minute points (hi, lo, the day low)');
+ok((await q(`select public.intraday_claim('TKLF', 'S', 2.1) g`))[0].g === true && (await q(`select public.intraday_claim('TKLF', 'S', 2.2) g`))[0].g === false && (await q(`select public.intraday_claim('TKLF', 'B', 2.35) g`))[0].g === true, 'setup and breakout are each claimed once per stock and day');
+ok((await q(`select public.intraday_has('TKLF') h`))[0].h === true && (await q(`select public.intraday_has('NOPE') h`))[0].h === false, 'abcd-scan can ask "does this stock have a pattern message today?"');
+await db.exec(`insert into tg_mute values ('MUTD')`);
+ok((await q(`select public.intraday_claim('MUTD', 'S') g`))[0].g === false && (await q(`select public.intraday_claim('bad;x', 'S') g`))[0].g === false && (await q(`select public.intraday_claim('TKLF', 'Z') g`))[0].g === false, 'muted ticker, bad ticker, bad kind: refused');
+await db.exec(`delete from tg_mute`);
+await db.exec(`insert into market_symbols values ('TKLF', 'NASDAQ', 'x', 'Health', 'Biotech'); insert into symbol_float values ('TKLF', 364000, 400000, now(), null)`);
+const tb = (await q(`select * from public.intraday_boxes('TKLF')`))[0];
+ok(tb && +tb.float_shares === 364000 && tb.float_ok === true && tb.boxes >= 1 && tb.flag_state === 'not checked', 'the boxes for TKLF today: float 364K is a small float; no EDGAR answer = "not checked"');
+await db.exec(`select public.breakout_flag_save('TKLF', 'none')`);
+ok((await q(`select flag_state from public.intraday_boxes('TKLF')`))[0].flag_state === 'none', 'with an EDGAR answer of nothing: "none"');
+ok((await q(`select public.intraday_clean() n`))[0].n === 1 && (await q(`select count(*)::int c from intraday_px where symbol = 'OLDD'`))[0].c === 0 && (await q(`select count(*)::int c from intraday_px where symbol = 'TKLF'`))[0].c === 12, 'the memory is deleted after 1 day (only the 26-hour-old price goes)');
+for (const role of ['anon', 'authenticated']) {
+  await db.exec(`grant usage on schema public to ${role}; set role ${role}`);
+  const e1 = await db.query(`select * from public.intraday_px`).catch(e => e), e2 = await db.query(`select public.intraday_claim('X', 'S')`).catch(e => e), e3 = await db.query(`select * from public.intraday_series(array['TKLF'])`).catch(e => e);
+  await db.exec('reset role');
+  ok(e1 instanceof Error && e2 instanceof Error && e3 instanceof Error, `${role}: cannot read the memory or use the functions`);
+}
+
 // ---- nobody but the server
 for (const role of ['anon', 'authenticated']) {
   await db.exec(`grant usage on schema public to ${role}; set role ${role}`);
