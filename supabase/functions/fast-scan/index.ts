@@ -34,6 +34,9 @@
 //  mode "diag": checks the bot (webhook / another program already reading its messages) without reading any message.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { addTier } from "../_shared/tier.ts";
+import { breakoutPass, type Bar } from "../_shared/breakout.ts";
+import { checkSymbol } from "../_shared/edgar_flags.ts";
+import { intradayPass, type Pt } from "../_shared/intraday.ts";
 import { meterSquares } from "../_shared/meter.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { guard } from '../_shared/guard.ts';
@@ -327,6 +330,14 @@ async function tg(method: string, params: Record<string, unknown>): Promise<any>
   } catch (e) { return { ok: false, description: String(e).split(token).join('***') }; }
 }
 
+// Breakout setup helpers. Yahoo 15-minute regular-session bars for ONE stock with an active setup (a handful of stocks, and only in the first minutes of each quarter hour).
+const etClock = (sec: number) => new Date(sec * 1000).toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+async function breakoutBars(sym: string): Promise<Bar[]> {
+  const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym.replace('.', '-'))}?range=5d&interval=15m`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) });
+  const res = (await r.json())?.chart?.result?.[0], ts: number[] = res?.timestamp || [], vol: number[] = res?.indicators?.quote?.[0]?.volume || [];
+  return ts.map((t, k) => ({ t, v: Number(vol[k]) })).filter(b => Number.isFinite(b.v));
+}
+
 async function commands(supa: any): Promise<number> {
   const chat = String(Deno.env.get('TELEGRAM_CHAT_ID') || '');
   const { data: st } = await supa.from('tg_state').select('key,val').in('key', ['tg_poll', 'tg_offset']);
@@ -380,6 +391,26 @@ async function volnaClaim(supa: any, symbol: string): Promise<boolean> {
   try { const { data, error } = await supa.rpc('volna_claim', { p_symbol: symbol, p_src: 'fast' }); return !error && data === true; } catch (_) { return false; }
 }
 
+// SEC EDGAR, read politely: the app says who it is, one request at a time, 200 ms apart (the SEC allows 10 a second).
+const SEC_UA = 'StockPulse Pro research admin@evolutionx4u.com';
+async function secGet(url: string, json: boolean): Promise<any | null> {
+  try { const r = await fetch(url, { headers: { 'User-Agent': SEC_UA, 'Accept': json ? 'application/json' : 'text/html' }, signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) return null; return json ? await r.json() : (await r.text()).slice(0, 400_000); } catch (_) { return null; }
+}
+let cikCache: { at: number; map: Record<string, number> } | null = null;
+async function cikMap(): Promise<Record<string, number> | null> {
+  if (cikCache && Date.now() - cikCache.at < 6 * 3600_000) return cikCache.map;
+  const j = await secGet('https://www.sec.gov/files/company_tickers.json', true); if (!j) return null;
+  const map: Record<string, number> = {}; for (const k of Object.keys(j)) map[String(j[k].ticker).toUpperCase()] = Number(j[k].cik_str);
+  cikCache = { at: Date.now(), map }; return map;
+}
+async function edgarFlag(supa: any, sym: string, today: string) {
+  const map = await cikMap();
+  const f = await checkSymbol(map ? (map[sym] ?? null) : null, today, { getJson: (u) => secGet(u, true), getText: (u) => secGet(u, false), pause: () => new Promise(r => setTimeout(r, 200)) });
+  await supa.rpc('breakout_flag_save', { p_symbol: sym, p_state: f.state, p_kind: f.kind ?? null, p_event: f.event_date ?? null, p_shares: f.shares ?? null, p_px: f.px ?? null, p_form: f.form ?? null, p_source: f.source ?? null });
+  return f;
+}
+
 async function flush() {
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   try { const r = await fetch(Deno.env.get('SUPABASE_URL')! + '/functions/v1/telegram-outbox', { method: 'POST',
@@ -422,6 +453,24 @@ Deno.serve(guard(async (req: Request) => {
           return { status: r.status, bars_in_premarket: bars, premarket_volume: pre, regular_volume: res?.meta?.regularMarketVolume ?? null }; }),
         timed(async () => { const y = await yahooSession(); return { session: !!y }; })]);
       return Response.json({ symbol: sym, nasdaq_pre: nasPre, nasdaq_post: nasPost, yahoo_chart: yahoo, yahoo_session: ys });
+    }
+
+    if (body.mode === 'breakout_flags') {   // 8:01 PM ET: the red flag (share sale / offering / reverse split in 30 days) from SEC EDGAR for tonight's breakout candidates. Reads only; saves through breakout_flag_save.
+      const work = async () => {
+        const { data: cand, error: cErr } = await supa.rpc('breakout_candidates');
+        if (cErr) throw new Error(cErr.message);
+        const syms: string[] = [...new Set((cand || []).map((r: any) => String(r.symbol)))].slice(0, 40);
+        if (!syms.length) return { asked: 0 };
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+        let flagged = 0, none = 0, notChecked = 0;
+        for (const sym of syms) {
+          const f = await edgarFlag(supa, sym, today);
+          if (f.state === 'flag') flagged++; else if (f.state === 'none') none++; else notChecked++;
+        }
+        return { asked: syms.length, flagged, none, not_checked: notChecked };
+      };
+      if (hasBackground()) { background(work().catch(e => console.error('[breakout_flags]', String(e).slice(0, 160)))); return Response.json({ accepted: true }); }
+      return Response.json(await work());
     }
 
     if (body.mode === 'movers') {   // STEP 94: today's volume for the biggest movers (up / down 5%+, $0.025–$100; the 10%+ ones are re-measured every run) — feeds the 🌅 Live scan
@@ -500,7 +549,7 @@ Deno.serve(guard(async (req: Request) => {
       return c ? c.px : null;
     };
 
-    const msgs: string[] = [], alerts: any[] = [], keep: string[] = [], sessUp: any[] = [];
+    const msgs: string[] = [], alerts: any[] = [], keep: string[] = [], sessUp: any[] = [], pxRows: any[] = [];
     for (const s of got) {
       const { px, pct, vol, sess, sk } = q[s];
       const p1 = at(s, 1), p5 = at(s, 5);
@@ -509,6 +558,8 @@ Deno.serve(guard(async (req: Request) => {
       const key = `${s}:${sk}`, ss = sk && !sessErr && sessRows ? (sessMap[key] || { symbol: s, d: et.date, sess: sk, hi: px, lo: px, hi_sent: null, lo_sent: null }) : null;
       const newHi = ss && px > Number(ss.hi), newLo = ss && px < Number(ss.lo);
       if (ss) { ss.hi = Math.max(Number(ss.hi), px); ss.lo = Math.min(Number(ss.lo), px); ss.updated_at = nowIso; sessUp.push(ss); }
+      // price memory for the same-day pattern: one price a minute, only stocks up 20%+ today (no extra calls: this is the price we already have)
+      if (pct != null && isFinite(pct) && pct >= 20) pxRows.push({ symbol: s, d: et.date, at: nowIso.slice(0, 17) + '00.000Z', px, day_low: ss ? Number(ss.lo) : null });
       const extSess = sk === 'pre' || sk === 'post';
       if (px < MIN_PRICE || (!extSess && px * vol < MIN_DOLLARS)) continue;   // extended hours: checked below with today's volume
       const tail = `${pct != null && isFinite(pct) ? ` · ${pct >= 0 ? '+' : ''}${Math.round(pct)}% ${sk === 'post' ? 'vs close' : 'today'}` : ''}${sess}\nSTOP ${s} to mute`;
@@ -537,6 +588,7 @@ Deno.serve(guard(async (req: Request) => {
       }
     }
     if (sessUp.length) for (let i = 0; i < sessUp.length; i += 500) await supa.from('fast_session').upsert(sessUp.slice(i, i + 500), { onConflict: 'symbol,d,sess' });
+    if (pxRows.length) { try { await supa.from('intraday_px').upsert(pxRows, { onConflict: 'symbol,at' }); } catch (e) { console.error('[intraday_px]', String(e).slice(0, 120)); } }   // before the migration: the table is missing, nothing happens
 
     await supa.from('fast_ticks').insert(got.map(s => ({ symbol: s, at: nowIso, px: q[s].px, pct: isFinite(Number(q[s].pct)) ? q[s].pct : null, vol: q[s].vol > 0 ? q[s].vol : null })));   // vol = Yahoo's cumulative regular-session volume (alarm type 3 / 4)
     await supa.from('fast_ticks').delete().lt('at', new Date(now.getTime() - 20 * 60_000).toISOString());
@@ -586,6 +638,38 @@ Deno.serve(guard(async (req: Request) => {
         return runners.has(a.symbol) && (a.kind === '1m' || a.kind === '5m' || a.kind === 'hi') ? (bar[a.symbol] ? bar[a.symbol] + '\n' : '') + (big.has(a.symbol) ? '🔥🔥 RUNNER ' : '🔥 RUNNER ') + t : t; });
       await supa.from('telegram_outbox').insert(await Promise.all(texts.map(async text => ({ text: await addTier(supa, text) })))); await flush();
     }
+    // BREAKOUT SETUP (B volume up / C get ready / D breakout): the active setups are on fast_watch, so their quotes are in q. A failure here never stops the scan.
+    try {
+      const { data: setups, error: bsErr } = await supa.rpc('breakout_live');
+      if (bsErr) console.error('[breakout]', bsErr.message);
+      else if ((setups || []).some((s: any) => q[s.symbol])) {
+        const quotes = Object.fromEntries(Object.entries(q).map(([k, v]) => [k, { px: v.px, vol: v.vol, sk: v.sk }]));
+        const texts = await breakoutPass((setups || []).map((s: any) => ({ ...s, top: Number(s.top), base_low: Number(s.base_low), boxes: s.boxes == null ? null : Number(s.boxes), flag: s.flag === true })), quotes, {
+          claim: async (id, kind, px) => { const { data } = await supa.rpc('breakout_claim', { p_id: id, p_kind: kind, p_px: px }); return data === true; },
+          end: async (id) => { await supa.rpc('breakout_end', { p_id: id }); },
+          bars: breakoutBars, etMins: et.mins, nowS: Math.floor(now.getTime() / 1000), isOpenBar: (t) => etClock(t) === '09:30' });
+        if (texts.length) { await supa.from('telegram_outbox').insert(await Promise.all(texts.map(async text => ({ text: await addTier(supa, text) })))); await flush(); }
+      }
+    } catch (e) { console.error('[breakout]', String(e).slice(0, 160)); }
+    // SAME-DAY PATTERN (jump, sideways, breakout): from the price memory of the stocks that are up 20%+. A failure here never stops the scan.
+    try {
+      const { data: ser, error: serErr } = await supa.rpc('intraday_series', { p_symbols: got });
+      if (serErr) console.error('[intraday]', serErr.message);
+      else if (Array.isArray(ser) && ser.length) {
+        const series: Record<string, Pt[]> = {};
+        for (const r of ser) series[r.symbol] = (r.pts || []).map((p: any) => ({ t: Number(p.t), hi: Number(p.hi), lo: Number(p.lo), low0: p.low0 == null ? undefined : Number(p.low0) }));
+        const quotes = Object.fromEntries(Object.entries(q).map(([k, v]) => [k, { px: v.px, vol: v.vol, sk: v.sk }]));
+        const texts = await intradayPass(series, quotes, {
+          nowS: Math.floor(now.getTime() / 1000),
+          claim: async (symbol, kind, px) => { const { data } = await supa.rpc('intraday_claim', { p_symbol: symbol, p_kind: kind, p_px: px }); return data === true; },
+          boxes: async (symbol) => {
+            let { data } = await supa.rpc('intraday_boxes', { p_symbol: symbol });
+            if (data && data.flag_state === 'not checked') { await within(edgarFlag(supa, symbol, et.date), 12_000, null); ({ data } = await supa.rpc('intraday_boxes', { p_symbol: symbol })); }   // no fresh EDGAR check yet: a few calls now
+            return data ? { boxes: data.boxes == null ? null : Number(data.boxes), float_shares: data.float_shares == null ? null : Number(data.float_shares), flag_state: data.flag_state, flag_text: data.flag_text } : null;
+          } });
+        if (texts.length) { await supa.from('telegram_outbox').insert(await Promise.all(texts.map(async text => ({ text: await addTier(supa, text) })))); await flush(); }
+      }
+    } catch (e) { console.error('[intraday]', String(e).slice(0, 160)); }
     // the end-of-run volume refresh never holds the answer: it finishes in the background (without a background runner, e.g. in tests, it is awaited)
     if (hasBackground()) background(refreshP);
     const refreshed = hasBackground() ? 'background' : await refreshP;

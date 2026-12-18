@@ -102,6 +102,8 @@ Deno.serve(guard(async (req: Request) => {
       const { data: up, error } = await supa.from('abcd_setups').upsert(row, { onConflict: 'symbol,tf,d,a_start_t' }).select('id, c_alerted_at, d_alerted_at');
       if (error || !up || !up[0]) { console.error('[abcd] upsert', sym, error?.message); continue; }
       const id = up[0].id; if (muted.has(sym)) continue;
+      // a stock with a same-day pattern message today (SETUP TODAY / BREAKOUT TODAY) gets that message instead: no doubles. No answer (SQL not run yet) = send as before.
+      try { const { data: own } = await supa.rpc('intraday_has', { p_symbol: sym }); if (own === true) continue; } catch (_) { /**/ }
       const claim = async (col: 'c_alerted_at' | 'd_alerted_at', text: string) => {
         const { data: ok } = await supa.from('abcd_setups').update({ [col]: new Date().toISOString() }).eq('id', id).is(col, null).select('id');
         if (ok && ok.length) { const tiered = await addTier(supa, text); await supa.from('telegram_outbox').insert(test ? { text: tiered, parse_mode: 'HTML', status: 'test' } : { text: tiered, parse_mode: 'HTML' }); sent++; }
