@@ -246,4 +246,17 @@ for (const role of ['anon', 'authenticated']) {
   await db.exec('reset role');
   ok(e1 instanceof Error && e2 instanceof Error && e3 instanceof Error, `${role}: cannot read the tables or run the functions`);
 }
+
+// ---- every function this file creates is locked (the public key must reach none of them); alarm_needed_symbols keeps its old rights
+const created = [...new Set([...migration.matchAll(/create or replace function public\.(\w+)\(/g)].map(m => m[1]))].filter(n => n !== 'alarm_needed_symbols');
+const open = [];
+for (const name of created) {
+  const r = await db.query(`select p.oid::regprocedure::text as sig,
+      has_function_privilege('anon', p.oid, 'execute') as a, has_function_privilege('authenticated', p.oid, 'execute') as u,
+      has_function_privilege('service_role', p.oid, 'execute') as s
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = $1`, [name]);
+  if (!r.rows.length) open.push(name + ' (missing)');
+  for (const row of r.rows) if (row.a || row.u || !row.s) open.push(row.sig);
+}
+ok(created.length >= 20 && open.length === 0, `all ${created.length} functions in the file are locked (anon and signed-in cannot run them, the server can)` + (open.length ? ': ' + open.join(', ') : ''));
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED'); process.exit(fails ? 1 : 0);

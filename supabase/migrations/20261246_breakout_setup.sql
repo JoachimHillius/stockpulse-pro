@@ -93,7 +93,10 @@ language sql stable security definer set search_path = public as $fn$
     select ph.symbol, ph.trading_date d, ph.high, ph.low, ph.close, ph.volume,
            lag(ph.close) over (partition by ph.symbol order by ph.trading_date) prev_close,
            avg(ph.volume) over (partition by ph.symbol order by ph.trading_date rows between 20 preceding and 1 preceding) avg20,
-           count(ph.volume) over (partition by ph.symbol order by ph.trading_date rows between 20 preceding and 1 preceding) n20
+           count(ph.volume) over (partition by ph.symbol order by ph.trading_date rows between 20 preceding and 1 preceding) n20,
+           -- days after this one (newest = 0) and the stock's last day: worked out once here, not by a scan of this list for every candidate
+           (row_number() over (partition by ph.symbol order by ph.trading_date desc) - 1)::int n_after,
+           max(ph.trading_date) over (partition by ph.symbol) last_d
     from public.price_history ph
     where ph.trading_date between p_d - 70 and p_d and ph.close > 0 and ph.high > 0 and ph.low > 0
   ),
@@ -109,9 +112,9 @@ language sql stable security definer set search_path = public as $fn$
   lastrun as (select distinct on (r.symbol) r.* from runs r order by r.symbol, r.d desc),
   cand as (
     select r.symbol, r.d run_day, r.close run_close, r.volume run_vol, (r.close / r.prev_close - 1) * 100 run_pct,
-           (select count(*) from h x where x.symbol = r.symbol and x.d > r.d)::int n
+           r.n_after n
     from lastrun r
-    where exists (select 1 from h x where x.symbol = r.symbol and x.d = p_d)
+    where r.last_d = p_d
   ),
   since as (
     select c.symbol, c.run_day, c.run_close, c.run_vol, c.run_pct, c.n, x.d, x.high, x.low, x.close, x.volume
@@ -383,6 +386,12 @@ revoke all on function public.breakout_sector_rank(date), public.breakout_flag_t
   public.breakout_candidates(date), public.breakout_flag_save(text, text, text, date, numeric, numeric, text, text) from public, anon, authenticated;
 grant execute on function public.breakout_sector_rank(date), public.breakout_flag_text(text), public.breakout_boxes_one(bigint, date), public.breakout_boxes_refresh(date),
   public.breakout_candidates(date), public.breakout_flag_save(text, text, text, date, numeric, numeric, text, text) to service_role;
+
+-- The helpers below were left open (public could call them with the public key); breakout_boxes_calc is security definer and reads private tables.
+revoke all on function public.breakout_boxes_calc(text, date, date), public.breakout_text_a(public.breakout_setups, public.breakout_boxes),
+  public.breakout_box_line(boolean, text), public.breakout_px(numeric), public.breakout_sale_px(numeric) from public, anon, authenticated;
+grant execute on function public.breakout_boxes_calc(text, date, date), public.breakout_text_a(public.breakout_setups, public.breakout_boxes),
+  public.breakout_box_line(boolean, text), public.breakout_px(numeric), public.breakout_sale_px(numeric) to service_role;
 
 -- 6) what fast-scan needs every minute: the active setups of stocks that are not muted, and which messages already went out
 drop function if exists public.breakout_live();
