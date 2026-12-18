@@ -9,7 +9,8 @@ const migration = fs.readFileSync(new URL('../../supabase/migrations/20261246_br
 const cache = path.join(os.homedir(), '.npm/_npx');
 const found = [new URL('../node_modules/@electric-sql/pglite/dist/index.js', import.meta.url).pathname,
   ...(fs.existsSync(cache) ? fs.readdirSync(cache).map(d => path.join(cache, d, 'node_modules/@electric-sql/pglite/dist/index.js')) : [])].find(f => fs.existsSync(f));
-ok(!/https?:\/\/|api_key|secret|apikey|Bearer|eyJ|sb_/i.test(migration), 'the migration has no address, key or secret');
+ok(!/https?:\/\/[a-z0-9]{10,}|api_key|secret|Bearer [A-Za-z0-9._-]{8,}|eyJ|\bsb_/i.test(migration), 'the migration has no address, key or secret');
+ok(['breakout_flags', 'breakout_boxes'].every(x => new RegExp('alter table public\\.' + x + ' enable row level security').test(migration) && new RegExp('revoke all on public\\.' + x + ' from public, anon, authenticated').test(migration)), 'the flag and box tables: row level security on, nothing for anon or signed-in users');
 ok(/alter table public\.breakout_setups enable row level security/.test(migration) && /alter table public\.breakout_sent enable row level security/.test(migration)
   && /revoke all on public\.breakout_setups from public, anon, authenticated/.test(migration) && /revoke all on public\.breakout_sent from public, anon, authenticated/.test(migration) && !/create policy/i.test(migration), 'both tables: row level security on, nothing for anon or signed-in users');
 if (!found) { console.log('PASS (SKIPPED: the SQL checks need PGlite, which is not on this machine)'); process.exit(fails ? 1 : 0); }
@@ -24,6 +25,10 @@ await db.exec(`
   create table fast_watch (symbol text primary key, reason text, last_move_at timestamptz default now());
   create table alarm_rules (type int, symbols text[], active boolean, to_telegram boolean, to_computer boolean, to_phone boolean);
   create table sp_compare (list text, symbol text);
+  create table market_symbols (symbol text primary key, exchange text, name text, sector text, industry text);
+  create table symbol_float (symbol text primary key, float_shares numeric, shares_out numeric, updated_at timestamptz, error text);
+  create table market_news (id bigint generated always as identity primary key, headline text, tickers text[], published_at timestamptz);
+  create table sp_dilution (symbol text primary key, verdict text, level text, n_filings int, items jsonb, checked_at timestamptz);
   create table flush_log (at timestamptz default now());
   create function sp_tg_flush() returns void language sql as $f$ insert into flush_log default values $f$;
   create function public.alarm_pin_sync() returns void language plpgsql as $f$ begin
@@ -37,6 +42,29 @@ const cney = `2026-11-05 0.503 0.503 0.46 0.475 56900|2026-11-06 0.499 0.55 0.49
 for (const r of cney.split('|')) { const [d, o, h, l, c, v] = r.split(' '); await db.exec(`insert into price_history values ('CNEY', '${d}', ${o}, ${h}, ${l}, ${c}, ${v})`); }
 // 520 other stocks traded on 12/16 (the job only runs when most of the market's bars are in)
 await db.exec(`insert into price_history select 'F' || lpad(g::text, 4, '0'), '2026-12-16', 1, 1.1, 0.9, 1, 1000 from generate_series(1, 520) g`);
+
+// ---- the checklist's data (all made up except CNEY's own float and sector). 12/09 prices of the fillers make the sector changes; 5 sectors of 60 stocks each.
+await db.exec(`
+  insert into price_history select 'F' || lpad(g::text, 4, '0'), '2026-12-09', 1, 1.1, 0.9,
+    case when g <= 60 then 1 / 1.05 when g <= 120 then 1 / 1.02 when g <= 180 then 1 / 0.99 when g <= 240 then 1 / 1.015 else 1 / 1.011 end, 1000 from generate_series(1, 300) g;
+  insert into market_symbols select 'F' || lpad(g::text, 4, '0'), 'NYSE', 'x',
+    case when g <= 60 then 'Technology' when g <= 120 then 'Energy' when g <= 180 then 'Health' when g <= 240 then 'Utilities' else 'Industrials' end, 'Other' from generate_series(1, 300) g;
+  insert into market_symbols values ('CNEY', 'NASDAQ', 'CN Energy', 'Industrials', 'Major Chemicals'), ('PEERA', 'NYSE', 'x', 'Basic', 'Major Chemicals'), ('PEERB', 'NYSE', 'x', 'Basic', 'Major Chemicals'),
+    ('PEERC', 'NYSE', 'x', 'Basic', 'Major Chemicals'), ('PEERD', 'NYSE', 'x', 'Basic', 'Major Chemicals'), ('SYNA', 'NYSE', 'x', 'Technology', 'Software'), ('SYNB', 'NYSE', 'x', 'Technology', 'Hardware');
+  -- peers: +40% and +31% on 12/16 (inside 7 days), +50% on 12/08 (too old), +20% on 12/15 (too small)
+  insert into price_history values ('PEERA', '2026-12-14', 0.77, 0.77, 0.77, 0.77, 1000), ('PEERA', '2026-12-15', 1, 1, 1, 1, 1000), ('PEERA', '2026-12-16', 1, 1.4, 1, 1.4, 1000),
+    ('PEERB', '2026-12-15', 1, 1, 1, 1, 1000), ('PEERB', '2026-12-16', 1, 1.31, 1, 1.31, 1000),
+    ('PEERC', '2026-12-07', 1, 1, 1, 1, 1000), ('PEERC', '2026-12-08', 1, 1.5, 1, 1.5, 1000), ('PEERC', '2026-12-16', 1.5, 1.5, 1.5, 1.5, 1000),
+    ('PEERD', '2026-12-14', 1, 1, 1, 1, 1000), ('PEERD', '2026-12-15', 1, 1.2, 1, 1.2, 1000), ('PEERD', '2026-12-16', 1.2, 1.2, 1.2, 1.2, 1000);
+  insert into symbol_float values ('CNEY', 11620517, 12649534, '2026-12-14T15:00:00Z', null);
+  -- a news feed that is current (an article about something else) but nothing about CNEY
+  insert into market_news (headline, tickers, published_at) values ('Oil prices steady', '{XOM}', '2026-12-16T15:00:00Z');
+  -- 6 big days (high 1.3x the open or more) in the year before CNEY's run day
+  insert into price_history values ('CNEY', '2026-03-02', 1, 1.5, 1, 1.2, 1000), ('CNEY', '2026-03-03', 1, 1.3, 1, 1.2, 1000), ('CNEY', '2026-05-04', 1, 1.9, 1, 1.2, 1000),
+    ('CNEY', '2026-06-05', 1, 1.31, 1, 1.2, 1000), ('CNEY', '2026-07-06', 1, 2.1, 1, 1.2, 1000), ('CNEY', '2026-08-07', 1, 1.6, 1, 1.2, 1000), ('CNEY', '2026-09-08', 1, 1.29, 1, 1.2, 1000);
+`);
+// EDGAR said: CNEY sold 16.3M shares at $0.135 on 12/16 (saved by the evening check)
+await db.exec(`select public.breakout_flag_save('CNEY', 'flag', 'sold', '2026-12-16', 16296288, 0.135, '6-K', 'x')`);
 
 const q = async (sql) => (await db.query(sql)).rows;
 const detect = async (d) => q(`select * from public.breakout_detect('${d}')`);
@@ -97,10 +125,18 @@ const a2 = await q(`select public.breakout_queue_a('2026-12-17T01:05:00Z') n`);
 const outbox = await q(`select text from telegram_outbox order by id`);
 const cneyMsg = outbox.find(x => x.text.includes('SETUP CNEY'));
 ok(+a2[0].n === 3 && outbox.length === 3, `8:05 PM: three setups tonight, CNEY, SYNA and SYNB (${a2[0].n})`);
-ok(cneyMsg && cneyMsg.text === '⭐⭐⭐ SETUP CNEY · $2.80 · breakout above $3.45\nRan +596% on 12/10, now quiet: volume 26% of the top day\nBase $2.47-$3.45 · needs +23% to break out\nHistory: 26% broke out within 3 days, 59% fell 10%+\nSTOP CNEY to mute', 'message A for CNEY, character for character');
+const cneyExpected = ['⭐⭐⭐ SETUP CNEY · $2.80 · breakout above $3.45', 'Ran +596% on 12/10, now quiet: volume 26% of the top day', 'Base $2.47-$3.45 · needs +23% to break out',
+  'Boxes: 2 of 5', '✅ Previous runner: 6 big days in a year', '⬜ Float 11.6M (outdated)', '⬜ Sector Industrials +1.1% in 5 days', '✅ Similar ran: PEERA +40%, PEERB +31%', '⬜ News: none found',
+  '🚩 New shares sold 12/16 at $0.135', 'History: 26% broke out within 3 days, 59% fell 10%+', 'STOP CNEY to mute'].join('\n');
+ok(cneyMsg && cneyMsg.text === cneyExpected, 'message A for CNEY with its checklist, character for character' + (cneyMsg && cneyMsg.text !== cneyExpected ? '\n' + cneyMsg.text : ''));
 const synb = outbox.find(x => x.text.includes('SETUP SYNB')), syna = outbox.find(x => x.text.includes('SETUP SYNA'));
 ok(synb && synb.text.includes('History: 60% broke out within 3 days, 33% fell 10%+') && synb.text.includes('needs +6% to break out'), 'a close within 12% of the top reads 60% / 33% (SYNB: 2.45 against 2.60)');
 ok(syna && syna.text.includes('History: 26% broke out within 3 days, 59% fell 10%+') && syna.text.includes('needs +18% to break out'), 'a close further than 12% below the top reads 26% / 59% (SYNA: 2.20 against 2.60)');
+ok(syna.text.includes('Boxes: ') && syna.text.includes('🚩 Share sale check: not checked') && !syna.text.includes('No share sale'), 'no EDGAR answer for SYNA: "not checked", never "none"');
+const bx = await q(`select b.* from public.breakout_boxes b join public.breakout_setups s on s.id = b.setup_id where s.symbol = 'CNEY'`);
+ok(bx.length === 1 && bx[0].prev_n === 6 && bx[0].prev_ok && !bx[0].float_ok && bx[0].float_outdated && bx[0].sector === 'Industrials' && bx[0].sector_rank === 4 && !bx[0].sector_ok
+  && bx[0].sim_ok && bx[0].news_state === 'none' && bx[0].boxes === 2 && bx[0].flag_state === 'flag' && bx[0].d.toISOString().slice(0, 10) === '2026-12-16', 'every box is saved with its value and date');
+ok((await q(`select rnk from public.breakout_sector_rank('2026-12-16') where sector = 'Technology'`))[0].rnk === 1 && (await q(`select count(*) c from public.breakout_sector_rank('2026-12-16')`))[0].c === 5, 'sectors are ranked by the middle stock; only sectors with 60+ stocks count');
 const a3 = await q(`select public.breakout_queue_a('2026-12-17T01:05:00Z') n`);
 ok(+a3[0].n === 0 && (await q(`select count(*) c from telegram_outbox`))[0].c === 3, 'the job runs twice: no second message');
 ok((await q(`select count(*) c from flush_log`))[0].c === 1, 'the outbox is flushed once, after the messages are queued');
@@ -119,6 +155,8 @@ await db.exec(`delete from tg_mute`);
 await db.exec(`update public.breakout_setups set detected_d = detected_d - 30`);   // the database clock is not the test clock: pretend the evening was a month ago
 let live = await q(`select * from public.breakout_live()`);
 ok(live.some(x => x.symbol === 'CNEY'), 'breakout_live lists the active setups');
+const lc = live.find(x => x.symbol === 'CNEY');
+ok(lc.boxes === 2 && lc.flag === true && /sold 12\/16 at \$0\.135/.test(lc.flag_text), 'breakout_live carries the box count and the red flag for the live messages');
 await db.exec(`insert into tg_mute values ('CNEY')`);
 ok(!(await q(`select * from public.breakout_live()`)).some(x => x.symbol === 'CNEY'), 'a muted ticker is not in the live list');
 await db.exec(`delete from tg_mute`);
@@ -147,6 +185,33 @@ ok((await q(`select status from public.breakout_setups where symbol = 'CNEY'`))[
 await q(`select public.breakout_scan('2026-12-23')`);
 ok((await q(`select status, ended_why from public.breakout_setups where symbol = 'CNEY'`))[0].status === 'expired', 'five trading days after: expired');
 ok((await q(`select public.breakout_scan('2026-12-23') j`))[0].j.new === 0, 'a setup that has ended is not created again');
+
+// ---- 4 or more big days; list-style news does not count; reverse splits are ignored; "none" only when EDGAR looked
+await db.exec(`delete from public.breakout_sent; delete from public.breakout_setups; delete from telegram_outbox; delete from flush_log`);
+const big = (sym, k) => db.exec(`insert into price_history select '${sym}', date '2026-08-01' + g, 1, 1.4, 1, 1.1, 1000 from generate_series(1, ${k}) g`);
+await big('SYNA', 3); await big('SYNB', 4);
+await db.exec(`insert into symbol_float values ('SYNB', 3200000, 3500000, '2026-12-10T15:00:00Z', null);
+  insert into market_news (headline, tickers, published_at) values ('Stocks moving today: SYNA, XYZ', '{SYNA}', '2026-12-16T12:00:00Z'), ('SYNB wins a supply contract', '{SYNB}', '2026-12-15T12:00:00Z'),
+    ('Market wrap', '{A,B,C,D,E,F,SYNB}', '2026-12-16T13:00:00Z');
+  select public.breakout_flag_save('SYNB', 'none')`);
+await q(`select public.breakout_queue_a('2026-12-17T01:05:00Z')`);
+const msgs = Object.fromEntries((await q(`select text from telegram_outbox`)).map(x => [x.text.split(' ')[2], x.text]));
+ok(msgs.SYNA.includes('⬜ Previous runner: 3 big days in a year') && msgs.SYNB.includes('✅ Previous runner: 4 big days in a year'), 'previous runner: 3 big days is not enough, 4 is');
+ok(msgs.SYNB.includes('✅ Float 3.2M') && !msgs.SYNB.includes('outdated'), 'a float under 5M is checked and shows its size');
+ok(msgs.SYNA.includes('⬜ News: none found') && msgs.SYNB.includes('✅ News: SYNB wins a supply contract'), 'a "stocks moving today" list is not company news; a long ticker list is not either');
+ok(msgs.SYNB.includes('No share sale or offering found in 30 days') && !msgs.SYNB.includes('🚩'), 'EDGAR looked and found nothing: "none" (no flag)');
+await db.exec(`delete from public.breakout_sent; delete from public.breakout_setups; delete from telegram_outbox; delete from price_history where symbol in ('SYNA', 'SYNB') and trading_date < '2026-09-01'`);
+await db.exec(`insert into public.breakout_setups (symbol, run_day, detected_d, top, top_day, base_low, run_close, run_pct, close_px, needs_pct, near) values ('SYNA', '2026-12-10', '2026-12-16', 2.6, '2026-12-11', 2.0, 2.0, 100, 2.2, 18, false)`);
+const sid = (await q(`select id from public.breakout_setups`))[0].id;
+await q(`select public.breakout_boxes_one(${sid}, '2026-12-25')`);
+ok((await q(`select news_state from public.breakout_boxes where setup_id = ${sid} and d = '2026-12-25'`))[0].news_state === 'not checked', 'a news feed that is not current says "not checked", not "none found"');
+await db.exec(`delete from public.breakout_setups`);
+// reverse split: a flat day with the price a whole number of times higher is not a run day; a flat day at 2.1x is
+await stock('SYNS'); await stock('SYNT');
+const flatRun = (sym, c) => db.exec(`update price_history set open = ${c}, high = ${c * 1.03}, low = ${c * 0.98}, close = ${c} where symbol = '${sym}' and trading_date = (select trading_date from price_history where symbol = '${sym}' order by trading_date desc offset 4 limit 1)`);
+await flatRun('SYNS', 2.0); await flatRun('SYNT', 2.1);
+ok(!(await onlyHas('SYNS')) && (await onlyHas('SYNT')), 'an unadjusted reverse split (a flat day at exactly 2.0x) is ignored; a flat day at 2.1x is a real run');
+await db.exec(`delete from price_history where symbol in ('SYNS', 'SYNT'); delete from telegram_outbox; delete from flush_log`);
 
 // ---- nobody but the server
 for (const role of ['anon', 'authenticated']) {

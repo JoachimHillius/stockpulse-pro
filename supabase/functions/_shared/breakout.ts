@@ -2,7 +2,7 @@
 // (public.breakout_detect / breakout_scan, message A at 8:05 PM). Here: what a stock's price and volume do to an ACTIVE setup, minute by minute.
 // Pure functions + one runner with everything it needs passed in, so tests can replay a day without a network.
 
-export type Setup = { id: number; symbol: string; top: number; base_low: number; detected_d: string; run_day: string; c_done: boolean; d_done: boolean; b_today: boolean };
+export type Setup = { id: number; symbol: string; top: number; base_low: number; detected_d: string; run_day: string; c_done: boolean; d_done: boolean; b_today: boolean; boxes?: number | null; flag?: boolean; flag_text?: string | null };
 export type Quote = { px: number; vol: number; sk: string };   // sk: 'pre' | 'post' | 'reg' | ''
 export type Bar = { t: number; v: number };                     // t = start of the 15-minute bar (epoch seconds), regular session only
 
@@ -14,6 +14,8 @@ export const BAR_X = 2.5;        // a finished 15-minute bar at least 2.5x the a
 export const BAR_BASE = 12;
 
 const money = (v: number) => '$' + (v < 1 ? v.toFixed(4) : v.toFixed(2));
+// "Boxes 3 of 5" and a red flag when there is one (boxes are worked out in the evening; none yet = n/a)
+const boxesBit = (s: Setup) => (s.boxes == null ? 'Boxes n/a' : `Boxes ${s.boxes} of 5`) + (s.flag ? ' · 🚩' : '');
 const mmdd = (d: string) => `${d.slice(5, 7)}/${d.slice(8, 10)}`;
 export const fvol = (v: number) => v >= 1e9 ? (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'K' : String(Math.round(v));
 
@@ -26,13 +28,13 @@ export function where(px: number, top: number): 'below' | 'above' | 'near' | 'fa
 
 export function textGetReady(s: Setup, px: number): string {
   return `⭐⭐⭐ GET READY ${s.symbol} · ${money(px)} · ${Math.round((s.top / px - 1) * 100)}% to the breakout at ${money(s.top)}\n`
-    + `History: 60% broke out within 3 days, 33% fell 10%+\nSTOP ${s.symbol} to mute`;
+    + `${boxesBit(s)}\nHistory: 60% broke out within 3 days, 33% fell 10%+\nSTOP ${s.symbol} to mute`;
 }
 
 export function textBreakout(s: Setup, px: number): string {
   const over = px / s.top - 1;
-  const line2 = over > CHASE ? `Setup from ${mmdd(s.detected_d)} · already +${Math.round(over * 100)}% above, do not chase`
-    : `Setup from ${mmdd(s.detected_d)} · don't chase above ${money(s.top * (1 + CHASE))} (+${Math.round(CHASE * 100)}%)`;
+  const line2 = over > CHASE ? `Setup from ${mmdd(s.detected_d)} · ${boxesBit(s)} · already +${Math.round(over * 100)}% above, do not chase`
+    : `Setup from ${mmdd(s.detected_d)} · ${boxesBit(s)} · don't chase above ${money(s.top * (1 + CHASE))} (+${Math.round(CHASE * 100)}%)`;
   return `⭐⭐⭐ BREAKOUT ${s.symbol} · ${money(px)} · above ${money(s.top)}\n${line2}\nBack below ${money(s.top)} = failed breakout\nSTOP ${s.symbol} to mute`;
 }
 
@@ -40,7 +42,7 @@ export function textBreakout(s: Setup, px: number): string {
 export function textVolume(s: Setup, px: number, why: { bar?: number; volume?: boolean }, volToday: number | null): string {
   const head = why.bar != null ? `${(Math.round(why.bar * 10) / 10).toFixed(1)}x normal in 15 min` : 'volume passed 1M shares today';
   const level = px >= s.top ? `above the breakout level ${money(s.top)}` : `breakout above ${money(s.top)} (+${Math.round((s.top / px - 1) * 100)}%)`;
-  return `⭐⭐⭐ VOLUME UP ${s.symbol} · ${money(px)} · ${head}\nSetup from ${mmdd(s.detected_d)} · ${level}\n`
+  return `⭐⭐⭐ VOLUME UP ${s.symbol} · ${money(px)} · ${head}\nSetup from ${mmdd(s.detected_d)} · ${level} · ${boxesBit(s)}\n`
     + `${volToday != null && volToday > 0 ? `Volume today ${fvol(volToday)}` : 'Volume n/a'}\nSTOP ${s.symbol} to mute`;
 }
 

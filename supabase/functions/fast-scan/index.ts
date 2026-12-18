@@ -35,6 +35,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { addTier } from "../_shared/tier.ts";
 import { breakoutPass, type Bar } from "../_shared/breakout.ts";
+import { checkSymbol } from "../_shared/edgar_flags.ts";
 import { meterSquares } from "../_shared/meter.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { guard } from '../_shared/guard.ts';
@@ -426,6 +427,33 @@ Deno.serve(guard(async (req: Request) => {
       return Response.json({ symbol: sym, nasdaq_pre: nasPre, nasdaq_post: nasPost, yahoo_chart: yahoo, yahoo_session: ys });
     }
 
+    if (body.mode === 'breakout_flags') {   // 8:01 PM ET: the red flag (share sale / offering / reverse split in 30 days) from SEC EDGAR for tonight's breakout candidates. Reads only; saves through breakout_flag_save.
+      const SEC_UA = 'StockPulse Pro research admin@evolutionx4u.com';   // identifies the app, as the SEC asks
+      const secGet = async (url: string, json: boolean) => {
+        try { const r = await fetch(url, { headers: { 'User-Agent': SEC_UA, 'Accept': json ? 'application/json' : 'text/html' }, signal: AbortSignal.timeout(15_000) });
+          if (!r.ok) return null; return json ? await r.json() : (await r.text()).slice(0, 400_000); } catch (_) { return null; }
+      };
+      const work = async () => {
+        const { data: cand, error: cErr } = await supa.rpc('breakout_candidates');
+        if (cErr) throw new Error(cErr.message);
+        const syms: string[] = [...new Set((cand || []).map((r: any) => String(r.symbol)))].slice(0, 40);
+        if (!syms.length) return { asked: 0 };
+        const map = await secGet('https://www.sec.gov/files/company_tickers.json', true);
+        const cikOf: Record<string, number> = {};
+        if (map) for (const k of Object.keys(map)) cikOf[String(map[k].ticker).toUpperCase()] = Number(map[k].cik_str);
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+        let flagged = 0, none = 0, notChecked = 0;
+        for (const sym of syms) {
+          const f = await checkSymbol(map ? (cikOf[sym] ?? null) : null, today, { getJson: (u) => secGet(u, true), getText: (u) => secGet(u, false), pause: () => new Promise(r => setTimeout(r, 200)) });
+          await supa.rpc('breakout_flag_save', { p_symbol: sym, p_state: f.state, p_kind: f.kind ?? null, p_event: f.event_date ?? null, p_shares: f.shares ?? null, p_px: f.px ?? null, p_form: f.form ?? null, p_source: f.source ?? null });
+          if (f.state === 'flag') flagged++; else if (f.state === 'none') none++; else notChecked++;
+        }
+        return { asked: syms.length, flagged, none, not_checked: notChecked };
+      };
+      if (hasBackground()) { background(work().catch(e => console.error('[breakout_flags]', String(e).slice(0, 160)))); return Response.json({ accepted: true }); }
+      return Response.json(await work());
+    }
+
     if (body.mode === 'movers') {   // STEP 94: today's volume for the biggest movers (up / down 5%+, $0.025–$100; the 10%+ ones are re-measured every run) — feeds the 🌅 Live scan
       // STEP 283: the work runs in the background and the answer goes out at once, so a slow source can never hold the cron queue (prices and alarms share it)
       const work = async () => {
@@ -584,7 +612,7 @@ Deno.serve(guard(async (req: Request) => {
       if (bsErr) console.error('[breakout]', bsErr.message);
       else if ((setups || []).some((s: any) => q[s.symbol])) {
         const quotes = Object.fromEntries(Object.entries(q).map(([k, v]) => [k, { px: v.px, vol: v.vol, sk: v.sk }]));
-        const texts = await breakoutPass((setups || []).map((s: any) => ({ ...s, top: Number(s.top), base_low: Number(s.base_low) })), quotes, {
+        const texts = await breakoutPass((setups || []).map((s: any) => ({ ...s, top: Number(s.top), base_low: Number(s.base_low), boxes: s.boxes == null ? null : Number(s.boxes), flag: s.flag === true })), quotes, {
           claim: async (id, kind, px) => { const { data } = await supa.rpc('breakout_claim', { p_id: id, p_kind: kind, p_px: px }); return data === true; },
           end: async (id) => { await supa.rpc('breakout_end', { p_id: id }); },
           bars: breakoutBars, etMins: et.mins, nowS: Math.floor(now.getTime() / 1000), isOpenBar: (t) => etClock(t) === '09:30' });

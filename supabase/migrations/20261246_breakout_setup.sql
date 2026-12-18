@@ -4,6 +4,9 @@
 --   B  live, regular hours   ⭐⭐⭐ VOLUME UP   (once per setup and day)          -- sent by fast-scan
 --   C  live, 4 AM-8 PM       ⭐⭐⭐ GET READY   price within 12% of the top (once) -- sent by fast-scan
 --   D  live, 4 AM-8 PM       ⭐⭐⭐ BREAKOUT    price above the top (once)         -- sent by fast-scan
+-- Each setup also gets a CHECKLIST of 5 boxes (previous runner, small float, strong sector, similar stocks ran, news) and a RED FLAG (share sale / offering in the last 30 days).
+-- The boxes are worked out in SQL when the setup is found and refreshed every evening; every box is saved with its value and date (breakout_boxes) so we can test later which boxes work.
+-- The red flag comes from the official SEC EDGAR files, read by fast-scan (mode breakout_flags) at 8:01 PM ET, a few calls with an identifying User-Agent. If EDGAR does not answer it says "not checked", never "none".
 -- A setup stays active for 5 trading days and ends early only when the price falls below 65% of the top.
 -- Active setups are kept on fast_watch (through alarm_needed_symbols, which fast_promote() already protects), so fast-scan prices them every minute.
 -- Nothing here calls any outside service. Muted tickers (tg_mute) get nothing. Every message is claimed in breakout_sent first, so a job that runs twice sends nothing twice.
@@ -47,6 +50,39 @@ alter table public.breakout_sent enable row level security;
 revoke all on public.breakout_setups from public, anon, authenticated;
 revoke all on public.breakout_sent from public, anon, authenticated;
 
+-- the red flag per stock (latest check). state: flag = a share sale / offering / warrants / reverse split in the last 30 days, none = looked and found nothing, not checked = the source did not answer
+create table if not exists public.breakout_flags (
+  symbol text primary key check (symbol ~ '^[A-Z][A-Z0-9.\-]{0,9}$'),
+  checked_at timestamptz not null default now(),
+  state text not null check (state in ('flag', 'none', 'not checked')),
+  kind text check (kind in ('sold', 'offering', 'warrants', 'reverse split')),
+  event_date date,
+  shares numeric,
+  px numeric,
+  form text,
+  source text
+);
+-- every box, with its value and date, for every setup and evening
+create table if not exists public.breakout_boxes (
+  setup_id bigint not null references public.breakout_setups(id) on delete cascade,
+  d date not null,
+  prev_n int, prev_ok boolean not null default false,
+  float_shares numeric, float_at date, float_outdated boolean not null default false, float_ok boolean not null default false,
+  sector text, industry text, sector_chg numeric, sector_rank int, sector_ok boolean not null default false,
+  sim jsonb, sim_ok boolean not null default false,
+  news_state text not null default 'not checked' check (news_state in ('found', 'none', 'not checked')),
+  news_head text, news_at timestamptz, news_ok boolean not null default false,
+  boxes int not null default 0,
+  flag_state text not null default 'not checked' check (flag_state in ('flag', 'none', 'not checked')),
+  flag_text text, flag_date date, flag_px numeric,
+  checked_at timestamptz not null default now(),
+  primary key (setup_id, d)
+);
+alter table public.breakout_flags enable row level security;
+alter table public.breakout_boxes enable row level security;
+revoke all on public.breakout_flags from public, anon, authenticated;
+revoke all on public.breakout_boxes from public, anon, authenticated;
+
 -- 2) the rule, on daily bars, for the evening of p_d. Returns the stocks that match that evening.
 create or replace function public.breakout_detect(p_d date)
 returns table(symbol text, run_day date, top numeric, top_day date, base_low numeric, run_close numeric, run_pct numeric, close_px numeric,
@@ -65,6 +101,8 @@ language sql stable security definer set search_path = public as $fn$
     select * from h
     where prev_close > 0 and close / prev_close - 1 between 0.40 and 11 and n20 >= 10 and volume >= 5 * avg20
       and close * volume >= 5000000 and close between 0.30 and 20
+      -- ignore an unadjusted reverse split: the price jumps by a whole number (2x to 50x, within 3%) on a flat day (range 12% or less)
+      and not (round(close / prev_close) between 2 and 50 and abs(close / prev_close / round(close / prev_close) - 1) <= 0.03 and (high - low) / close <= 0.12)
   ),
   -- 2. a newer run day starts the count again: only the latest run day counts; days 3 to 10 after it
   lastrun as (select distinct on (r.symbol) r.* from runs r order by r.symbol, r.d desc),
@@ -146,26 +184,168 @@ end $fn$;
 revoke all on function public.breakout_scan(date) from public, anon, authenticated;
 grant execute on function public.breakout_scan(date) to service_role;
 
--- 5) message A
+-- 5) the checklist
 create or replace function public.breakout_px(p numeric) returns text language sql immutable as $fn$
   select '$' || case when p < 1 then to_char(p, 'FM990.0000') else to_char(p, 'FM999990.00') end
 $fn$;
-create or replace function public.breakout_text_a(s public.breakout_setups) returns text language sql immutable as $fn$
+-- sectors with 60+ stocks ranked by the MIDDLE stock's 5-day change (a few big movers do not decide it)
+create or replace function public.breakout_sector_rank(p_d date)
+returns table(sector text, med numeric, n int, rnk int)
+language sql stable security definer set search_path = public as $fn$
+  with dts as (select distinct trading_date d from public.price_history where trading_date between p_d - 14 and p_d order by 1 desc limit 6),
+  d_now as (select max(d) d from dts), d_then as (select min(d) d from dts),
+  chg as (
+    select m.sector, (a.close / b.close - 1) * 100 pct
+    from public.market_symbols m
+    join public.price_history a on a.symbol = m.symbol and a.trading_date = (select d from d_now)
+    join public.price_history b on b.symbol = m.symbol and b.trading_date = (select d from d_then)
+    where m.sector is not null and a.close > 0 and b.close > 0
+  ),
+  per as (select c.sector, percentile_cont(0.5) within group (order by c.pct)::numeric med, count(*)::int n from chg c group by c.sector)
+  select p.sector, p.med, p.n, (rank() over (order by p.med desc))::int from per p where (select count(*) from public.market_symbols x where x.sector = p.sector) >= 60
+$fn$;
+
+-- a small price as written in a sale: $0.135 (not $0.1350)
+create or replace function public.breakout_sale_px(p numeric) returns text language sql immutable as $fn$
+  select '$' || case when p < 1 then regexp_replace(to_char(p, 'FM990.0000'), '0{1,2}$', '') else to_char(p, 'FM999990.00') end
+$fn$;
+
+-- the red flag text for one stock, from the saved EDGAR check (fresh = checked within the last 12 hours)
+create or replace function public.breakout_flag_text(p_symbol text)
+returns table(state text, txt text, ev date, px numeric, sold boolean)
+language sql stable security definer set search_path = public as $fn$
+  with f as (select * from public.breakout_flags where symbol = p_symbol and checked_at > now() - interval '12 hours'),
+  dil as (   -- second source: the dilution check (SEC filings), used only if EDGAR did not answer
+    select (i->>'d')::date d, i->>'form' form from public.sp_dilution x, jsonb_array_elements(coalesce(x.items, '[]'::jsonb)) i
+    where x.symbol = p_symbol and x.checked_at > now() - interval '3 days' and i->>'kind' = 'high' and (i->>'d')::date >= (now() at time zone 'America/New_York')::date - 30
+    order by (i->>'d')::date desc limit 1)
+  select case when f.state = 'flag' then 'flag' when f.state = 'none' then 'none' when dil.d is not null then 'flag' else 'not checked' end,
+         case when f.state = 'flag' then
+                case f.kind when 'sold' then 'New shares sold ' || to_char(f.event_date, 'MM/DD') || coalesce(' at ' || public.breakout_sale_px(f.px), '')
+                            when 'reverse split' then 'Reverse split ' || to_char(f.event_date, 'MM/DD')
+                            when 'warrants' then 'Warrants ' || to_char(f.event_date, 'MM/DD') || coalesce(' at ' || public.breakout_sale_px(f.px), '')
+                            else 'Share offering ' || to_char(f.event_date, 'MM/DD') || coalesce(' at ' || public.breakout_sale_px(f.px), '') end
+              when f.state = 'none' then 'No share sale or offering found in 30 days'
+              when dil.d is not null then 'Offering filing ' || to_char(dil.d, 'MM/DD') || ' (' || dil.form || ')'
+              else 'Share sale check: not checked' end,
+         case when f.state = 'flag' then f.event_date else dil.d end, case when f.state = 'flag' then f.px end,
+         coalesce(f.state = 'flag' and f.kind = 'sold', false)
+  from (select 1) o left join f on true left join dil on true
+$fn$;
+
+
+-- work out and SAVE the five boxes and the red flag for one setup and evening
+create or replace function public.breakout_boxes_one(p_id bigint, p_d date)
+returns void language plpgsql security definer set search_path = public as $fn$
+declare s public.breakout_setups; v_prev int; v_float numeric; v_fat date; v_out boolean := false; v_sector text; v_ind text; v_chg numeric; v_rank int;
+  v_sim jsonb; v_news text; v_nat timestamptz; v_nstate text; v_fs text; v_ft text; v_fd date; v_fp numeric; v_sold boolean; v_fresh boolean;
+  v_ok1 boolean; v_ok2 boolean; v_ok3 boolean; v_ok4 boolean; v_ok5 boolean;
+begin
+  select * into s from public.breakout_setups where id = p_id;
+  if not found then return; end if;
+  -- 1. previous runner: big days (high at least 1.3x the open) in the year before the run day
+  select count(*)::int into v_prev from public.price_history
+  where symbol = s.symbol and trading_date >= s.run_day - 365 and trading_date < s.run_day and open > 0 and high >= 1.3 * open;
+  -- 5. red flag first: it decides "float outdated"
+  select f.state, f.txt, f.ev, f.px, f.sold into v_fs, v_ft, v_fd, v_fp, v_sold from public.breakout_flag_text(s.symbol) f;
+  -- 2. float
+  select f.float_shares, (f.updated_at at time zone 'America/New_York')::date into v_float, v_fat from public.symbol_float f where f.symbol = s.symbol and f.float_shares > 0;
+  v_out := v_float is not null and coalesce(v_sold, false) and v_fd is not null and v_fd > v_fat;   -- shares were issued after the float date
+  -- 3. sector
+  select m.sector, m.industry into v_sector, v_ind from public.market_symbols m where m.symbol = s.symbol;
+  select r.med, r.rnk into v_chg, v_rank from public.breakout_sector_rank(p_d) r where r.sector = v_sector;
+  -- 4. similar stocks: same industry, another ticker, +25% in one day within the last 7 days
+  select coalesce(jsonb_agg(jsonb_build_object('s', x.symbol, 'p', round(x.pct)) order by x.pct desc), '[]'::jsonb) into v_sim from (
+    select h.symbol, max((h.close / h.pc - 1) * 100) pct from (
+      select p.symbol, p.trading_date, p.close, lag(p.close) over (partition by p.symbol order by p.trading_date) pc
+      from public.price_history p join public.market_symbols m2 on m2.symbol = p.symbol
+      where m2.industry = v_ind and v_ind is not null and p.symbol <> s.symbol and p.trading_date between p_d - 14 and p_d) h
+    where h.trading_date > p_d - 7 and h.pc > 0 and h.close / h.pc - 1 >= 0.25 group by h.symbol order by 2 desc limit 3) x;   -- one line per ticker (its biggest day)
+  -- 6. news: company news in the last 5 days, not "stocks moving today" lists. If the news feed is not current, say "not checked".
+  select n.headline, n.published_at into v_news, v_nat from public.market_news n
+  where s.symbol = any(n.tickers) and cardinality(n.tickers) <= 5 and n.published_at >= (p_d::timestamp at time zone 'America/New_York') - interval '5 days' and n.published_at < ((p_d + 1)::timestamp at time zone 'America/New_York')
+    and n.headline !~* '(stocks? (moving|making|to watch|hitting)|most active|top (gainers|losers)|movers|pre-?market|after-?hours|mid-?day|biggest|shares are trading|why is .* stock)'
+  order by n.published_at desc limit 1;
+  v_fresh := exists (select 1 from public.market_news where published_at > (p_d::timestamp at time zone 'America/New_York') - interval '2 days');
+  v_nstate := case when v_news is not null then 'found' when v_fresh then 'none' else 'not checked' end;
+  v_ok1 := coalesce(v_prev, 0) >= 4;
+  v_ok2 := v_float is not null and v_float < 5000000;
+  v_ok3 := v_rank is not null and v_rank <= 3;
+  v_ok4 := jsonb_array_length(v_sim) >= 1;
+  v_ok5 := v_nstate = 'found';
+  insert into public.breakout_boxes (setup_id, d, prev_n, prev_ok, float_shares, float_at, float_outdated, float_ok, sector, industry, sector_chg, sector_rank, sector_ok,
+                                     sim, sim_ok, news_state, news_head, news_at, news_ok, boxes, flag_state, flag_text, flag_date, flag_px)
+  values (p_id, p_d, v_prev, v_ok1, v_float, v_fat, v_out, v_ok2, v_sector, v_ind, v_chg, v_rank, v_ok3, v_sim, v_ok4, v_nstate, left(v_news, 120), v_nat, v_ok5,
+          (v_ok1::int + v_ok2::int + v_ok3::int + v_ok4::int + v_ok5::int), v_fs, v_ft, v_fd, v_fp)
+  on conflict (setup_id, d) do update set prev_n = excluded.prev_n, prev_ok = excluded.prev_ok, float_shares = excluded.float_shares, float_at = excluded.float_at,
+    float_outdated = excluded.float_outdated, float_ok = excluded.float_ok, sector = excluded.sector, industry = excluded.industry, sector_chg = excluded.sector_chg,
+    sector_rank = excluded.sector_rank, sector_ok = excluded.sector_ok, sim = excluded.sim, sim_ok = excluded.sim_ok, news_state = excluded.news_state,
+    news_head = excluded.news_head, news_at = excluded.news_at, news_ok = excluded.news_ok, boxes = excluded.boxes, flag_state = excluded.flag_state,
+    flag_text = excluded.flag_text, flag_date = excluded.flag_date, flag_px = excluded.flag_px, checked_at = now();
+end $fn$;
+
+-- every active setup, for the evening p_d
+create or replace function public.breakout_boxes_refresh(p_d date)
+returns int language plpgsql security definer set search_path = public as $fn$
+declare r record; v_n int := 0;
+begin
+  for r in select id from public.breakout_setups where status = 'active' order by id loop
+    begin perform public.breakout_boxes_one(r.id, p_d); v_n := v_n + 1;
+    exception when others then raise warning 'breakout boxes % failed: %', r.id, sqlerrm; end;   -- one bad stock never blocks the others
+  end loop;
+  return v_n;
+end $fn$;
+
+-- who the EDGAR check should look at at 8:01 PM: the active setups and the stocks that match tonight
+create or replace function public.breakout_candidates(p_d date default null)
+returns table(symbol text)
+language sql stable security definer set search_path = public as $fn$
+  select b.symbol from public.breakout_setups b where b.status = 'active'
+  union
+  select d.symbol from public.breakout_detect(coalesce(p_d, (now() at time zone 'America/New_York')::date)) d where d.symbol ~ '^[A-Z][A-Z0-9.\-]{0,9}$'
+$fn$;
+create or replace function public.breakout_flag_save(p_symbol text, p_state text, p_kind text default null, p_event date default null, p_shares numeric default null,
+                                                     p_px numeric default null, p_form text default null, p_source text default null)
+returns void language sql security definer set search_path = public as $fn$
+  insert into public.breakout_flags (symbol, checked_at, state, kind, event_date, shares, px, form, source)
+  values (p_symbol, now(), p_state, p_kind, p_event, p_shares, p_px, p_form, left(p_source, 200))
+  on conflict (symbol) do update set checked_at = now(), state = excluded.state, kind = excluded.kind, event_date = excluded.event_date, shares = excluded.shares,
+    px = excluded.px, form = excluded.form, source = excluded.source
+$fn$;
+
+-- message A
+create or replace function public.breakout_box_line(p_ok boolean, p_txt text) returns text language sql immutable as $fn$
+  select case when p_ok then '✅ ' else '⬜ ' end || p_txt
+$fn$;
+create or replace function public.breakout_text_a(s public.breakout_setups, b public.breakout_boxes) returns text language sql stable as $fn$
   select '⭐⭐⭐ SETUP ' || s.symbol || ' · ' || public.breakout_px(s.close_px) || ' · breakout above ' || public.breakout_px(s.top) || E'\n'
       || 'Ran +' || round(s.run_pct) || '% on ' || to_char(s.run_day, 'MM/DD') || ', now quiet: volume '
       || coalesce(round(s.vol_pct_top)::text || '% of the top day', 'n/a') || E'\n'
       || 'Base ' || public.breakout_px(s.base_low) || '-' || public.breakout_px(s.top) || ' · needs +' || round(s.needs_pct) || '% to break out' || E'\n'
+      || case when b.setup_id is null then 'Boxes: n/a' else
+           'Boxes: ' || b.boxes || ' of 5' || E'\n'
+        || public.breakout_box_line(b.prev_ok, 'Previous runner: ' || coalesce(b.prev_n, 0) || ' big ' || case when b.prev_n = 1 then 'day' else 'days' end || ' in a year') || E'\n'
+        || public.breakout_box_line(b.float_ok, case when b.float_shares is null then 'Float n/a' else 'Float ' || to_char(b.float_shares / 1e6, 'FM990.0') || 'M' end
+                                                 || case when b.float_outdated then ' (outdated)' else '' end) || E'\n'
+        || public.breakout_box_line(b.sector_ok, case when b.sector_chg is null then 'Sector ' || coalesce(b.sector, 'n/a') || ' (not ranked)'
+                                                      else 'Sector ' || b.sector || ' ' || to_char(b.sector_chg, 'FMS990.0') || '% in 5 days' end) || E'\n'
+        || public.breakout_box_line(b.sim_ok, case when b.sim_ok then 'Similar ran: ' || (select string_agg(e->>'s' || ' +' || (e->>'p') || '%', ', ') from jsonb_array_elements(b.sim) e)
+                                                   else 'Similar ran: none' end) || E'\n'
+        || public.breakout_box_line(b.news_ok, case b.news_state when 'found' then 'News: ' || b.news_head when 'none' then 'News: none found' else 'News: not checked' end)
+        || case when b.flag_state = 'flag' then E'\n🚩 ' || b.flag_text when b.flag_state = 'none' then E'\n' || b.flag_text else E'\n🚩 Share sale check: not checked' end
+         end || E'\n'
       || 'History: ' || case when s.near then '60% broke out within 3 days, 33% fell 10%+' else '26% broke out within 3 days, 59% fell 10%+' end || E'\n'
       || 'STOP ' || s.symbol || ' to mute'
 $fn$;
 
 create or replace function public.breakout_queue_a(p_at timestamptz default now())
 returns int language plpgsql security definer set search_path = public as $fn$
-declare v_et timestamp := p_at at time zone 'America/New_York'; v_d date := (p_at at time zone 'America/New_York')::date; v_n int := 0; v_got int; r public.breakout_setups;
+declare v_et timestamp := p_at at time zone 'America/New_York'; v_d date := (p_at at time zone 'America/New_York')::date; v_n int := 0; v_got int; r public.breakout_setups; b public.breakout_boxes;
 begin
   if extract(isodow from v_d) > 5 or v_et::time < time '20:05' then return 0; end if;   -- trading days, 8:05 PM ET or later (the job runs at 00:05 and 01:05 UTC so it holds in summer and winter time)
   if (select count(*) from public.price_history where trading_date = v_d) < 500 then return 0; end if;   -- a holiday, or today's bars are not in yet
   perform public.breakout_scan(v_d);
+  perform public.breakout_boxes_refresh(v_d);   -- every active setup: the boxes are saved with tonight's date
   for r in select * from public.breakout_setups s
            where s.status = 'active' and s.detected_d = v_d
              and not exists (select 1 from public.tg_mute m where m.symbol = s.symbol)
@@ -173,23 +353,33 @@ begin
   loop
     insert into public.breakout_sent (setup_id, kind, d, px) values (r.id, 'A', v_d, r.close_px) on conflict do nothing;   -- claimed first: a second run finds it taken
     get diagnostics v_got = row_count;
-    if v_got = 1 then insert into public.telegram_outbox (text) values (public.breakout_text_a(r)); v_n := v_n + 1; end if;
+    if v_got = 1 then
+      select * into b from public.breakout_boxes x where x.setup_id = r.id and x.d = v_d;
+      insert into public.telegram_outbox (text) values (public.breakout_text_a(r, b)); v_n := v_n + 1;
+    end if;
   end loop;
   if v_n > 0 then perform public.sp_tg_flush(); end if;
   return v_n;
 end $fn$;
 revoke all on function public.breakout_queue_a(timestamptz) from public, anon, authenticated;
 grant execute on function public.breakout_queue_a(timestamptz) to service_role;
+revoke all on function public.breakout_sector_rank(date), public.breakout_flag_text(text), public.breakout_boxes_one(bigint, date), public.breakout_boxes_refresh(date),
+  public.breakout_candidates(date), public.breakout_flag_save(text, text, text, date, numeric, numeric, text, text) from public, anon, authenticated;
+grant execute on function public.breakout_sector_rank(date), public.breakout_flag_text(text), public.breakout_boxes_one(bigint, date), public.breakout_boxes_refresh(date),
+  public.breakout_candidates(date), public.breakout_flag_save(text, text, text, date, numeric, numeric, text, text) to service_role;
 
 -- 6) what fast-scan needs every minute: the active setups of stocks that are not muted, and which messages already went out
+drop function if exists public.breakout_live();
 create or replace function public.breakout_live()
-returns table(id bigint, symbol text, top numeric, base_low numeric, detected_d date, run_day date, c_done boolean, d_done boolean, b_today boolean)
+returns table(id bigint, symbol text, top numeric, base_low numeric, detected_d date, run_day date, c_done boolean, d_done boolean, b_today boolean, boxes int, flag boolean, flag_text text)
 language sql stable security definer set search_path = public as $fn$
   select s.id, s.symbol, s.top, s.base_low, s.detected_d, s.run_day,
     exists (select 1 from public.breakout_sent x where x.setup_id = s.id and x.kind = 'C'),
     exists (select 1 from public.breakout_sent x where x.setup_id = s.id and x.kind = 'D'),
-    exists (select 1 from public.breakout_sent x where x.setup_id = s.id and x.kind = 'B' and x.d = (now() at time zone 'America/New_York')::date)
+    exists (select 1 from public.breakout_sent x where x.setup_id = s.id and x.kind = 'B' and x.d = (now() at time zone 'America/New_York')::date),
+    bx.boxes, coalesce(bx.flag_state = 'flag', false), bx.flag_text
   from public.breakout_setups s
+  left join lateral (select y.boxes, y.flag_state, y.flag_text from public.breakout_boxes y where y.setup_id = s.id order by y.d desc limit 1) bx on true
   where s.status = 'active' and s.detected_d < (now() at time zone 'America/New_York')::date
     and not exists (select 1 from public.tg_mute m where m.symbol = s.symbol)
 $fn$;
@@ -215,3 +405,21 @@ grant execute on function public.breakout_end(bigint, text) to service_role;
 
 -- 7) the evening job (UTC; the function itself waits for 8:05 PM New York time)
 select cron.schedule('breakout-setup-eve', '5 0,1 * * 2-6', 'select public.breakout_queue_a()');
+
+-- 8) the red-flag check: fast-scan mode breakout_flags reads EDGAR for tonight's candidates at 8:01 PM ET (a few calls, identifying User-Agent). Address and key are read at run time, nothing is stored here.
+create or replace function public.breakout_flags_kick() returns void
+language plpgsql security definer set search_path to 'public' as $fn$
+declare v_def text; v_key text; v_url text; v_et timestamp := now() at time zone 'America/New_York';
+begin
+  if extract(isodow from v_et) > 5 or v_et::time < time '20:01' or v_et::time > time '20:04' then return; end if;
+  v_def := pg_get_functiondef('public.trigger_price_sync_batch'::regproc);
+  v_key := substring(v_def from 'Bearer ([A-Za-z0-9._-]+)');
+  v_url := substring(v_def from '(https://[a-z0-9]+\.supabase\.co)');
+  if v_key is null or v_url is null then return; end if;
+  perform net.http_post(url := v_url || '/functions/v1/fast-scan',
+    headers := public.cron_headers() || jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_key, 'apikey', v_key),
+    body := '{"mode":"breakout_flags"}'::jsonb, timeout_milliseconds := 20000);
+end $fn$;
+revoke all on function public.breakout_flags_kick() from public, anon, authenticated;
+grant execute on function public.breakout_flags_kick() to service_role;
+select cron.schedule('breakout-flags-eve', '1 0,1 * * 2-6', 'select public.breakout_flags_kick()');

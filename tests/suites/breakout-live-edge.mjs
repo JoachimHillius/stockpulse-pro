@@ -4,15 +4,18 @@ import { register } from 'node:module';
 import fs from 'node:fs';
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const B = await import('../../supabase/functions/_shared/breakout.ts');
-const S = (o = {}) => ({ id: 1, symbol: 'CNEY', top: 3.45, base_low: 2.47, detected_d: '2026-12-16', run_day: '2026-12-10', c_done: false, d_done: false, b_today: false, ...o });
+const S = (o = {}) => ({ boxes: 2, flag: true, id: 1, symbol: 'CNEY', top: 3.45, base_low: 2.47, detected_d: '2026-12-16', run_day: '2026-12-10', c_done: false, d_done: false, b_today: false, ...o });
 
 // texts, character for character
-ok(B.textGetReady(S(), 3.10) === '⭐⭐⭐ GET READY CNEY · $3.10 · 11% to the breakout at $3.45\nHistory: 60% broke out within 3 days, 33% fell 10%+\nSTOP CNEY to mute', 'C text matches the spec');
-ok(B.textBreakout(S(), 3.50) === "⭐⭐⭐ BREAKOUT CNEY · $3.50 · above $3.45\nSetup from 12/16 · don't chase above $3.62 (+5%)\nBack below $3.45 = failed breakout\nSTOP CNEY to mute", 'D text matches the spec');
+ok(B.textGetReady(S(), 3.10) === '⭐⭐⭐ GET READY CNEY · $3.10 · 11% to the breakout at $3.45\nBoxes 2 of 5 · 🚩\nHistory: 60% broke out within 3 days, 33% fell 10%+\nSTOP CNEY to mute', 'C text matches the spec');
+ok(B.textBreakout(S(), 3.50) === "⭐⭐⭐ BREAKOUT CNEY · $3.50 · above $3.45\nSetup from 12/16 · Boxes 2 of 5 · 🚩 · don't chase above $3.62 (+5%)\nBack below $3.45 = failed breakout\nSTOP CNEY to mute", 'D text matches the spec');
 ok(B.textBreakout(S(), 3.80).includes('already +10% above, do not chase') && !B.textBreakout(S(), 3.80).includes("don't chase above"), 'D more than 5% above the top: "already +X% above, do not chase"');
-ok(B.textVolume(S(), 2.84, { bar: 3.5 }, 824000) === '⭐⭐⭐ VOLUME UP CNEY · $2.84 · 3.5x normal in 15 min\nSetup from 12/16 · breakout above $3.45 (+21%)\nVolume today 824K\nSTOP CNEY to mute', 'B text matches the spec');
+ok(B.textVolume(S(), 2.84, { bar: 3.5 }, 824000) === '⭐⭐⭐ VOLUME UP CNEY · $2.84 · 3.5x normal in 15 min\nSetup from 12/16 · breakout above $3.45 (+21%) · Boxes 2 of 5 · 🚩\nVolume today 824K\nSTOP CNEY to mute', 'B text matches the spec');
 ok(B.textVolume(S(), 2.84, { bar: 3.5 }, null).includes('Volume n/a') && !/Volume today 0|Volume today$/m.test(B.textVolume(S(), 2.84, { bar: 3.5 }, 0)) && B.textVolume(S(), 2.84, { bar: 3.5 }, 0).includes('Volume n/a'), 'unknown volume reads "Volume n/a", never 0');
 ok(B.textVolume(S(), 2.84, { volume: true }, 1_050_000).includes('volume passed 1M shares today') && B.textVolume(S(), 2.84, { volume: true }, 1_050_000).includes('Volume today 1.1M'), 'B when volume passes 1M');
+
+ok(B.textGetReady(S({ flag: false, boxes: 0 }), 3.10).includes('\nBoxes 0 of 5\n') && !B.textGetReady(S({ flag: false }), 3.10).includes('🚩'), 'no red flag: no flag sign');
+ok(B.textGetReady(S({ boxes: null }), 3.10).includes('Boxes n/a'), 'no boxes saved yet: "Boxes n/a"');
 
 // where is the price
 ok(B.where(3.10, 3.45) === 'near' && B.where(3.0805, 3.45) === 'near' && B.where(3.0, 3.45) === 'far' && B.where(3.5, 3.45) === 'above' && B.where(2.24, 3.45) === 'below' && B.where(2.46, 3.45) === 'far', 'near = within 12% below the top; above = over it; below 65% = over; a dip under the base low (2.46) is just "far"');
@@ -72,6 +75,37 @@ let barCalls = 0;
 await B.breakoutPass([S()], q(2.84, 100000), deps({ etMins: 11 * 60 + 7, bars: async () => { barCalls++; return bars; } }));
 ok(barCalls === 0, 'the bars are only fetched in the first 3 minutes of each quarter hour');
 
+// ---- the red flag from SEC EDGAR (no network: the filing text and the filing list are passed in)
+const E = await import('../../supabase/functions/_shared/edgar_flags.ts');
+const cney6k = '<html><body><p>Completion of Registered Direct Offering</p><p>As previously disclosed in its Report on Form 6-K furnished to the SEC on December 4, 2026, CN Energy Group. Inc. (the &ldquo;Company&rdquo;) entered into a securities purchase agreement dated December 2, 2026 with certain investors for the sale of Class A ordinary shares, no par value, in a registered direct offering (the &ldquo;Offering&rdquo;). On December 16, 2026, the Company completed the Offering and issued and sold an aggregate of 16,296,288 Class A ordinary shares at US$0.135 per share, for an aggregate purchase price of US$2,199,998.88 before deduction of offering expenses.</p></body></html>';
+const f16 = { form: '6-K', date: '2026-12-16', doc: 'cney_6k.htm', acc: '0001477932-26-007597' };
+const hit = E.readFilingText(cney6k, f16);
+ok(hit && hit.kind === 'sold' && hit.shares === 16296288 && hit.px === 0.135 && hit.event_date === '2026-12-16', 'CNEY 12/16 6-K: 16,296,288 shares sold at $0.135 on 12/16');
+ok(E.readFilingText('<p>On December 10, 2026, the Company issued a press release announcing an activated carbon supply contract.</p>', { form: '6-K', date: '2026-12-14', doc: 'a.htm', acc: 'x' }) === null, 'a contract press release is not a flag');
+const rs = E.readFilingText('<p>The Company announced that its reverse share split will become effective on December 12, 2026.</p>', { form: '6-K', date: '2026-12-10', doc: 'a.htm', acc: 'x' });
+ok(rs && rs.kind === 'reverse split', 'a reverse split is a flag');
+const sub = { filings: { recent: { form: ['20-F/A', '6-K', '6-K/A', '6-K', '424B5', '6-K', '6-K'], filingDate: ['2026-12-18', '2026-12-16', '2026-12-15', '2026-12-14', '2026-12-04', '2026-12-04', '2026-11-13'],
+  primaryDocument: ['a.htm', 'cney_6k.htm', 'b.htm', 'c.htm', 'd.htm', 'e.htm', 'f.htm'], accessionNumber: ['0001-26-1', '0001477932-26-007597', '0001-26-3', '0001-26-4', '0001-26-5', '0001-26-6', '0001-26-7'] } } };
+ok(E.recentFilings(sub, '2026-12-18').length === 6 && E.recentFilings(sub, '2026-12-18')[0].date === '2026-12-18', 'only filings of the last 30 days, newest first (11/13 is too old)');
+const asked = [];
+const mkDeps = (o = {}) => ({ getJson: async u => { asked.push(u); return sub; }, getText: async u => { asked.push(u); return u.includes('007597') || u.includes('0001477932-26-007597'.replace(/-/g, '')) ? cney6k : '<p>nothing</p>'; }, pause: async () => {}, ...o });
+let fl = await E.checkSymbol(1780785, '2026-12-18', mkDeps());
+ok(fl.state === 'flag' && fl.kind === 'sold' && fl.px === 0.135 && fl.shares === 16296288 && fl.event_date === '2026-12-16', 'CNEY: the sale that closed 12/16 is found: flag, 16.3M shares at $0.135');
+ok(asked.length === 2 && asked[0].startsWith('https://data.sec.gov/submissions/CIK0001780785.json'), `few calls: the list and the newest filing only (${asked.length})`);
+fl = await E.checkSymbol(1780785, '2026-12-18', mkDeps({ getJson: async () => null }));
+ok(fl.state === 'not checked', 'the list does not answer: "not checked", never "none"');
+fl = await E.checkSymbol(1780785, '2026-12-18', mkDeps({ getText: async () => null }));
+ok(fl.state === 'flag' && fl.kind === 'offering' && fl.form === '424B5', 'a filing text that does not answer, but a 424B5 prospectus is in the list: flagged by the form');
+const subQuiet = { filings: { recent: { form: ['6-K'], filingDate: ['2026-12-14'], primaryDocument: ['c.htm'], accessionNumber: ['0001-26-4'] } } };
+fl = await E.checkSymbol(1, '2026-12-18', mkDeps({ getJson: async () => subQuiet, getText: async () => '<p>Regulation FD. press release about a contract.</p>' }));
+ok(fl.state === 'none', 'every filing read, nothing found: "none"');
+fl = await E.checkSymbol(1, '2026-12-18', mkDeps({ getJson: async () => subQuiet, getText: async () => null }));
+ok(fl.state === 'not checked', 'a filing text did not answer and nothing else was found: "not checked", not "none"');
+fl = await E.checkSymbol(null, '2026-12-18', mkDeps());
+ok(fl.state === 'not checked', 'a stock without an SEC number: "not checked"');
+const edgarSrc = fs.readFileSync(new URL('../../supabase/functions/fast-scan/index.ts', import.meta.url), 'utf8');
+ok(/'User-Agent': SEC_UA/.test(edgarSrc) && /StockPulse Pro research/.test(edgarSrc) && /setTimeout\(r, 200\)/.test(edgarSrc), 'SEC calls say who we are and wait 200 ms between requests (5 per second, the SEC allows 10)');
+
 // the real fast-scan file: a stub database and fake Yahoo, frozen clock (Wednesday 12:00 ET). Nothing is sent anywhere.
 const stubUrl = new URL('../lib/stub-supabase.mjs', import.meta.url).href;
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, n) { if (s.startsWith('https://esm.sh/@supabase')) return { url: ${JSON.stringify(stubUrl)}, shortCircuit: true }; if (s.startsWith('jsr:')) return { url: 'data:text/javascript,', shortCircuit: true }; return n(s, c); }`));
@@ -96,9 +130,9 @@ const sent = new Set();
 const setup = (live) => { DB.calls = []; DB.tables = { fast_watch: [{ symbol: 'CNEY' }], tg_mute: [], telegram_outbox: [], fast_ticks: [], fast_alerts: [], fast_session: [], vol_accum: [], tg_state: [] };
   DB.rpc = { alarm_eval: () => 0, breakout_live: () => live, breakout_claim: a => { const k = a.p_id + a.p_kind; if (sent.has(k)) return false; sent.add(k); return true; }, breakout_end: () => null }; flushes = 0; barFetches = 0; };
 const texts = () => DB.tables.telegram_outbox.map(r => r.text);
-const live1 = [{ id: 7, symbol: 'CNEY', top: '3.45', base_low: '2.47', detected_d: '2026-12-16', run_day: '2026-12-10', c_done: false, d_done: false, b_today: false }];
+const live1 = [{ id: 7, symbol: 'CNEY', top: '3.45', base_low: '2.47', detected_d: '2026-12-16', run_day: '2026-12-10', c_done: false, d_done: false, b_today: false, boxes: 2, flag: true }];
 sent.clear(); setup(live1); quotePx = 2.84; quoteVol = 824000; await call({ force: true });
-ok(texts().length === 1 && texts()[0].includes('VOLUME UP CNEY · $2.84 · 3.5x normal in 15 min') && texts()[0].includes('Volume today 824K') && barFetches === 1 && flushes >= 1, `fast-scan: B goes into the outbox and is flushed (${texts().length} message, ${barFetches} bar fetch)`);
+ok(texts().length === 1 && texts()[0].includes('VOLUME UP CNEY · $2.84 · 3.5x normal in 15 min') && texts()[0].includes('Volume today 824K') && texts()[0].includes('Boxes 2 of 5 · 🚩') && barFetches === 1 && flushes >= 1, `fast-scan: B goes into the outbox and is flushed (${texts().length} message, ${barFetches} bar fetch)`);
 setup(live1); await call({ force: true });
 ok(texts().length === 0, 'the same minute again (job ran twice): no duplicate');
 sent.clear(); setup(live1); quotePx = 3.50; quoteVol = 0; await call({ force: true });
