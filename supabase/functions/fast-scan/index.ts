@@ -120,7 +120,7 @@ function combineVolume(i: { pre: number; post: number; barsReg: number; meta: nu
   const reg = preIncluded ? Math.max(total0 - pre, 0) : total0;
   return { pre, reg, post, total: pre + reg + post, preIncluded, postInMeta, source: meta > 0 ? 'yahoo total' : 'bars' };
 }
-async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt: { budgetMs?: number; stat?: VolStat; dry?: boolean; assume?: Record<string, any>; day?: string } = {}): Promise<Record<string, any>> {
+async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt: { budgetMs?: number; stat?: VolStat; dry?: boolean; showBars?: boolean; assume?: Record<string, any>; day?: string } = {}): Promise<Record<string, any>> {
   const syms = [...new Set(symsIn)].slice(0, cap);
   if (!syms.length) return {};
   const today = opt.day || etParts().date, stat = opt.stat || newStat(), stopAt = opt.budgetMs ? Date.now() + opt.budgetMs : Infinity;
@@ -156,21 +156,26 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
       if (!tp) { unknown.push(s); continue; }   // Yahoo gave nothing usable: unknown, not zero
       const day = new Date(tp.regular.start * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
       const v = { pre: 0, reg: 0, post: 0 };
-      let barsReg = 0, firstBar: number | null = null;
+      let barsReg = 0, barsPost = 0, firstBar: number | null = null;
       if (day === today) for (let k = 0; k < ts.length; k++) {
         const t = ts[k], x = vol[k] || 0;
         if (t >= tp.pre.start && t < tp.pre.end) v.pre += x;
         else if (t >= tp.regular.start && t < tp.regular.end) { barsReg += x; if (firstBar === null && x > 0) firstBar = x; }
-        else if (t >= tp.post.start && t < tp.post.end) v.post += x;
+        else if (t >= tp.post.start && t < tp.post.end) barsPost += x;   // never counted as after-hours: see below
       }
+      const barsPre = v.pre;
       const nowS = opt.day ? tp.post.end + 60 : Date.now() / 1000, cur = nowS < tp.regular.start ? 'pre' : nowS < tp.regular.end ? 'reg' : 'post';
       const meta = day === today && nowS >= tp.regular.start ? Number(res.meta.regularMarketVolume) || 0 : 0;
-      let curUnknown = false, preKnown = have[s]?.pre_vol != null, postKnown = nowS < tp.post.start || have[s]?.post_vol != null;
-      // the numbers already saved are never lost: pre-market only grows until the open, after-hours only grows after the close, and neither changes after that
-      const oldPre = Number(have[s]?.pre_vol) || 0, oldPost = Number(have[s]?.post_vol) || 0;
-      v.pre = Math.max(v.pre, oldPre); v.post = Math.max(v.post, oldPost);
+      // After-hours volume comes ONLY from Nasdaq. Yahoo's bars after 4:00 PM are not after-hours trading: 12/17 one bar at 16:02 carried the whole regular-session count (MRK 14,193,989; OPTU 47,211,229) and was stored as after-hours.
+      // A SAVED after-hours number is trusted only if it is larger than what Yahoo's post-4PM bars add up to: a number the bars could have produced is the bug's number (the bars only ever grow), so it is dropped, never carried forward by max().
+      // Yahoo can later drop that big bar from its data (EQT, TTI 12/17: saved 10.59M / 9.22M, bars now ~0), so a saved number that is almost the whole day total (90%+) is dropped too; Nasdaq is asked again for the real one.
+      const savedPost = Number(have[s]?.post_vol) || 0, postTrusted = have[s]?.post_vol != null && savedPost > barsPost && !(meta > 0 && savedPost >= 0.9 * meta);
+      let curUnknown = false, preKnown = have[s]?.pre_vol != null, postKnown = nowS < tp.post.start || postTrusted;
+      // the Nasdaq numbers already saved are never lost: pre-market only grows until the open, after-hours only grows after the close, and neither changes after that
+      const oldPre = Number(have[s]?.pre_vol) || 0, oldPost = postTrusted ? savedPost : 0;
+      v.pre = Math.max(v.pre, oldPre); v.post = oldPost;
       // the pre-market total is final once the regular session has started, and the after-hours total once it has ended: with a reading in hand there is nothing new to ask
-      const preFinal = nowS >= tp.regular.start && have[s]?.pre_vol != null, postFinal = nowS >= tp.post.end && have[s]?.post_vol != null;
+      const preFinal = nowS >= tp.regular.start && have[s]?.pre_vol != null, postFinal = nowS >= tp.post.end && postTrusted;
       if (day === today && nowS >= tp.pre.start && !preFinal) {
         const x = await ask(s, 'pre', cur === 'pre');
         if (x.st === 'ok') { preKnown = true; if ((x.v as number) > v.pre) v.pre = x.v as number; }
@@ -183,7 +188,9 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
       }
       const c = combineVolume({ pre: v.pre, post: v.post, barsReg, meta, nowS, tp });
       v.reg = c.reg; const total = c.total;
-      if (opt.dry) diag[s] = { day, pre_saved_or_nasdaq: Math.round(v.pre), first_regular_bar: firstBar, regular_bars: barsReg, yahoo_total: meta, used: c.source, pre_included_in_yahoo: c.preIncluded, after_hours_in_yahoo_total: c.postInMeta, pre_vol: Math.round(c.pre), reg_vol: Math.round(c.reg), post_vol: Math.round(c.post), today_vol: Math.round(c.total) };
+      if (opt.dry && opt.showBars) diag[s + ':bars'] = { meta_total: meta, pre_window: [tp.pre.start, tp.pre.end], reg_end: tp.regular.end, post_window: [tp.post.start, tp.post.end],
+        bars_et: ts.map((t, k) => ({ t, v: vol[k] || 0 })).filter(b => b.t >= tp.regular.end - 150 && b.t < tp.regular.end + 660).map(b => ({ et: new Date(b.t * 1000).toLocaleTimeString('en-GB', { timeZone: 'America/New_York' }), v: b.v })) };   // read-only: Yahoo's own bars around 4:00 PM
+      if (opt.dry) diag[s] = { day, pre_saved_or_nasdaq: Math.round(v.pre), first_regular_bar: firstBar, regular_bars: barsReg, post_bars_ignored: barsPost, pre_bars_yahoo: Math.round(barsPre), yahoo_total: meta, used: c.source, pre_included_in_yahoo: c.preIncluded, after_hours_in_yahoo_total: c.postInMeta, pre_vol: Math.round(c.pre), reg_vol: Math.round(c.reg), post_vol: Math.round(c.post), today_vol: Math.round(c.total) };
       if (curUnknown && !(Number(have[s]?.today_vol) > 0)) { unknown.push(s); continue; }   // the session that is running right now has no answer: UNKNOWN
       const p = prev[s];
       const row = { symbol: s, d: today, pre_vol: preKnown ? Math.round(v.pre) : null, reg_vol: Math.round(v.reg), post_vol: postKnown ? Math.round(v.post) : null, today_vol: Math.round(total),
@@ -308,9 +315,9 @@ Deno.serve(guard(async (req: Request) => {
     }
 
     if (body.mode === 'measure_dry') {   // read-only: the real volume maths on live Yahoo data, saving nothing. assume = readings to pretend are saved ({SYM: {pre_vol, post_vol}}); day = a past ET date
-      const syms = (Array.isArray(body.symbols) ? body.symbols : []).map((x: any) => String(x).toUpperCase()).filter((x: string) => /^[A-Z][A-Z.\-]{0,6}$/.test(x)).slice(0, 12);
+      const syms = (Array.isArray(body.symbols) ? body.symbols : []).map((x: any) => String(x).toUpperCase()).filter((x: string) => /^[A-Z][A-Z.\-]{0,6}$/.test(x)).slice(0, 40);
       const day = /^\d{4}-\d{2}-\d{2}$/.test(String(body.day || '')) ? String(body.day) : undefined;
-      return Response.json(await volAccum(supa, syms, 12, 3, { dry: true, assume: body.assume && typeof body.assume === 'object' ? body.assume : undefined, day }));
+      return Response.json(await volAccum(supa, syms, 40, 4, { dry: true, showBars: body.show_bars === true, assume: body.assume && typeof body.assume === 'object' ? body.assume : undefined, day }));
     }
 
     if (body.mode === 'probe') {   // read-only: what every volume source says from THIS server (status, time, number) — nothing is saved

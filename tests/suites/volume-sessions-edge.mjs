@@ -13,10 +13,11 @@ const call = async body => (await handler(new Request('http://x', { method: 'POS
 const keepAlive = setInterval(() => {}, 1000);
 const todayTxt = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
 // the session clock is the chart's own: "now" sits at offsetFromOpen seconds after the regular session opened (negative = before)
-let sinceOpen = -3600, metaVol = 0, regBars = 0, firstBarV = 0, nasPre = 33150858, nasPost = 5000000, nas = 'ok', nasCalls = 0, flushes = 0;
+let sinceOpen = -3600, metaVol = 0, regBars = 0, firstBarV = 0, nasPre = 33150858, nasPost = 5000000, nas = 'ok', nasCalls = 0, flushes = 0, postBarV = 0;
 const chart = sym => { const n = Math.floor(Date.now() / 1000), open = n - sinceOpen, ts = [n - 120, n - 60];
   const bars = sinceOpen < 0 ? [0, 0] : [firstBarV, Math.max(regBars - firstBarV, 0)];   // the first regular bar holds the pre-market shares when Yahoo includes them
   if (sinceOpen >= 0) { ts[0] = open + 1; ts[1] = open + 2; }   // the regular-session bars stay in the day's data after the close
+  if (postBarV > 0 && sinceOpen >= 23400 + 120) { ts.push(open + 23400 + 120); bars.push(postBarV); }   // 12/17: ONE bar at 16:02 carried the whole regular-session count
   return Response.json({ chart: { result: [{ meta: { symbol: sym, regularMarketVolume: metaVol, currentTradingPeriod: { pre: { start: open - 19800, end: open }, regular: { start: open, end: open + 23400 }, post: { start: open + 23400, end: open + 37800 } } }, timestamp: ts, indicators: { quote: [{ volume: bars }] } }] } }); };
 globalThis.fetch = async (url, init = {}) => {
   url = String(url);
@@ -43,7 +44,7 @@ const saved = (o = {}) => ({ symbol: 'SESA', d: todayET, pre_vol: 131695490, reg
 const run = async () => call({ mode: 'movers' });
 const sess = (t, extra = {}) => { sinceOpen = t; Object.assign(globalThis, extra); };
 
-const ctx = (o) => { sinceOpen = o.since; metaVol = o.meta ?? 0; regBars = o.bars ?? 0; firstBarV = o.first ?? 0; nas = o.nas ?? 'ok'; nasPre = o.nasPre ?? nasPre; nasPost = o.nasPost ?? nasPost; };
+const ctx = (o) => { sinceOpen = o.since; metaVol = o.meta ?? 0; regBars = o.bars ?? 0; firstBarV = o.first ?? 0; nas = o.nas ?? 'ok'; nasPre = o.nasPre ?? nasPre; nasPost = o.nasPost ?? nasPost; postBarV = o.postBar ?? 0; };
 const near = (a, b, pct = 0.5) => Math.abs(a - b) <= b * pct / 100;
 // 9:29 — still pre-market: Nasdaq's number is the total
 ctx({ since: -60, nasPre: 131700000 }); setup([saved()]); await run();
@@ -117,4 +118,18 @@ sinceOpen = -600; nas = 'down'; setup([]); DB.rpc.vol_movers_list = () => Array.
 ok(nasCalls <= 14, `Nasdaq refusing: the run stops asking after the first failures (${nasCalls} calls for 48 stocks, not 48+)`);
 const src = fs.readFileSync(new URL('../../supabase/functions/fast-scan/index.ts', import.meta.url), 'utf8');
 ok(/MOVERS_PARALLEL = 12/.test(src) && /MOVERS_PER_RUN = 48/.test(src), 'movers run: 12 at a time, 48 per run');
+
+// 12/17 MRK / OPTU: Yahoo's one bar at 16:02 holds the whole regular-session count (14,193,989). It is NOT after-hours trading.
+ctx({ since: 23400 + 25 * 60, nas: 'down', meta: 14571015, bars: 11312612, first: 2312928, postBar: 14193989 }); setup([saved({ pre_vol: 0, reg_vol: 10931652, post_vol: null, today_vol: 10931652 })]); await run();
+ok(row().post_vol === null && row().today_vol === 14571015 && row().reg_vol === 14571015, `MRK 16:25, Nasdaq down: after-hours unknown (NULL), total = Yahoo's 14,571,015 (${JSON.stringify(row())})`);
+ctx({ since: 23400 + 25 * 60, nas: 'down', meta: 14571015, bars: 11312612, first: 2312928, postBar: 14193989 }); setup([saved({ pre_vol: 0, reg_vol: 14193989, post_vol: 14193989, today_vol: 28387978 })]); await run();
+ok(row().post_vol === null && row().today_vol === 14571015, `MRK: the WRONG saved after-hours 14,193,989 does not survive max() (${JSON.stringify(row())})`);
+ctx({ since: 23400 + 25 * 60, nas: 'ok', nasPost: 2500000, meta: 14571015, bars: 11312612, first: 2312928, postBar: 14193989 }); setup([saved({ pre_vol: 0, reg_vol: 14193989, post_vol: 14193989, today_vol: 28387978 })]); await run();
+ok(row().post_vol === 2500000 && row().today_vol === 14571015, `MRK, Nasdaq answers 2.5M: after-hours 2.5M (the replaced wrong 14.19M is gone); Yahoo's total already grew by more than that past the bar sum, so it holds it: total stays 14,571,015 (${JSON.stringify(row())})`);
+ctx({ since: 23400 + 25 * 60, nas: 'down', meta: 20000000, bars: 15000000, first: 2000000, postBar: 1000000 }); setup([saved({ pre_vol: 0, reg_vol: 20000000, post_vol: 4000000, today_vol: 24000000 })]); await run();
+ok(row().post_vol === 4000000 && row().today_vol === 20000000, `a real saved Nasdaq after-hours number (4M: above any Yahoo bar, far below the day total) still stays when Nasdaq is down (${JSON.stringify(row())})`);
+ctx({ since: 23400 + 25 * 60, nas: 'down', meta: 47481544, bars: 129285520, first: 988422, postBar: 47211229 }); setup([saved({ pre_vol: 0, reg_vol: 47211229, post_vol: 47211229, today_vol: 94422458 })]); await run();
+ok(row().post_vol === null && row().today_vol === 47481544, `OPTU: broken bars + one 16:02 bar -> after-hours NULL, total = Yahoo's 47,481,544 (${JSON.stringify(row())})`);
+ctx({ since: 23400 + 25 * 60, nas: 'down', meta: 10701293, bars: 9171525, first: 1000000 }); setup([saved({ pre_vol: 0, reg_vol: 10701293, post_vol: 10590261, today_vol: 21291554 })]); await run();
+ok(row().post_vol === null && row().today_vol === 10701293, `EQT/TTI: Yahoo later dropped the big bar, the wrong saved after-hours (99% of the day total) is still dropped (${JSON.stringify(row())})`);
 clearInterval(keepAlive); process.exit(fails ? 1 : 0);
