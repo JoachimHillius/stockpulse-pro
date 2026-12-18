@@ -43,6 +43,7 @@ import { guard } from '../_shared/guard.ts';
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 const MIN_PRICE = 0.10, MIN_DOLLARS = 1_000_000;   // STEP 88: $1M+ traded
 const UP = (px: number) => px < 10 ? [0.03, 0.06] : [0.05, 0.10];   // [1 min, 5 min]
+const NA_MOVE = 20, NA_MIN_PRICE = 0.30;   // volume unknown in extended hours: session move of 20%+ (up or down) and price $0.30+
 const DOWN = [0.05, 0.10], EXTEND = 0.05, RUNNER = 20;   // STEP 88: 📈/📉 only for ±20% movers, re-sent every +5%
 
 function etParts(d = new Date()) {
@@ -383,6 +384,12 @@ async function commands(supa: any): Promise<number> {
   return n;
 }
 
+// "volume n/a" alerts share ONE limit with check_spike_alerts: 3 a day per stock, at least 30 minutes apart (database function volna_claim).
+// If the function is not there yet (migration not run) or fails, nothing is sent: it fails closed, so the old behaviour (no alert) stays.
+async function volnaClaim(supa: any, symbol: string): Promise<boolean> {
+  try { const { data, error } = await supa.rpc('volna_claim', { p_symbol: symbol, p_src: 'fast' }); return !error && data === true; } catch (_) { return false; }
+}
+
 async function flush() {
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   try { const r = await fetch(Deno.env.get('SUPABASE_URL')! + '/functions/v1/telegram-outbox', { method: 'POST',
@@ -577,17 +584,27 @@ Deno.serve(guard(async (req: Request) => {
       else if (Number(queued) > 0) await flush();
     } catch (e) { console.error('[alarm_eval]', String(e).slice(0, 120)); }
     if (keep.length) await supa.from('fast_watch').update({ last_move_at: nowIso }).in('symbol', keep);
-    let va: Record<string, any> = {};
+    let va: Record<string, any> = {}, naFlags: boolean[] = [];
     if (alerts.length) {
       va = await within(volAccum(supa, alerts.map(a => a.symbol), 60, 6, { budgetMs: 4_000 }), 5_000, {});   // an alert waits at most ~5 s for a fresh volume
       // no fresh one in time (Nasdaq takes ~10 s): the movers run's stored reading for today is used; none at all → yesterday's rule below
       const miss = [...new Set(alerts.map(a => a.symbol))].filter(x => !va[x]);
       if (miss.length) { const { data: stored } = await supa.from('vol_accum').select('*').in('symbol', miss).eq('d', et.date); for (const r of stored || []) if (Number(r.today_vol) > 0) va[r.symbol] = r; }
-      // extended hours: >= $1M traded today (Nasdaq pre-market / after-hours volume); no Nasdaq data → yesterday's rule
-      const keepIdx = alerts.map((a, k) => k).filter(k => { const a = alerts[k], s = a.symbol, x = q[s];
+      // extended hours: >= $1M traded today (Nasdaq pre-market / after-hours volume).
+      // Today's volume UNKNOWN (no reading, or empty): yesterday's volume is never used (TKLF 12/18: $1.45 -> $3.08, yesterday 4,811 shares, nothing was sent).
+      // Then the session move decides (+20% / -20% or more, price $0.30+), the message says "volume n/a", and a shared limit applies (3 a day per stock, 30 min apart; volna_claim).
+      const naIdx: number[] = [];
+      let keepIdx = alerts.map((a, k) => k).filter(k => { const a = alerts[k], s = a.symbol, x = q[s];
         if (!(x.sk === 'pre' || x.sk === 'post')) return true;
-        const v = va[s]; return v ? a.px * Number(v.today_vol) >= MIN_DOLLARS : a.px * x.vol >= MIN_DOLLARS; });
+        const v = va[s];
+        if (v && Number(v.today_vol) > 0) return a.px * Number(v.today_vol) >= MIN_DOLLARS;
+        if (Math.abs(Number(x.pct)) >= NA_MOVE && a.px >= NA_MIN_PRICE) { naIdx.push(k); return true; }
+        return false; });
+      const allowed = new Set<number>();
+      for (const k of naIdx) if (await volnaClaim(supa, alerts[k].symbol)) allowed.add(k);   // one at a time: two alerts for one stock in the same minute count twice
+      keepIdx = keepIdx.filter(k => !naIdx.includes(k) || allowed.has(k));
       const A = keepIdx.map(k => alerts[k]), M = keepIdx.map(k => msgs[k]);
+      naFlags = keepIdx.map(k => naIdx.includes(k));
       alerts.length = 0; alerts.push(...A); msgs.length = 0; msgs.push(...M);
     }
     if (alerts.length) await supa.from('fast_alerts').insert(alerts);
@@ -601,7 +618,7 @@ Deno.serve(guard(async (req: Request) => {
       const lvl: Record<string, number> = Object.fromEntries((ms || []).map((r: any) => [r.symbol, Number(r.level) || 1]));
       // STEP 101: the runner label shows the strength meter (1–5 squares, 🟪 above +50%) instead of a fixed 5
       const bar: Record<string, string> = Object.fromEntries(await Promise.all([...runners].map(async (s: any) => [s, await meterSquares(supa, lvl[s] || 1, big.has(s))])));
-      const texts = msgs.map((m, k) => { const a = alerts[k], v = volLine(va[a.symbol]);
+      const texts = msgs.map((m, k) => { const a = alerts[k], v = naFlags[k] ? '\n📊 Volume n/a' : volLine(va[a.symbol]);
         const t = v ? m.replace(/\nSTOP /, v + '\nSTOP ') : m;
         return runners.has(a.symbol) && (a.kind === '1m' || a.kind === '5m' || a.kind === 'hi') ? (bar[a.symbol] ? bar[a.symbol] + '\n' : '') + (big.has(a.symbol) ? '🔥🔥 RUNNER ' : '🔥 RUNNER ') + t : t; });
       await supa.from('telegram_outbox').insert(await Promise.all(texts.map(async text => ({ text: await addTier(supa, text) })))); await flush();
