@@ -34,6 +34,7 @@
 //  mode "diag": checks the bot (webhook / another program already reading its messages) without reading any message.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { addTier } from "../_shared/tier.ts";
+import { breakoutPass, type Bar } from "../_shared/breakout.ts";
 import { meterSquares } from "../_shared/meter.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { guard } from '../_shared/guard.ts';
@@ -326,6 +327,14 @@ async function tg(method: string, params: Record<string, unknown>): Promise<any>
   } catch (e) { return { ok: false, description: String(e).split(token).join('***') }; }
 }
 
+// Breakout setup helpers. Yahoo 15-minute regular-session bars for ONE stock with an active setup (a handful of stocks, and only in the first minutes of each quarter hour).
+const etClock = (sec: number) => new Date(sec * 1000).toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+async function breakoutBars(sym: string): Promise<Bar[]> {
+  const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym.replace('.', '-'))}?range=5d&interval=15m`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) });
+  const res = (await r.json())?.chart?.result?.[0], ts: number[] = res?.timestamp || [], vol: number[] = res?.indicators?.quote?.[0]?.volume || [];
+  return ts.map((t, k) => ({ t, v: Number(vol[k]) })).filter(b => Number.isFinite(b.v));
+}
+
 async function commands(supa: any): Promise<number> {
   const chat = String(Deno.env.get('TELEGRAM_CHAT_ID') || '');
   const { data: st } = await supa.from('tg_state').select('key,val').in('key', ['tg_poll', 'tg_offset']);
@@ -569,6 +578,19 @@ Deno.serve(guard(async (req: Request) => {
         return runners.has(a.symbol) && (a.kind === '1m' || a.kind === '5m' || a.kind === 'hi') ? (bar[a.symbol] ? bar[a.symbol] + '\n' : '') + (big.has(a.symbol) ? '🔥🔥 RUNNER ' : '🔥 RUNNER ') + t : t; });
       await supa.from('telegram_outbox').insert(await Promise.all(texts.map(async text => ({ text: await addTier(supa, text) })))); await flush();
     }
+    // BREAKOUT SETUP (B volume up / C get ready / D breakout): the active setups are on fast_watch, so their quotes are in q. A failure here never stops the scan.
+    try {
+      const { data: setups, error: bsErr } = await supa.rpc('breakout_live');
+      if (bsErr) console.error('[breakout]', bsErr.message);
+      else if ((setups || []).some((s: any) => q[s.symbol])) {
+        const quotes = Object.fromEntries(Object.entries(q).map(([k, v]) => [k, { px: v.px, vol: v.vol, sk: v.sk }]));
+        const texts = await breakoutPass((setups || []).map((s: any) => ({ ...s, top: Number(s.top), base_low: Number(s.base_low) })), quotes, {
+          claim: async (id, kind, px) => { const { data } = await supa.rpc('breakout_claim', { p_id: id, p_kind: kind, p_px: px }); return data === true; },
+          end: async (id) => { await supa.rpc('breakout_end', { p_id: id }); },
+          bars: breakoutBars, etMins: et.mins, nowS: Math.floor(now.getTime() / 1000), isOpenBar: (t) => etClock(t) === '09:30' });
+        if (texts.length) { await supa.from('telegram_outbox').insert(await Promise.all(texts.map(async text => ({ text: await addTier(supa, text) })))); await flush(); }
+      }
+    } catch (e) { console.error('[breakout]', String(e).slice(0, 160)); }
     // the end-of-run volume refresh never holds the answer: it finishes in the background (without a background runner, e.g. in tests, it is awaited)
     if (hasBackground()) background(refreshP);
     const refreshed = hasBackground() ? 'background' : await refreshP;
