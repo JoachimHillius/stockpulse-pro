@@ -61,8 +61,8 @@ async function run(bt, bname, ctxOpts, lab) {
 
   // the card: below the trade cards, folded by default, remembered
   const pos = await page.evaluate(() => { const c = document.getElementById('jr-ex'); if (!c) return null; const cont = c.parentElement; return { last: cont.lastElementChild === c, prevIsCard: !!c.previousElementSibling && c.previousElementSibling.className.includes('jr-card'), open: !!c.querySelector('.ex-root'), title: document.getElementById('jr-ex-title').textContent }; });
-  ok(pos && pos.last && pos.prevIsCard, `${tag}: Examples / Charts card sits right below the trade cards`);
-  ok(pos && !pos.open && /EXAMPLES \/ CHARTS/.test(pos.title), `${tag}: folded by default (${pos && pos.title})`);
+  ok(pos && pos.last && pos.prevIsCard, `${tag}: Charts / Library card sits right below the trade cards`);
+  ok(pos && !pos.open && /CHARTS \/ LIBRARY/.test(pos.title), `${tag}: folded by default (${pos && pos.title})`);
   ok(!st.reqs.some(r => /chart_examples|chart-examples/.test(r)), `${tag}: nothing is loaded while the card is folded`);
   await tap(page.locator('#jr-ex-title')); await settle(page);
   ok(await page.evaluate(() => localStorage.getItem('jr_ex_open')) === '1', `${tag}: open state is remembered`);
@@ -71,7 +71,7 @@ async function run(bt, bname, ctxOpts, lab) {
   ok(await page.evaluate(() => /Dec 3, 2026/.test(document.querySelector('#jr-ex .ex-tile .ex-d').textContent)), `${tag}: each tile shows its date`);
   ok(await page.evaluate(() => [...document.querySelectorAll('#jr-ex .ex-tile img')].every(i => /\/object\/sign\/chart-examples\/.+token=/.test(i.src))), `${tag}: pictures use signed addresses`);
   ok(st.signs.length >= 1 && st.signs[0].length === 3 && st.signs[0].every(x => x.startsWith(U1 + '/')), `${tag}: signed addresses asked for the user's own paths only`);
-  ok(await page.evaluate(() => /3 charts/.test(document.querySelector('#jr-ex .ex-count').textContent)), `${tag}: count shown`);
+  ok(await page.evaluate(() => /3 items/.test(document.querySelector('#jr-ex .ex-count').textContent)), `${tag}: count shown`);
 
   // search over title / notes / tags
   await page.fill('#jr-ex .ex-q', 'red candle'); ok((await page.evaluate(() => [...document.querySelectorAll('#jr-ex .ex-t')].map(x => x.textContent))).join() === 'Gap and go', `${tag}: search finds a note`);
@@ -83,7 +83,7 @@ async function run(bt, bname, ctxOpts, lab) {
   // add: several files at once, bad ones skipped
   await page.locator('#jr-ex .ex-file').setInputFiles([
     { name: 'one.png', mimeType: 'image/png', buffer: PNG }, { name: 'two.png', mimeType: 'image/png', buffer: PNG },
-    { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }, { name: 'huge.png', mimeType: 'image/png', buffer: Buffer.alloc(10 * 1048576 + 1) }]);
+    { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }, { name: 'huge.png', mimeType: 'image/png', buffer: Buffer.alloc(20 * 1048576 + 1) }]);
   await settle(page); await settle(page);
   ok(st.uploads.length === 2 && st.uploads.every(p => p.startsWith(U1 + '/') && /\.png$/.test(p)), `${tag}: two good files uploaded into the user's folder (${st.uploads})`);
   ok(st.rows.length === 5 && st.rows.filter(r => /^new-/.test(r.id)).every(r => r.width === 2 && r.height === 1 && ['one', 'two'].includes(r.title)), `${tag}: rows saved with title from the file name and the size`);
@@ -132,10 +132,10 @@ async function run(bt, bname, ctxOpts, lab) {
   // Scan window pop-up
   await page.evaluate(async () => { await jrEodScan('etf', 'live'); }); await settle(page);
   const btn = page.locator('#jr-eod .ex-open-btn');
-  ok(await btn.count() === 1 && /Charts/.test(await btn.innerText()), `${tag}: the Scan window has a 📊 Charts button`);
+  ok(await btn.count() === 1 && /Charts/.test(await btn.innerText()) && (await btn.getAttribute('title')) === 'Your Charts / Library (pictures and PDFs)', `${tag}: the Scan window has a 📊 Charts button with the new tooltip`);
   ok(await page.evaluate(() => { const b = document.querySelector('#jr-eod .ex-open-btn'); const n = b.nextElementSibling; return !!n && /Pop out/.test(n.textContent); }), `${tag}: it sits next to Pop out`);
   await btn.click(); await settle(page);
-  ok(await page.evaluate(() => !!document.querySelector('#ex-pop .ex-root') && document.querySelectorAll('#ex-pop .ex-tile').length >= 3), `${tag}: the pop-up shows the same library`);
+  ok(await page.evaluate(() => /📊 CHARTS \/ LIBRARY/.test(document.querySelector('#ex-pop h3').textContent) && !!document.querySelector('#ex-pop .ex-root') && document.querySelectorAll('#ex-pop .ex-tile').length >= 3), `${tag}: the pop-up shows the same library`);
   await page.locator('#ex-pop .ex-tile').first().click();
   ok(await page.evaluate(() => !!document.getElementById('ex-viewer')), `${tag}: the pop-up uses the same viewer`);
   const upBefore = st.uploads.length;
@@ -144,6 +144,41 @@ async function run(bt, bname, ctxOpts, lab) {
   ok(st.uploads.length === upBefore + 1, `${tag}: add works from the pop-up`);
   if (!tag.includes('iphone')) { await page.keyboard.press('Escape'); ok(await page.evaluate(() => !document.getElementById('ex-pop')), `${tag}: Esc closes the pop-up`); }
   else { await page.evaluate(() => exPopupClose()); }
+
+
+  // ---- STEP 295: PDFs (a mocked PDF row; pictures keep working exactly as before) ----
+  ok(await page.evaluate(() => /pdf/.test(document.querySelector('#jr-ex .ex-file').accept) && /PDF up to 20 MB/.test(document.querySelector('#jr-ex .ex-add').title) && /Add$/.test(document.querySelector('#jr-ex .ex-add').textContent.trim()) && /drop pictures \/ PDFs here/.test(document.querySelector('#jr-ex .ex-root').textContent)), `${tag}: the picker accepts PDFs and says so`);
+  const up0 = st.uploads.length;
+  await page.locator('#jr-ex .ex-file').setInputFiles([{ name: 'plan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 made-up') }, { name: 'big.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(20 * 1048576 + 1) }]); await settle(page); await settle(page);
+  const pdfRow = st.rows.find(r => r.title === 'plan');
+  ok(st.uploads.length === up0 + 1 && /\.pdf$/.test(st.uploads.at(-1)) && st.uploads.at(-1).startsWith(U1 + '/') && pdfRow && pdfRow.width === null && pdfRow.height === null, `${tag}: a PDF is uploaded into the user's folder without a picture size; a 21 MB PDF is refused (${st.uploads.at(-1)})`);
+  ok(await page.evaluate(() => /big\.pdf/.test(document.body.innerText) && /PNG, JPG, WebP or PDF up to 20 MB/.test(document.body.innerText)), `${tag}: the skipped-file message names the new limit`);
+  await page.evaluate(() => jrEodClose());
+  await page.evaluate(async () => { EX.items.unshift({ id: 'pdf-1', user_id: '00000000-0000-0000-0000-000000000001', title: 'Setup notes', notes: 'a pdf', tags: ['pdf'], file_path: '00000000-0000-0000-0000-000000000001/doc1.pdf', width: null, height: null, created_at: '2026-12-09T11:00:00Z' }); await exSign(EX.items.map(i => i.file_path)); exPaint(); });
+  const tiles = await page.evaluate(() => { const t = document.querySelector('#jr-ex .ex-tile[data-id="pdf-1"]'), pic = [...document.querySelectorAll('#jr-ex .ex-tile')].find(x => x.querySelector('img')); const r = x => x && Math.round(x.getBoundingClientRect().height); return t && { img: !!t.querySelector('img'), mark: t.querySelector('.ex-pdf')?.textContent.trim(), title: t.querySelector('.ex-t').textContent, date: !!t.querySelector('.ex-d').textContent, h: r(t.querySelector('.ex-pdf')), picH: r(pic.querySelector('img')) }; });
+  ok(tiles && !tiles.img && tiles.mark === '📄 PDF' && tiles.title === 'Setup notes' && tiles.date && tiles.h === tiles.picH, `${tag}: a PDF tile: no <img>, a 📄 PDF mark the size of a picture, title and date (${JSON.stringify(tiles)})`);
+  ok(await page.evaluate(() => document.querySelectorAll('#jr-ex .ex-tile img').length > 0), `${tag}: picture tiles still show pictures`);
+  await tap(page.locator('#jr-ex .ex-tile[data-id="pdf-1"]')); await settle(page);
+  const pv = await page.evaluate(() => { const v = document.getElementById('ex-viewer'); if (!v) return null; const f = v.querySelector('iframe.ex-pdf-frame'); return { frame: !!f, src: f && f.getAttribute('src'), img: !!v.querySelector('.ex-img'), tab: !!v.querySelector('.ex-newtab'), zoom: [...v.querySelectorAll('button')].filter(b => /^(−|\+|Fit)$/.test(b.textContent.trim())).length, zl: !!v.querySelector('.ex-zl'), title: v.querySelector('.ex-vt').value, del: !!v.querySelector('.ex-del'), prev: !!v.querySelector('.ex-prev') }; });
+  ok(pv && pv.frame && /\/object\/sign\/chart-examples\/.+token=/.test(pv.src || '') && !pv.img && pv.tab && pv.zoom === 0 && !pv.zl && pv.title === 'Setup notes' && pv.del && pv.prev, `${tag}: the viewer shows the PDF in a frame (signed address), "Open in new tab", no zoom buttons (${JSON.stringify(pv)})`);
+  await page.evaluate(() => { window.__opened = []; window.open = (...a) => { window.__opened.push(a); return null; }; });
+  await page.locator('#ex-viewer .ex-newtab').click();
+  ok(await page.evaluate(() => window.__opened.length === 1 && /token=/.test(window.__opened[0][0]) && window.__opened[0][1] === '_blank' && window.__opened[0][2] === 'noopener,noreferrer'), `${tag}: "Open in new tab" opens the signed address with noopener,noreferrer`);
+  await page.evaluate(() => { exZoom(1); }); ok(await page.evaluate(() => EX.zoom === 1), `${tag}: no zoom on a PDF`);
+  await page.locator('#ex-viewer .ex-vt').fill('Setup notes 2'); await page.locator('#ex-viewer .ex-vt').blur(); await settle(page);
+  ok(st.patches.some(p => p.id === 'pdf-1' && p.b.title === 'Setup notes 2') && await page.evaluate(() => !!document.querySelector('#ex-viewer iframe.ex-pdf-frame')), `${tag}: title editing works on a PDF and the viewer stays open`);
+  let steps = 0; while (steps < 4 && await page.evaluate(() => !!document.querySelector('#ex-viewer iframe'))) { await page.locator('#ex-viewer .ex-next').click(); await settle(page); steps++; }   // the uploaded PDF is in the list too
+  ok(await page.evaluate(() => !!document.querySelector('#ex-viewer .ex-img') && !document.querySelector('#ex-viewer iframe') && !!document.querySelector('#ex-viewer .ex-zl')), `${tag}: next goes from the PDF to a picture, with its zoom buttons back`);
+  await page.evaluate(() => exZoom(1)); ok(await page.evaluate(() => /scale\(2\)/.test(document.querySelector('#ex-viewer .ex-img').style.transform)), `${tag}: a picture still zooms`);
+  for (let k = 0; k < steps; k++) { await page.locator('#ex-viewer .ex-prev').click(); await settle(page); }
+  ok(await page.evaluate(() => !!document.querySelector('#ex-viewer iframe.ex-pdf-frame') && document.querySelector('#ex-viewer .ex-vt').value === 'Setup notes 2'), `${tag}: previous comes back to the PDF`);
+  await page.evaluate(() => { window.confirm = () => true; });   // an earlier check left it on "decline"
+  const delBefore = st.removed.length;
+  await page.locator('#ex-viewer .ex-del').click(); await settle(page);
+  ok(st.removed.length === delBefore + 1 && st.removed.at(-1) === U1 + '/doc1.pdf' && st.deleted.includes('pdf-1'), `${tag}: Delete works on a PDF (${st.removed.at(-1)})`);
+  await page.evaluate(() => exViewClose());
+  ok(await page.evaluate(() => /items?$/.test(document.querySelector('#jr-ex .ex-count').textContent.trim()) && /CHARTS \/ LIBRARY/.test(document.getElementById('jr-ex-title').textContent)), `${tag}: count says "items" and the card is named Charts / Library`);
+  ok(await page.evaluate(() => { EX.items = []; exPaint(); return /Nothing here yet — use \+ Add or drop pictures or PDFs here/.test(document.querySelector('#jr-ex .ex-body').textContent); }), `${tag}: the empty message is the new one`);
 
   ok(!st.reqs.some(r => r.includes('/object/public/')) && !st.reqs.some(r => /\/storage\/v1\/object\/(authenticated\/)?chart-examples\/[^?]*$/.test(r) && r.startsWith('GET')), `${tag}: no public or unsigned picture requests`);
   ok(st.errs.length === 0, `${tag}: no page errors${st.errs.length ? ' → ' + st.errs[0].slice(0, 120) : ''}`);
