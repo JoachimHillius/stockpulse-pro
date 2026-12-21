@@ -84,4 +84,16 @@ ok((await db.query(`select has_table_privilege('anon', 'public.chart_examples', 
 await db.exec(`delete from auth.users where id = '${BOB}'`);
 ok((await db.query(`select count(*) n from public.chart_examples where user_id = '${BOB}'`)).rows[0].n == 0, 'deleting a user deletes their rows');
 
+// STEP 295: migration 20261251 (PDFs) — only the bucket's two limits change
+const pdfMig = fs.readFileSync(new URL('../../supabase/migrations/20261251_chart_library_pdf.sql', import.meta.url), 'utf8');
+ok(!/Bearer [A-Za-z0-9]{8}|eyJ|https:\/\/[a-z0-9]{10,}\.supabase|secret|password|sb_|api_?key/i.test(pdfMig), 'PDF migration: no key and no project address');
+const snap = async () => JSON.stringify({ pol: (await db.query(`select policyname, cmd, qual, with_check from pg_policies order by schemaname, tablename, policyname`)).rows, cols: (await db.query(`select column_name, data_type from information_schema.columns where table_name = 'chart_examples' order by 1`)).rows, rls: (await db.query(`select relrowsecurity from pg_class where relname = 'chart_examples'`)).rows });
+const beforePdf = await snap();
+await db.exec(pdfMig); await db.exec(pdfMig);   // twice: nothing breaks
+const b2 = (await db.query(`select * from storage.buckets where id = 'chart-examples'`)).rows[0];
+ok(b2.public === false, 'PDF migration: the bucket stays private');
+ok(b2.file_size_limit == 20971520 && b2.allowed_mime_types.join() === 'image/png,image/jpeg,image/webp,application/pdf', `PDF migration: PDFs allowed, 20 MB (${b2.allowed_mime_types}, ${b2.file_size_limit})`);
+ok(await snap() === beforePdf, 'PDF migration: no policy, table column or row security changed');
+ok(!/create policy|drop policy|alter table|create table/i.test(pdfMig.replace(/--.*$/gm, '')), 'PDF migration: it is one update on the bucket, nothing else');
+
 console.log(results.join('\n')); console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED'); process.exit(fails ? 1 : 0);

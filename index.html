@@ -22619,7 +22619,8 @@ async function rrFlagsLoad(syms) {
 }
 // ══ EXAMPLES / CHARTS (STEP 274): your own chart pictures, kept in the app — a private Storage bucket + the chart_examples table (each user sees only their own).
 // Pictures are shown through short-lived signed addresses (never a public address). The same library is a card in the Journal (Today) and a pop-up in the Scan window.
-const EX_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }, EX_MAX = 10 * 1048576;
+const EX_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'application/pdf': 'pdf' }, EX_MAX = 20 * 1048576;
+const exIsPdf = it => /\.pdf$/i.test((it && it.file_path) || '');   // a PDF is told apart by its file name (the path ends in .pdf)
 const EX = { wheelAt: 0, items: [], urls: new Map(), q: '', loaded: false, busy: false, err: '', at: 0, adding: 0, view: null, zoom: 1, panX: 0, panY: 0,
   open: (() => { try { return localStorage.getItem('jr_ex_open') === '1'; } catch (_) { return false; } })() };
 function exCss() {
@@ -22661,28 +22662,28 @@ function exGridHtml() {
   if (EX.err) return `<div class="ex-msg" style="color:var(--red);font-size:12px;padding:10px 2px;">Charts could not be loaded: ${jrEsc(EX.err)} <button class="jr-btn sm" onclick="exLoad(true)">Try again</button></div>`;
   if (!EX.loaded) return `<div class="ex-msg" style="color:var(--text3);font-size:12px;padding:10px 2px;">Loading your charts…</div>`;
   const list = exFiltered();
-  if (!list.length) return `<div class="ex-msg" style="color:var(--text3);font-size:12px;padding:10px 2px;">${EX.items.length ? 'No chart matches this search.' : 'No charts yet — use <b>+ Add chart</b> or drop pictures here.'}</div>`;
+  if (!list.length) return `<div class="ex-msg" style="color:var(--text3);font-size:12px;padding:10px 2px;">${EX.items.length ? 'No chart matches this search.' : 'Nothing here yet — use <b>+ Add</b> or drop pictures or PDFs here'}</div>`;
   return `<div class="ex-grid">${list.map(i => { const u = EX.urls.get(i.file_path);
-    return `<button type="button" class="ex-tile" data-id="${jrEsc(i.id)}" onclick="exView('${jrEsc(i.id)}')" title="${jrEsc(i.title || 'Untitled')}">${u ? `<img src="${jrEsc(u.url)}" alt="" loading="lazy" onerror="exImgErr()">` : '<div style="height:96px;background:#000;border-radius:5px;"></div>'}<span class="ex-t">${jrEsc(i.title || 'Untitled')}</span><span class="ex-d">${exDate(i.created_at)}</span></button>`; }).join('')}</div>`;
+    return `<button type="button" class="ex-tile" data-id="${jrEsc(i.id)}" onclick="exView('${jrEsc(i.id)}')" title="${jrEsc(i.title || 'Untitled')}">${exIsPdf(i) ? '<div class="ex-pdf" style="height:96px;background:#0b0f14;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:var(--text2);">📄 PDF</div>' : u ? `<img src="${jrEsc(u.url)}" alt="" loading="lazy" onerror="exImgErr()">` : '<div style="height:96px;background:#000;border-radius:5px;"></div>'}<span class="ex-t">${jrEsc(i.title || 'Untitled')}</span><span class="ex-d">${exDate(i.created_at)}</span></button>`; }).join('')}</div>`;
 }
 function exRootHtml() {
   exCss();
   return `<div class="ex-root" ondragover="event.preventDefault();this.classList.add('ex-drop')" ondragleave="if(!this.contains(event.relatedTarget))this.classList.remove('ex-drop')" ondrop="event.preventDefault();this.classList.remove('ex-drop');exAdd(event.dataTransfer.files)">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-      <button type="button" class="jr-btn g sm ex-add" onclick="this.closest('.ex-root').querySelector('.ex-file').click()" title="PNG, JPG or WebP up to 10 MB — several at once">+ Add chart</button>
-      <input type="file" class="ex-file" multiple accept="image/png,image/jpeg,image/webp" style="display:none;" onchange="exAdd(this.files);this.value=''">
+      <button type="button" class="jr-btn g sm ex-add" onclick="this.closest('.ex-root').querySelector('.ex-file').click()" title="PNG, JPG, WebP or PDF up to 20 MB — several at once">+ Add</button>
+      <input type="file" class="ex-file" multiple accept="image/png,image/jpeg,image/webp,application/pdf" style="display:none;" onchange="exAdd(this.files);this.value=''">
       <input type="search" class="ex-q" value="${jrEsc(EX.q)}" placeholder="🔍 Search title, notes, tags" oninput="exSearch(this.value)" style="flex:1;min-width:140px;max-width:300px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;">
       <span class="ex-count" style="font-size:11px;color:var(--text3);">${exCountText()}</span>
-      <span style="font-size:10.5px;color:var(--text3);">or drop pictures here</span></div>
+      <span style="font-size:10.5px;color:var(--text3);">or drop pictures / PDFs here</span></div>
     <div class="ex-body">${exGridHtml()}</div></div>`;
 }
-const exCountText = () => EX.adding ? `adding ${EX.adding}…` : EX.loaded ? `${EX.items.length} chart${EX.items.length === 1 ? '' : 's'}` : '';
+const exCountText = () => EX.adding ? `adding ${EX.adding}…` : EX.loaded ? `${EX.items.length} item${EX.items.length === 1 ? '' : 's'}` : '';
 function exPaint() {   // new data: redraw the pictures and the counts, never the search box (the cursor stays)
   document.querySelectorAll('.ex-root').forEach(r => { const b = r.querySelector('.ex-body'), c = r.querySelector('.ex-count'); if (b) b.innerHTML = exGridHtml(); if (c) c.textContent = exCountText(); });
   const t = document.getElementById('jr-ex-title'); if (t) t.textContent = exTitleText();
   if (EX.view) exViewPaint();
 }
-const exTitleText = () => `${EX.open ? '▾' : '▸'} EXAMPLES / CHARTS${EX.loaded ? ' · ' + EX.items.length : ''}`;
+const exTitleText = () => `${EX.open ? '▾' : '▸'} CHARTS / LIBRARY${EX.loaded ? ' · ' + EX.items.length : ''}`;
 function exSearch(v) { EX.q = v; exPaint(); }
 function exToggle() { EX.open = !EX.open; exSaveOpen(); if (typeof jrRender === 'function') jrRender(); }
 function exSaveOpen() { try { localStorage.setItem('jr_ex_open', EX.open ? '1' : '0'); } catch (_) { /* the choice lasts until reload */ } }
@@ -22690,7 +22691,7 @@ function exSaveOpen() { try { localStorage.setItem('jr_ex_open', EX.open ? '1' :
 function exCardHtml() {
   if (EX.open) exLoad();
   return `<div id="jr-ex" style="margin-top:28px;">
-    <button type="button" id="jr-ex-title" onclick="exToggle()" aria-expanded="${EX.open}" title="${EX.open ? 'Fold' : 'Open'} the chart library" style="display:block;width:100%;text-align:left;background:none;border:none;border-bottom:2px solid var(--cyan);padding:0 0 4px;margin:0 0 10px;font:inherit;font-size:13px;font-weight:700;letter-spacing:1px;color:var(--cyan);cursor:pointer;">${exTitleText()}</button>
+    <button type="button" id="jr-ex-title" onclick="exToggle()" aria-expanded="${EX.open}" title="${EX.open ? 'Fold' : 'Open'} Charts / Library" style="display:block;width:100%;text-align:left;background:none;border:none;border-bottom:2px solid var(--cyan);padding:0 0 4px;margin:0 0 10px;font:inherit;font-size:13px;font-weight:700;letter-spacing:1px;color:var(--cyan);cursor:pointer;">${exTitleText()}</button>
     ${EX.open ? exRootHtml() : ''}</div>`;
 }
 // the Scan window's pop-up
@@ -22698,19 +22699,19 @@ function exPopupOpen() {
   document.getElementById('ex-pop')?.remove(); exCss();
   const m = document.createElement('div'); m.id = 'ex-pop';
   m.style.cssText = 'position:fixed;inset:0;z-index:9700;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;';
-  m.innerHTML = `<div role="dialog" aria-label="Examples / Charts" style="background:var(--bg2);border:1px solid var(--cyan);border-radius:10px;width:min(960px,96vw);max-height:88vh;display:flex;flex-direction:column;padding:14px 16px;box-shadow:0 8px 30px rgba(0,0,0,.55);">
-    <div style="display:flex;align-items:center;margin-bottom:8px;"><h3 style="margin:0;color:var(--cyan);letter-spacing:1px;font-size:14px;">📊 EXAMPLES / CHARTS</h3><button type="button" class="jr-btn sm" onclick="exPopupClose()" title="Close (Esc)" aria-label="Close" style="margin-left:auto;">✕</button></div>
+  m.innerHTML = `<div role="dialog" aria-label="Charts / Library" style="background:var(--bg2);border:1px solid var(--cyan);border-radius:10px;width:min(960px,96vw);max-height:88vh;display:flex;flex-direction:column;padding:14px 16px;box-shadow:0 8px 30px rgba(0,0,0,.55);">
+    <div style="display:flex;align-items:center;margin-bottom:8px;"><h3 style="margin:0;color:var(--cyan);letter-spacing:1px;font-size:14px;">📊 CHARTS / LIBRARY</h3><button type="button" class="jr-btn sm" onclick="exPopupClose()" title="Close (Esc)" aria-label="Close" style="margin-left:auto;">✕</button></div>
     <div style="overflow:auto;flex:1;">${exRootHtml()}</div></div>`;
   m.addEventListener('click', e => { if (e.target === m) exPopupClose(); });
   document.body.appendChild(m); exLoad();
 }
 function exPopupClose() { document.getElementById('ex-pop')?.remove(); }
 // add
-const exDims = f => new Promise((ok, no) => { const u = URL.createObjectURL(f), im = new Image(); im.onload = () => { URL.revokeObjectURL(u); ok({ w: im.naturalWidth, h: im.naturalHeight }); }; im.onerror = () => { URL.revokeObjectURL(u); no(new Error('not a readable picture')); }; im.src = u; });
+const exDims = f => f.type === 'application/pdf' ? Promise.resolve({ w: null, h: null }) : new Promise((ok, no) => { const u = URL.createObjectURL(f), im = new Image(); im.onload = () => { URL.revokeObjectURL(u); ok({ w: im.naturalWidth, h: im.naturalHeight }); }; im.onerror = () => { URL.revokeObjectURL(u); no(new Error('not a readable picture')); }; im.src = u; });
 async function exAdd(list) {
   const files = [...(list || [])]; if (!files.length) return;
   const good = files.filter(f => EX_TYPES[f.type] && f.size > 0 && f.size <= EX_MAX), bad = files.filter(f => !good.includes(f));
-  if (bad.length) showToast('Charts', `${bad.length} file${bad.length > 1 ? 's' : ''} skipped — only PNG, JPG or WebP up to 10 MB: ${bad.map(f => f.name).join(', ')}`, 'error');
+  if (bad.length) showToast('Charts', `${bad.length} file${bad.length > 1 ? 's' : ''} skipped — only PNG, JPG, WebP or PDF up to 20 MB: ${bad.map(f => f.name).join(', ')}`, 'error');
   if (!good.length) return;
   EX.adding = good.length; exPaint();
   let done = 0;
@@ -22732,7 +22733,7 @@ async function exAdd(list) {
     await exSign(EX.items.map(i => i.file_path));
   } catch (e) { showToast('Charts', 'Could not add: ' + (e.message || e), 'error'); }
   EX.adding = 0; EX.loaded = true; exPaint();
-  if (done) showToast('Charts', `${done} chart${done > 1 ? 's' : ''} added`, 'success');
+  if (done) showToast('Charts', `${done} item${done > 1 ? 's' : ''} added`, 'success');
 }
 // viewer: zoom, prev / next, Esc closes; title, notes and tags are editable
 function exView(id) {
@@ -22747,21 +22748,23 @@ function exViewPaint(full) {
   const v = document.getElementById('ex-viewer'), it = exCur(); if (!v) return; if (!it) { exViewClose(); return; }
   const u = EX.urls.get(it.file_path), n = EX.view.ids.length;
   if (full || !v.querySelector('.ex-stage')) {
+    const pdf = exIsPdf(it);   // a PDF: a frame instead of the picture, no zoom buttons, an "Open in new tab" button
     v.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:8px 12px;flex-wrap:wrap;">
         <input class="ex-vt" aria-label="Title" value="${jrEsc(it.title)}" maxlength="200" placeholder="Title" onchange="exSave('title',this.value)" style="flex:1;min-width:160px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font:inherit;font-weight:700;">
         <span class="ex-pos" style="font-size:11px;color:#9fb0c2;">${EX.view.i + 1} / ${n}</span>
-        <button type="button" class="jr-btn sm" onclick="exZoom(-1)" title="Zoom out (−): 3× → 2× → fit">−</button><span class="ex-zl" style="font-size:11px;color:#9fb0c2;min-width:38px;text-align:center;">${Math.round(EX.zoom * 100)}%</span><button type="button" class="jr-btn sm" onclick="exZoom(1)" title="Zoom in (+): fit → 2× → 3×">+</button><button type="button" class="jr-btn sm" onclick="exZoom(0)" title="Fit to the window (0)">Fit</button>
+        ${pdf ? '<button type="button" class="jr-btn sm ex-newtab" onclick="exOpenTab()" title="Open the PDF in a new browser tab">Open in new tab</button>' : `<button type="button" class="jr-btn sm" onclick="exZoom(-1)" title="Zoom out (−): 3× → 2× → fit">−</button><span class="ex-zl" style="font-size:11px;color:#9fb0c2;min-width:38px;text-align:center;">${Math.round(EX.zoom * 100)}%</span><button type="button" class="jr-btn sm" onclick="exZoom(1)" title="Zoom in (+): fit → 2× → 3×">+</button><button type="button" class="jr-btn sm" onclick="exZoom(0)" title="Fit to the window (0)">Fit</button>`}
         <button type="button" class="jr-btn sm ex-close" onclick="exViewClose()" title="Close (Esc)" aria-label="Close the viewer">✕</button></div>
       <div class="ex-stage" style="flex:1;min-height:0;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:grab;">
         <button type="button" class="jr-btn ex-prev" onclick="exNav(-1)" title="Previous (←)" aria-label="Previous chart" style="position:absolute;left:10px;z-index:2;font-size:20px;">‹</button>
-        <img class="ex-img" alt="" draggable="false" style="max-width:100%;max-height:100%;transform-origin:center;user-select:none;">
-        <button type="button" class="jr-btn ex-next" onclick="exNav(1)" title="Next (→)" aria-label="Next chart" style="position:absolute;right:10px;z-index:2;font-size:20px;">›</button></div>
+        ${pdf ? '<iframe class="ex-pdf-frame" title="PDF" style="width:100%;height:100%;border:0;background:#fff;"></iframe>' : '<img class="ex-img" alt="" draggable="false" style="max-width:100%;max-height:100%;transform-origin:center;user-select:none;">'}
+        <button type="button" class="jr-btn ex-next" onclick="exNav(1)" title="Next (→)" aria-label="Next chart" style="position:absolute;right:${pdf ? 28 : 10}px;z-index:2;font-size:20px;">›</button></div>
       <div style="display:flex;gap:8px;align-items:flex-start;padding:8px 12px;flex-wrap:wrap;">
         <textarea class="ex-vn" aria-label="Notes" rows="2" maxlength="5000" placeholder="Notes" onchange="exSave('notes',this.value)" style="flex:2;min-width:200px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font:inherit;resize:vertical;">${jrEsc(it.notes)}</textarea>
         <input class="ex-vg" aria-label="Tags" value="${jrEsc((it.tags || []).join(', '))}" placeholder="Tags, separated by commas" onchange="exSave('tags',this.value)" style="flex:1;min-width:140px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font:inherit;">
         <span class="ex-vd" style="font-size:10.5px;color:#9fb0c2;align-self:center;">${exDate(it.created_at)}${it.width ? ` · ${it.width}×${it.height}` : ''}</span>
         <button type="button" class="jr-btn r sm ex-del" onclick="exDelete()" title="Delete this chart">Delete</button></div>`;
     const st = v.querySelector('.ex-stage');
+    if (!pdf) {   // zoom and pan are for pictures only
     // wheel / trackpad pinch: one step (fit ↔ 2× ↔ 3×) around the cursor per gesture, so a long scroll does not jump to the end
     st.addEventListener('wheel', e => { e.preventDefault(); const now = performance.now(), fresh = now - EX.wheelAt > 160; EX.wheelAt = now; if (!fresh || !e.deltaY) return; const p = exPt(e); exZoom(e.deltaY < 0 ? 1 : -1, p.x, p.y); }, { passive: false });
     let pinch = null;   // Safari reports a trackpad pinch as gesture events
@@ -22781,10 +22784,12 @@ function exViewPaint(full) {
       else exApplyZoom();
     });
     st.addEventListener('pointercancel', () => { drag = null; exApplyZoom(); });
+    }
   } else {
     v.querySelector('.ex-pos').textContent = `${EX.view.i + 1} / ${n}`;
   }
-  const img = v.querySelector('.ex-img'); if (u && img.getAttribute('src') !== u.url) { img.src = u.url; img.onerror = exImgErr; }
+  const img = v.querySelector('.ex-img'); if (u && img && img.getAttribute('src') !== u.url) { img.src = u.url; img.onerror = exImgErr; }
+  const frame = v.querySelector('.ex-pdf-frame'); if (u && frame && !frame.getAttribute('src')) frame.src = u.url;   // set once: a new address would reload the PDF the person is reading
   v.querySelector('.ex-prev').style.display = v.querySelector('.ex-next').style.display = n > 1 ? '' : 'none';
   exApplyZoom();
 }
@@ -22815,7 +22820,9 @@ function exZoomTo(z, cx = 0, cy = 0, centre = false) {
   else { EX.panX = cx - (cx - EX.panX) * EX.zoom / z1; EX.panY = cy - (cy - EX.panY) * EX.zoom / z1; }
   exClamp(); exApplyZoom(true);
 }
+function exOpenTab() { const it = exCur(), u = it && EX.urls.get(it.file_path); if (u) window.open(u.url, '_blank', 'noopener,noreferrer'); }
 function exZoom(dir, cx, cy) {   // 1 = a step in, -1 = a step out, 0 = fit
+  if (exIsPdf(exCur())) return;   // a PDF has no zoom here (its own viewer does that)
   if (!dir) return exZoomTo(1);
   const i = Math.min(EX_LEVELS.length - 1, Math.max(0, EX_LEVELS.indexOf(EX.zoom) + (dir > 0 ? 1 : -1)));
   exZoomTo(EX_LEVELS[i], cx || 0, cy || 0);
@@ -22834,7 +22841,7 @@ async function exSave(field, raw) {
 }
 async function exDelete() {
   const it = exCur(); if (!it) return;
-  if (!confirm(`Delete "${it.title || 'Untitled'}"? The picture is removed for good.`)) return;
+  if (!confirm(`Delete "${it.title || 'Untitled'}"? ${exIsPdf(it) ? 'The PDF' : 'The picture'} is removed for good.`)) return;
   try {
     const supa = await getSupabaseAsync();
     const rm = await supa.storage.from('chart-examples').remove([it.file_path]); if (rm.error) throw rm.error;
@@ -23226,7 +23233,7 @@ function jrEodRender() {
   const infoBtn = infoFold ? `<button type="button" class="fbtn eod-infobtn" aria-expanded="${infoOpen}" onclick="jrInfoToggle()" style="align-self:flex-start;margin:0 0 8px;">${infoOpen ? '▴ Hide info & filters' : '▾ Show info & filters' + jrInfoActive(tab, live)}</button>` : '';
   m.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--green);border-radius:10px;width:100%;height:100%;box-sizing:border-box;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.55);display:flex;flex-direction:column;padding:16px 18px;">
     <div class="eod-tabs" data-eod-drag title="${jrEodPhone() ? '' : 'Drag to move the window'}" style="display:flex;align-items:center;gap:4px;margin:0 0 10px;border-bottom:1px solid var(--border);${jrEodPhone() ? '' : 'cursor:move;'}flex:0 0 auto;">${JR_EOD_TABS.map(([t, l]) => [t, l, { small: E.mode.small === 'live' ? 'under $10 or under $100M' : '$0.10–$20', large: E.mode.large === 'live' ? '$10+ and $100M+' : '$10+', mag: JR_MAG.length + ' stocks', etf: '2x / 3x · bull / bear' }[t]]).map(([t, l, sub]) =>
-      `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm ac-all-btn" onclick="acAllOpen()" title="All your alarms, also for tickers that are not in the scan or on a list">🔔 Alarms</button><button type="button" class="jr-btn sm ex-open-btn" onclick="exPopupOpen()" title="Your saved chart examples (add, view, delete)">📊 Charts</button><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
+      `<button onclick="jrEodScan('${t}')" style="background:none;border:none;border-bottom:2px solid ${t === tab ? 'var(--green)' : 'transparent'};color:${t === tab ? 'var(--green)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${cfTabLabel(t, l, tab)} <span style="font-weight:400;font-size:10.5px;color:var(--text3);">${sub}</span></button>`).join('')}<span style="margin-left:auto;display:flex;gap:6px;padding-left:8px;"><button type="button" class="jr-btn sm ac-all-btn" onclick="acAllOpen()" title="All your alarms, also for tickers that are not in the scan or on a list">🔔 Alarms</button><button type="button" class="jr-btn sm ex-open-btn" onclick="exPopupOpen()" title="Your Charts / Library (pictures and PDFs)">📊 Charts</button><button type="button" class="jr-btn sm pop-btn" onclick="jrEodPopOut()" title="Open the Scan window in its own browser window (for a second monitor)">⧉ Pop out</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodMin(true)" title="Shrink to a small bar (keeps your scans)" aria-label="Shrink">–</button><button type="button" class="jr-btn sm eod-winbtn" onclick="jrEodClose()" title="Close (Esc)" aria-label="Close the Scan window">✕</button></span></div>
     <h3 style="margin:0 0 4px;color:var(--green);letter-spacing:1px;">🔎 ${TAB.toUpperCase()} · ${live ? 'LIVE' + (rows.find(r => r.sess) ? ' · ' + rows.find(r => r.sess).sess : '') + (D.d && D.d !== jrToday() ? ' · ' + jrShowMD(D.d) : '') : 'close of ' + (rows.find(r => r.d) ? jrShowMD(rows.find(r => r.d).d) : '…')} → list for ${jrShowMD(live ? D.d || jrToday() : D.d || rows.find(r => r.d)?.d ? jrDayAfter(D.d || rows.find(r => r.d).d) : next)}
       <span style="font-size:10.5px;font-weight:400;color:var(--text3);letter-spacing:0;">${D.at && !D.rebuilt ? 'Scanned ' + jrEodWhen(D.at) + (D.unsaved ? ' · not saved' : '') + (live && !D.none ? ` · <span id="jr-eod-upd" title="Refreshes by itself every 60 seconds while this window is open">updated ${jrEodClock(D.at)}</span>` : '') : ''}</span></h3>
     ${D.rebuilt ? `<div id="jr-eod-rebuilt" style="font-size:11px;color:var(--amber);margin-bottom:4px;">Rebuilt from price history — after-hours, float rotation and phase line not available.</div>` : ''}
@@ -26132,7 +26139,7 @@ const SPA_GUIDE = [
     {{lg:wl}}`],
   ['scanwin', 'Scan window', 'journal', `
     <h4>What it does</h4>
-    <p>The <b>🔎 Scan</b> window (Journal → Watchlist) finds today's movers and last night's strongest stocks in four tabs: <b>Small stocks</b>, <b>Large caps</b>, <b>MAG 7+</b> and <b>ETFs</b> — each has its own section below. It floats over the page; drag it by its top bar, shrink it, or <b>⧉ Pop out</b> into its own browser window. <b>📊 Charts</b> next to Pop out opens your chart library (see Journal).</p>
+    <p>The <b>🔎 Scan</b> window (Journal → Watchlist) finds today's movers and last night's strongest stocks in four tabs: <b>Small stocks</b>, <b>Large caps</b>, <b>MAG 7+</b> and <b>ETFs</b> — each has its own section below. It floats over the page; drag it by its top bar, shrink it, or <b>⧉ Pop out</b> into its own browser window. <b>📊 Charts</b> next to Pop out opens your Charts / Library (see Journal).</p>
     <h4>How to use it</h4>
     <ol><li><b>🌅 Live</b> shows what is moving right now (from 4:00 AM, quotes refresh every 5 minutes); <b>Last close</b> shows the previous trading day. Each tab remembers its choice. A date box shows saved past scans.</li>
       <li><b>Filters</b> (Live, Small / Large / ETFs): <b>Change</b> Up / Down / Both ± / Any with a minimum <b>%</b>; <b>$ traded</b> (shares × price) and, on Small stocks, <b>Shares</b> traded. <b>Reset</b> goes back to the defaults. Each tab keeps its own filters.</li>
@@ -26203,16 +26210,16 @@ const SPA_GUIDE = [
     <p>Your trading routine, in the order you use it:</p>
     <ol><li><b>Watchlist</b> — the day's short list: up to <b>20 large caps</b> and <b>20 penny stocks</b>, picked from your main Watchlist (or typed), or added from the 🔎 Scan window. It starts empty every day; <b>Copy previous day</b> carries yesterday's over. Columns show the last close, change, volume and the 4 days before.</li>
       <li><b>Plan</b> — <b>→ Plan</b> on a watch-list row creates a penny or options plan: entry price, stop %, size from your daily budget (budget left is shown), the trading rules (fold them with ▸) and notes. Planning more than one lot? Fill in the <b>Add-on</b> line under the plan (price + shares / contracts). Once you tap <b>Taken → Today</b> the trade has its own card: <b>Open trade</b> on the plan opens the same card as on Today (buys, Sell part, Close trade, rules, notes, delete). The same ticker can be planned again and again — <b>Trade it again</b> on a closed plan starts a fresh one. Deleted a trade or plan by mistake? Tap <b>Undo</b> in the message, or <b>Recently deleted</b> at the top of the Journal (30 days).</li>
-      <li><b>Today</b> — your trades for the day, market open/close (SPY, VIX) and your daily risk limits. Each trade is one line — ticker, session, shares, entry, exit; <b>▸ Expand</b> shows dates, plan levels, add-ons, rules and notes (a trade saved before any rule is ticked shows NOT REVIEWED). Below the trade cards sits the <b>Examples / Charts</b> library.</li>
+      <li><b>Today</b> — your trades for the day, market open/close (SPY, VIX) and your daily risk limits. Each trade is one line — ticker, session, shares, entry, exit; <b>▸ Expand</b> shows dates, plan levels, add-ons, rules and notes (a trade saved before any rule is ticked shows NOT REVIEWED). Below the trade cards sits the <b>Charts / Library</b> card.</li>
       <li><b>Open positions</b> — open trades by age: <b>Open positions</b> (under 7 days, plus every option), <b>Swing trades 1 week+</b> and <b>Swing trades 1 month+</b>, and the closed-sales log.</li>
       <li><b>Calendar</b> — every day's result at a glance; click a day to open it.</li>
       <li><b>Audit</b> — weekly and monthly reviews: what worked, what to change.</li>
       <li><b>Analytics</b> — win rate, results by setup and period.</li></ol>
     <h4>How to use it</h4>
-    <p>Pick the date at the top to look at or fill in another day. <b>Expand all / Collapse all</b> open or fold every trade card and the Examples / Charts card. Downloads (PDF / Excel) export the day, week, month or analytics view; a blank plan can be printed as a fillable PDF or Excel sheet and uploaded back.</p>
-    <h4>Examples / Charts library</h4>
-    <p>Your own chart pictures, kept in the app (nowhere on your computer). The card sits directly below the trade cards (folded by default; the choice is remembered). <b>+ Add chart</b> opens a file picker, or drop pictures on the card — PNG, JPG or WebP up to 10 MB, several at once. Thumbnails show newest first with title and date; the search box looks in title, notes and tags.</p>
-    <p>Click a thumbnail for the full-size viewer: <b>− / +</b> or the mouse wheel zoom, the arrows (‹ ›, or ← →) go to the previous / next chart, <b>Esc</b> closes it. Title, notes and tags are editable there (saved when you leave the box); <b>Delete</b> asks first. The Scan window's <b>📊 Charts</b> button opens the same library as a pop-up. Pictures are private: only you can see them.</p>
+    <p>Pick the date at the top to look at or fill in another day. <b>Expand all / Collapse all</b> open or fold every trade card and the Charts / Library card. Downloads (PDF / Excel) export the day, week, month or analytics view; a blank plan can be printed as a fillable PDF or Excel sheet and uploaded back.</p>
+    <h4>Charts / Library</h4>
+    <p>Your own chart pictures and PDFs, kept in the app (nowhere on your computer). The card sits directly below the trade cards (folded by default; the choice is remembered). <b>+ Add</b> opens a file picker, or drop pictures / PDFs on the card — PNG, JPG, WebP or PDF up to 20 MB, several at once. Thumbnails show newest first with title and date; the search box looks in title, notes and tags.</p>
+    <p>Click a thumbnail for the full-size viewer: <b>− / +</b> or the mouse wheel zoom a picture. A <b>📄 PDF</b> tile opens the PDF right in the viewer, with an <b>Open in new tab</b> button (no zoom buttons: the PDF viewer has its own). The arrows (‹ ›, or ← →) go to the previous / next chart, <b>Esc</b> closes it. Title, notes and tags are editable there (saved when you leave the box); <b>Delete</b> asks first. The Scan window's <b>📊 Charts</b> button opens the same library as a pop-up. Pictures are private: only you can see them.</p>
     <h4>Colours and chips</h4>
     {{lg:jr}}`],
   ['xsp', 'XSP/SPX', 'xsp', `
