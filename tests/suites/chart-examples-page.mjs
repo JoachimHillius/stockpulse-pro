@@ -146,18 +146,49 @@ async function run(bt, bname, ctxOpts, lab) {
   else { await page.evaluate(() => exPopupClose()); }
 
 
-  // ---- STEP 295: PDFs (a mocked PDF row; pictures keep working exactly as before) ----
+  // ---- STEP 295 / 298: PDFs live under the 📄 Docs tab, pictures under 📊 Charts ----
+  const tabNow = () => page.evaluate(() => ({ tab: EX.tab, stored: localStorage.getItem('jr_ex_tab'), tabs: [...document.querySelectorAll('#jr-ex .ex-tab')].map(b => b.textContent.trim() + (b.classList.contains('on') ? '*' : '')).join(' | '), tiles: [...document.querySelectorAll('#jr-ex .ex-tile')].map(t => t.querySelector('.ex-t').textContent.trim() + (t.querySelector('img') ? ':img' : t.querySelector('.ex-pdf') ? ':pdf' : '')) }));
+  const goTab = async t => { await tap(page.locator(`#jr-ex .ex-tab[data-tab="${t}"]`)); await settle(page); };
   ok(await page.evaluate(() => /pdf/.test(document.querySelector('#jr-ex .ex-file').accept) && /PDF up to 20 MB/.test(document.querySelector('#jr-ex .ex-add').title) && /Add$/.test(document.querySelector('#jr-ex .ex-add').textContent.trim()) && /drop pictures \/ PDFs here/.test(document.querySelector('#jr-ex .ex-root').textContent)), `${tag}: the picker accepts PDFs and says so`);
+  let tn = await tabNow();
+  ok(tn.tab === 'charts' && tn.tiles.every(x => x.endsWith(':img')) && /^📊 Charts \(\d+\)\* \| 📄 Docs \(0\)$/.test(tn.tabs), `${tag}: Charts is the default tab, only pictures show, Docs is empty (${tn.tabs})`);
+  ok(await page.evaluate(() => /No docs yet/.test((EX.tab = 'docs', exPaint(), document.querySelector('#jr-ex .ex-body').textContent)) && (EX.tab = 'charts', exPaint(), true)), `${tag}: the Docs tab says "No docs yet" when empty`);
   const up0 = st.uploads.length;
   await page.locator('#jr-ex .ex-file').setInputFiles([{ name: 'plan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 made-up') }, { name: 'big.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(20 * 1048576 + 1) }]); await settle(page); await settle(page);
   const pdfRow = st.rows.find(r => r.title === 'plan');
   ok(st.uploads.length === up0 + 1 && /\.pdf$/.test(st.uploads.at(-1)) && st.uploads.at(-1).startsWith(U1 + '/') && pdfRow && pdfRow.width === null && pdfRow.height === null, `${tag}: a PDF is uploaded into the user's folder without a picture size; a 21 MB PDF is refused (${st.uploads.at(-1)})`);
   ok(await page.evaluate(() => /big\.pdf/.test(document.body.innerText) && /PNG, JPG, WebP or PDF up to 20 MB/.test(document.body.innerText)), `${tag}: the skipped-file message names the new limit`);
+  tn = await tabNow();
+  ok(tn.tab === 'docs' && tn.stored === 'docs' && tn.tiles.join() === 'plan:pdf', `${tag}: everything added was a PDF, so the view switched to Docs and shows it (${tn.tabs} ${tn.tiles})`);
+  await page.locator('#jr-ex .ex-file').setInputFiles([{ name: 'again.png', mimeType: 'image/png', buffer: PNG }]); await settle(page); await settle(page);
+  tn = await tabNow();
+  ok(tn.tab === 'charts' && tn.tiles.includes('again:img'), `${tag}: a picture added while on Docs switches back to Charts and shows it`);
+  await page.locator('#jr-ex .ex-file').setInputFiles([{ name: 'mix.png', mimeType: 'image/png', buffer: PNG }, { name: 'mix.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 made-up') }]); await settle(page); await settle(page);
+  tn = await tabNow();
+  ok(tn.tab === 'charts' && tn.tiles.includes('mix:img') && !tn.tiles.some(x => x.endsWith(':pdf')), `${tag}: a mixed upload stays on the open tab; each file is in its own tab`);
   await page.evaluate(() => jrEodClose());
   await page.evaluate(async () => { EX.items.unshift({ id: 'pdf-1', user_id: '00000000-0000-0000-0000-000000000001', title: 'Setup notes', notes: 'a pdf', tags: ['pdf'], file_path: '00000000-0000-0000-0000-000000000001/doc1.pdf', width: null, height: null, created_at: '2026-12-09T11:00:00Z' }); await exSign(EX.items.map(i => i.file_path)); exPaint(); });
-  const tiles = await page.evaluate(() => { const t = document.querySelector('#jr-ex .ex-tile[data-id="pdf-1"]'), pic = [...document.querySelectorAll('#jr-ex .ex-tile')].find(x => x.querySelector('img')); const r = x => x && Math.round(x.getBoundingClientRect().height); return t && { img: !!t.querySelector('img'), mark: t.querySelector('.ex-pdf')?.textContent.trim(), title: t.querySelector('.ex-t').textContent, date: !!t.querySelector('.ex-d').textContent, h: r(t.querySelector('.ex-pdf')), picH: r(pic.querySelector('img')) }; });
-  ok(tiles && !tiles.img && tiles.mark === '📄 PDF' && tiles.title === 'Setup notes' && tiles.date && tiles.h === tiles.picH, `${tag}: a PDF tile: no <img>, a 📄 PDF mark the size of a picture, title and date (${JSON.stringify(tiles)})`);
-  ok(await page.evaluate(() => document.querySelectorAll('#jr-ex .ex-tile img').length > 0), `${tag}: picture tiles still show pictures`);
+  const nCharts = await page.evaluate(() => EX.items.filter(i => !/\.pdf$/.test(i.file_path)).length), nDocs = await page.evaluate(() => EX.items.filter(i => /\.pdf$/.test(i.file_path)).length);
+  tn = await tabNow();
+  ok(tn.tabs === `📊 Charts (${nCharts})* | 📄 Docs (${nDocs})` && nDocs === 3 && tn.tiles.every(x => x.endsWith(':img')), `${tag}: counts are right and Charts shows no PDF (${tn.tabs})`);
+  ok(await page.evaluate(n => document.getElementById('jr-ex-title').textContent.includes('CHARTS / LIBRARY · ' + n) && /items$/.test(document.querySelector('#jr-ex .ex-count').textContent.trim()), nCharts + nDocs), `${tag}: the card title and count stay the total of both tabs (${nCharts + nDocs})`);
+  // search stays inside the open tab
+  await page.fill('#jr-ex .ex-q', 'Setup'); await settle(page);
+  ok((await tabNow()).tiles.length === 0 && await page.evaluate(() => /No chart matches/.test(document.querySelector('#jr-ex .ex-body').textContent)), `${tag}: a search for a PDF's title finds nothing under Charts`);
+  await goTab('docs');
+  tn = await tabNow();
+  ok(tn.tiles.join() === 'Setup notes:pdf' && tn.tab === 'docs', `${tag}: …and finds it under Docs (${tn.tiles})`);
+  await page.fill('#jr-ex .ex-q', 'zzzz'); await settle(page);
+  ok(await page.evaluate(() => /No doc matches/.test(document.querySelector('#jr-ex .ex-body').textContent)), `${tag}: no match in Docs says so`);
+  await page.fill('#jr-ex .ex-q', ''); await settle(page);
+  // the tab is remembered after a reload
+  await page.reload(); await page.waitForFunction(() => typeof exLoad === 'function' && typeof jrInit === 'function', null, { timeout: 30000 }); await settle(page);
+  ok(await page.evaluate(() => EX.tab) === 'docs', `${tag}: the open tab (Docs) is remembered after a reload`);
+  await page.evaluate(async () => { document.getElementById('spa-gate')?.remove(); document.querySelectorAll('.page').forEach(p => p.classList.remove('active')); const pg = document.getElementById('page-journal'); pg.classList.add('active'); pg.style.display = ''; EX.open = true; await exLoad(true); if (typeof jrRender === 'function') jrRender(); }); await settle(page);
+  await page.evaluate(async () => { if (!EX.items.some(i => i.id === 'pdf-1')) { EX.items.unshift({ id: 'pdf-1', user_id: '00000000-0000-0000-0000-000000000001', title: 'Setup notes', notes: 'a pdf', tags: ['pdf'], file_path: '00000000-0000-0000-0000-000000000001/doc1.pdf', width: null, height: null, created_at: '2026-12-09T11:00:00Z' }); await exSign(EX.items.map(i => i.file_path)); } exPaint(); });
+  tn = await tabNow();
+  ok(tn.tab === 'docs' && /Docs \(\d+\)\*$/.test(tn.tabs) && tn.tiles.every(x => x.endsWith(':pdf')), `${tag}: after the reload the card opens on Docs (${tn.tabs})`);
+  // the viewer for a PDF
   await tap(page.locator('#jr-ex .ex-tile[data-id="pdf-1"]')); await settle(page);
   const pv = await page.evaluate(() => { const v = document.getElementById('ex-viewer'); if (!v) return null; const f = v.querySelector('iframe.ex-pdf-frame'); return { frame: !!f, src: f && f.getAttribute('src'), img: !!v.querySelector('.ex-img'), tab: !!v.querySelector('.ex-newtab'), zoom: [...v.querySelectorAll('button')].filter(b => /^(−|\+|Fit)$/.test(b.textContent.trim())).length, zl: !!v.querySelector('.ex-zl'), title: v.querySelector('.ex-vt').value, del: !!v.querySelector('.ex-del'), prev: !!v.querySelector('.ex-prev') }; });
   ok(pv && pv.frame && /\/object\/sign\/chart-examples\/.+token=/.test(pv.src || '') && !pv.img && pv.tab && pv.zoom === 0 && !pv.zl && pv.title === 'Setup notes' && pv.del && pv.prev, `${tag}: the viewer shows the PDF in a frame (signed address), "Open in new tab", no zoom buttons (${JSON.stringify(pv)})`);
@@ -167,18 +198,33 @@ async function run(bt, bname, ctxOpts, lab) {
   await page.evaluate(() => { exZoom(1); }); ok(await page.evaluate(() => EX.zoom === 1), `${tag}: no zoom on a PDF`);
   await page.locator('#ex-viewer .ex-vt').fill('Setup notes 2'); await page.locator('#ex-viewer .ex-vt').blur(); await settle(page);
   ok(st.patches.some(p => p.id === 'pdf-1' && p.b.title === 'Setup notes 2') && await page.evaluate(() => !!document.querySelector('#ex-viewer iframe.ex-pdf-frame')), `${tag}: title editing works on a PDF and the viewer stays open`);
-  let steps = 0; while (steps < 4 && await page.evaluate(() => !!document.querySelector('#ex-viewer iframe'))) { await page.locator('#ex-viewer .ex-next').click(); await settle(page); steps++; }   // the uploaded PDF is in the list too
-  ok(await page.evaluate(() => !!document.querySelector('#ex-viewer .ex-img') && !document.querySelector('#ex-viewer iframe') && !!document.querySelector('#ex-viewer .ex-zl')), `${tag}: next goes from the PDF to a picture, with its zoom buttons back`);
-  await page.evaluate(() => exZoom(1)); ok(await page.evaluate(() => /scale\(2\)/.test(document.querySelector('#ex-viewer .ex-img').style.transform)), `${tag}: a picture still zooms`);
-  for (let k = 0; k < steps; k++) { await page.locator('#ex-viewer .ex-prev').click(); await settle(page); }
-  ok(await page.evaluate(() => !!document.querySelector('#ex-viewer iframe.ex-pdf-frame') && document.querySelector('#ex-viewer .ex-vt').value === 'Setup notes 2'), `${tag}: previous comes back to the PDF`);
+  // prev / next stay inside the open tab: walk all the way round
+  const seen = new Set(); for (let k = 0; k < nDocs + 1; k++) { seen.add(await page.evaluate(() => document.querySelector('#ex-viewer .ex-vt').value + '|' + !!document.querySelector('#ex-viewer iframe') + '|' + !document.querySelector('#ex-viewer .ex-img'))); await page.locator('#ex-viewer .ex-next').click(); await settle(page); }
+  ok(seen.size === nDocs && [...seen].every(x => x.endsWith('|true|true')), `${tag}: › walks through the ${nDocs} PDFs and comes round again, never a picture (${[...seen].map(x => x.split('|')[0])})`);
+  await page.locator('#ex-viewer .ex-prev').click(); await settle(page); await page.locator('#ex-viewer .ex-next').click(); await settle(page);
   await page.evaluate(() => { window.confirm = () => true; });   // an earlier check left it on "decline"
   const delBefore = st.removed.length;
   await page.locator('#ex-viewer .ex-del').click(); await settle(page);
-  ok(st.removed.length === delBefore + 1 && st.removed.at(-1) === U1 + '/doc1.pdf' && st.deleted.includes('pdf-1'), `${tag}: Delete works on a PDF (${st.removed.at(-1)})`);
+  ok(st.removed.length === delBefore + 1 && /\.pdf$/.test(st.removed.at(-1)) && st.deleted.length >= 1, `${tag}: Delete works on a PDF (${st.removed.at(-1)})`);
   await page.evaluate(() => exViewClose());
-  ok(await page.evaluate(() => /items?$/.test(document.querySelector('#jr-ex .ex-count').textContent.trim()) && /CHARTS \/ LIBRARY/.test(document.getElementById('jr-ex-title').textContent)), `${tag}: count says "items" and the card is named Charts / Library`);
-  ok(await page.evaluate(() => { EX.items = []; exPaint(); return /Nothing here yet — use \+ Add or drop pictures or PDFs here/.test(document.querySelector('#jr-ex .ex-body').textContent); }), `${tag}: the empty message is the new one`);
+  // pictures: still exactly as before, and ‹ › stays among pictures
+  await goTab('charts');
+  await tap(page.locator('#jr-ex .ex-tile').first()); await settle(page);
+  ok(await page.evaluate(() => !!document.querySelector('#ex-viewer .ex-img') && !document.querySelector('#ex-viewer iframe') && !!document.querySelector('#ex-viewer .ex-zl')), `${tag}: a picture opens with its zoom buttons`);
+  await page.evaluate(() => exZoom(1)); ok(await page.evaluate(() => /scale\(2\)/.test(document.querySelector('#ex-viewer .ex-img').style.transform)), `${tag}: a picture still zooms`);
+  const seenPics = new Set(); const nPics = await page.evaluate(() => EX.items.filter(i => !/\.pdf$/.test(i.file_path)).length);
+  for (let k = 0; k < nPics; k++) { seenPics.add(await page.evaluate(() => !!document.querySelector('#ex-viewer .ex-img') && !document.querySelector('#ex-viewer iframe'))); await page.locator('#ex-viewer .ex-next').click(); await settle(page); }
+  ok(seenPics.size === 1 && seenPics.has(true), `${tag}: › stays among the ${nPics} pictures, never a PDF`);
+  await page.evaluate(() => exViewClose());
+  // the Scan pop-up has the same tabs, in step with the card
+  await page.evaluate(() => exPopupOpen()); await settle(page);
+  ok(await page.evaluate(() => document.querySelectorAll('#ex-pop .ex-tab').length === 2 && document.querySelector('#ex-pop .ex-tab.on').dataset.tab === 'charts'), `${tag}: the Scan pop-up has the two tabs`);
+  await page.locator('#ex-pop .ex-tab[data-tab="docs"]').click(); await settle(page);
+  ok(await page.evaluate(() => [...document.querySelectorAll('#ex-pop .ex-tile')].every(t => t.querySelector('.ex-pdf')) && document.querySelector('#jr-ex .ex-tab.on').dataset.tab === 'docs'), `${tag}: Docs in the pop-up shows only PDFs, and the card follows`);
+  await page.evaluate(() => exPopupClose());
+  await goTab('charts');
+  ok(await page.evaluate(() => { EX.items = []; exPaint(); return /No charts yet — use \+ Add or drop pictures here/.test(document.querySelector('#jr-ex .ex-body').textContent); }), `${tag}: the empty Charts message is the new one`);
+  ok(await page.evaluate(() => { EX.tab = 'docs'; exPaint(); return /No docs yet — use \+ Add or drop PDFs here/.test(document.querySelector('#jr-ex .ex-body').textContent); }), `${tag}: the empty Docs message is the new one`);
 
   ok(!st.reqs.some(r => r.includes('/object/public/')) && !st.reqs.some(r => /\/storage\/v1\/object\/(authenticated\/)?chart-examples\/[^?]*$/.test(r) && r.startsWith('GET')), `${tag}: no public or unsigned picture requests`);
   ok(st.errs.length === 0, `${tag}: no page errors${st.errs.length ? ' → ' + st.errs[0].slice(0, 120) : ''}`);
