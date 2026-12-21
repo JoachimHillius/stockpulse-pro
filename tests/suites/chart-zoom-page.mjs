@@ -128,7 +128,7 @@ async function run(bt, bname) {
   await page.evaluate(() => exPopupOpen()); await wait(700);
   await page.evaluate(() => document.querySelector('#ex-pop .ex-tile').click()); await page.waitForFunction(() => { const i = document.querySelector('#ex-viewer .ex-img'); return i && i.complete && i.naturalWidth > 0; }); await wait(100);
   const q0 = await state(); await page.mouse.click(q0.im.l + q0.im.w * 0.5, q0.im.t + q0.im.h * 0.5); await wait(320);
-  ok((await state()).zoom === 3, `${tag}: click-to-zoom works in the 📊 Charts pop-up too`);
+  ok((await state()).zoom === 3, `${tag}: click-to-zoom works in the 📊 Charts / Library pop-up too`);
 
   ok(!reqs.some(r => r.includes('/object/public/')), `${tag}: no public picture addresses`);
   ok(errs.length === 0, `${tag}: no page errors${errs.length ? ' → ' + errs[0].slice(0, 140) : ''}`);
