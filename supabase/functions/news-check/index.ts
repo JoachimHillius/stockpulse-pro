@@ -1,18 +1,20 @@
-// news-check — news verdict for every Single Pattern stock (scan results + the Penny / Large / MAG 7 + added lists).
+// news-check — news verdict for the Small Stocks movers, the Single Pattern lists and every Watchlist stock (public.sp_news).
+// Which stocks are due, and in what order, is decided by the database (sp_news_queue).
+// Yahoo publishes no limit for this search: at most MAX_PER_RUN calls a run, 4 at a time, and a run stops on "too many requests".
 // Source: Yahoo Finance search news (free, no Finnhub quota used). Window: the last 5 days.
 // Each headline is tagged by keyword rules: good / bad / neutral. Verdict per stock:
 //   none  = no articles in the window
 //   good  = at least one good headline and no bad ones
 //   bad   = at least one bad headline and no good ones
 //   check = articles exist but they are mixed (good + bad) or not clearly either way
-// Writes public.sp_news. Each run handles the stocks checked longest ago (up to MAX_PER_RUN).
+// Writes public.sp_news.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { guard } from '../_shared/guard.ts';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 const WINDOW_MS = 5 * 86400_000;
-const MAX_PER_RUN = 80;
+const MAX_PER_RUN = 100;   // every 5 minutes, 20 hours a weekday: 24,000 calls a day at most
 const CONCURRENCY = 4;
 
 const BAD = [
@@ -62,11 +64,11 @@ function aboutStock(title: string, sym: string, name?: string): boolean {
   return (ALIAS[sym] || []).some(a => new RegExp(`\\b${esc(a)}\\b`, 'i').test(title));
 }
 
-async function yahooNews(sym: string): Promise<any[] | null> {
+async function yahooNews(sym: string): Promise<any[] | 'limit' | null> {
   const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(sym)}&quotesCount=1&newsCount=12&enableFuzzyQuery=false`;
   try {
     const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) });
-    if (!r.ok) { try { await r.body?.cancel(); } catch (_) { /**/ } return null; }
+    if (!r.ok) { try { await r.body?.cancel(); } catch (_) { /**/ } return r.status === 429 ? 'limit' : null; }
     const j = await r.json();
     return Array.isArray(j?.news) ? j.news : [];
   } catch (_) { return null; }
@@ -85,11 +87,12 @@ Deno.serve(guard(async (req: Request) => {
       symbols = (data || []).map((r: any) => { if (r.name) names[r.symbol] = r.name; return r.symbol; });
     }
     const cutoff = Date.now() - WINDOW_MS;
-    const rows: any[] = []; let failed = 0; let cursor = 0;
+    const rows: any[] = []; let failed = 0; let cursor = 0; let limited = false;
     const worker = async () => {
-      while (cursor < symbols.length) {
+      while (!limited && cursor < symbols.length) {
         const sym = symbols[cursor++];
         const news = await yahooNews(sym);
+        if (news === 'limit') { limited = true; failed++; continue; }   // Yahoo says slow down: the rest waits for the next run
         if (news === null) { failed++; continue; }
         const items = news
           .filter(n => n?.title && Number(n.providerPublishTime) * 1000 >= cutoff)
@@ -109,7 +112,7 @@ Deno.serve(guard(async (req: Request) => {
       if (error) throw new Error('upsert: ' + error.message);
     }
     const counts = rows.reduce((m: Record<string, number>, r) => (m[r.verdict] = (m[r.verdict] || 0) + 1, m), {});
-    return Response.json({ checked: rows.length, failed, counts, ms: Date.now() - started });
+    return Response.json({ checked: rows.length, failed, limited, counts, ms: Date.now() - started });
   } catch (e) {
     return Response.json({ error: String(e) }, { status: 500 });
   }

@@ -222,6 +222,10 @@ td .wl-symbtns{display:block;line-height:1.1;text-align:left;margin:0 -4px;}   /
 .wl-symbtn:hover,.fbtn.jc-symbtn:hover,button.wl-symbtn:active:not(:disabled),button.fbtn.jc-symbtn:active:not(:disabled),button.wl-symbtn.sp-press:not(:disabled),button.fbtn.jc-symbtn.sp-press:not(:disabled){background:#1e40af;filter:none;}
 .symico{width:15px;height:15px;flex:0 0 auto;display:block;}
 /* STEP 249 alarm center: the bell next to a ticker, the pop-up form, the list, the banners and the sound chip */
+/* STEP 290: News button by verdict (blue = none, mixed or not checked). Dark icon on the bright green so it stays readable. */
+button.wl-symbtn[data-news-v="good"],button.wl-symbtn[data-news-v="good"]:hover,button.wl-symbtn[data-news-v="good"]:active:not(:disabled),button.wl-symbtn[data-news-v="good"].sp-press:not(:disabled){background:var(--green);border-color:var(--green);}
+button.wl-symbtn[data-news-v="good"] .symico{stroke:#06231b;}
+button.wl-symbtn[data-news-v="bad"],button.wl-symbtn[data-news-v="bad"]:hover,button.wl-symbtn[data-news-v="bad"]:active:not(:disabled),button.wl-symbtn[data-news-v="bad"].sp-press:not(:disabled){background:var(--red);border-color:var(--red);}
 .wl-symbtn[data-on="1"]{background:#b45309;border-color:#78350f;}
 .wl-symbtn[data-on="1"]:hover{background:#92400e;}
 #ac-modal{position:fixed;inset:0;z-index:10050;display:none;align-items:flex-start;justify-content:center;background:rgba(0,0,0,.6);padding:4vh 10px;overflow:auto;}
@@ -3933,13 +3937,57 @@ const SYM_ICO = {
   news: '<svg class="symico" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M4.5 5.5h7M4.5 8.2h7M4.5 10.9h4"/></svg>',
   pattern: '<svg class="symico" viewBox="0 0 16 16" aria-hidden="true" fill="#fff" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M5 1.5v13M11.5 2.5v11"/><rect x="3" y="4.5" width="4" height="6.5"/><rect x="9.5" y="5.5" width="4" height="4"/></svg>',
 };
+// STEP 290: the News button on list rows is coloured by the news verdict. _spNews is shared with Single Pattern.
+let _spNews = {};
+const SP_NEWS_COLS = 'symbol,verdict,n_articles,n_good,n_bad,items,checked_at';
+const NEWS_FRESH_MS = 4 * 86400000;   // an older verdict no longer describes "the last 5 days": the button stays blue
+function _spNewsTip(n) {
+  if (n.verdict === 'none') return 'No news about this stock in the last 5 days';
+  return `${{ good: 'Good news', bad: 'Bad news', check: 'Check — mixed or unclear' }[n.verdict] || ''} · ${Number(n.n_articles)} article${n.n_articles === 1 ? '' : 's'} in 5 days (${Number(n.n_good)} good · ${Number(n.n_bad)} bad) — click to read`;
+}
+function newsBtnLook(sym) {
+  const n = _spNews[sym];
+  if (!n) return { v: '', tip: 'News not checked yet' };
+  if (!(Date.now() - Date.parse(n.checked_at) < NEWS_FRESH_MS)) return { v: '', tip: 'News not checked in the last 4 days' };
+  return { v: n.verdict === 'good' || n.verdict === 'bad' ? n.verdict : '', tip: _spNewsTip(n) };
+}
+// asked in slices (the address has a length limit) and merged, so the headlines already loaded stay
+async function newsFetch(syms, cols) {
+  const supa = await getSupabaseAsync();
+  for (let i = 0; i < syms.length; i += 300) {
+    const { data, error } = await supa.from('sp_news').select(cols).in('symbol', syms.slice(i, i + 300));
+    if (error) throw error;
+    (data || []).forEach(r => { _spNews[r.symbol] = { ..._spNews[r.symbol], ...r }; });
+  }
+}
+// one read for every ticker drawn on the page, then asked again after 5 minutes
+const NEWSB = { at: new Map(), busy: false, timer: 0 };
+function newsPaint() {
+  const need = new Set();
+  document.querySelectorAll('.wl-symbtn[data-news]').forEach(b => {
+    const sym = b.dataset.news, look = newsBtnLook(sym);
+    if (b.dataset.newsV !== look.v) b.dataset.newsV = look.v;
+    if (b.title !== look.tip) { b.title = look.tip; b.setAttribute('aria-label', 'News: ' + look.tip); }
+    if (!(Date.now() - NEWSB.at.get(sym) < 300000)) need.add(sym);
+  });
+  if (need.size && !NEWSB.busy) { clearTimeout(NEWSB.timer); NEWSB.timer = setTimeout(() => newsLoad([...need]), 200); }
+}
+async function newsLoad(syms) {
+  if (NEWSB.busy) return;
+  NEWSB.busy = true;
+  try { await newsFetch(syms, 'symbol,verdict,n_articles,n_good,n_bad,checked_at'); } catch (e) { console.warn('News colours not loaded:', e.message); }
+  syms.forEach(s => NEWSB.at.set(s, Date.now()));
+  NEWSB.busy = false; newsPaint();
+}
+setInterval(() => { if (!document.hidden) newsPaint(); }, 60000);
 // buttons written in the page's HTML get their icon here
 document.querySelectorAll('[data-symico]').forEach(el => el.insertAdjacentHTML('afterbegin', SYM_ICO[el.dataset.symico]));
 const _symOk = v => { const t = String(v ?? '').trim().toUpperCase(); return /^[A-Z][A-Z0-9.\-^=]{0,11}$/.test(t) ? t : ''; };
 const _symBtn = (icon, call, tip, extra = '') => `<button type="button" class="wl-symbtn" ${extra} onclick="event.stopPropagation();${call}" title="${tip}" aria-label="${tip}">${icon}</button>`;
 function _wlSymBtns(sym, noPattern) {
   const t = _symOk(sym); if (!t) return '';
-  return `<span class="wl-symbtns">${_symBtn(SYM_ICO.news, `openSymNews('${t}')`, 'News')}${noPattern ? '' : _symBtn(SYM_ICO.pattern, `openSymPattern('${t}')`, 'Single Pattern')}${acBell(t)}<span class="wl-mcf" data-mcf="${t}"></span></span>`;
+  const news = newsBtnLook(t);
+  return `<span class="wl-symbtns">${_symBtn(SYM_ICO.news, `openSymNews('${t}')`, news.tip, `data-news="${t}" data-news-v="${news.v}"`)}${noPattern ? '' : _symBtn(SYM_ICO.pattern, `openSymPattern('${t}')`, 'Single Pattern')}${acBell(t)}<span class="wl-mcf" data-mcf="${t}"></span></span>`;
 }
 // "MC $730M · Float 215M" after the icons. Sizes: 999M stays 999M, 1,000M becomes 1.0B; under 10 of a unit keeps one decimal.
 function mcfFmt(value, dollar) {
@@ -3960,6 +4008,7 @@ function mcfText(sym) {
 }
 function mcfPaint() {
   MCF.paintQueued = false;
+  newsPaint();
   if (typeof rrChips === 'function') { try { rrChips(); } catch (_) { /* the chip is optional */ } }   // STEP 274
   const missing = new Set();
   document.querySelectorAll('.wl-mcf:empty').forEach(el => {
@@ -17863,20 +17912,20 @@ async function _spLoadCompare() {
 //  Dilution: public.sp_dilution (dilution-check, SEC EDGAR, 12 months): red = risk (offering, ATM, shelf, 8-K 3.01/3.02),
 //            green = buyback, gray = none found / not in the SEC database.
 //  Volume: sp_volumes() → last 3 daily bars per stock. Lists sort by the biggest single day of the 3.
-let _spNews = {}, _spDil = {}, _spVol = {}, _spOpt = {}, _spSpr = {}, _spV10 = {}, _spNewsOpen = '';
+let _spDil = {}, _spVol = {}, _spOpt = {}, _spSpr = {}, _spV10 = {}, _spNewsOpen = '';
 async function _spLoadNews() {
   try {
     const supa = await getSupabaseAsync();
     if (!supa) throw new Error('no Supabase client');
-    const [n, d, v] = await Promise.all([
-      supa.from('sp_news').select('symbol,verdict,n_articles,n_good,n_bad,items,checked_at').limit(2000),
+    // only the stocks on these lists: the whole table is larger than one read returns
+    const syms = [...new Set([...(_spRows || []).map(r => r.symbol), ...(_spCmp || []).map(r => r.symbol)])];
+    const [, d, v] = await Promise.all([
+      newsFetch(syms, SP_NEWS_COLS).catch(e => console.warn('[sp_news]', e)),
       supa.from('sp_dilution').select('symbol,verdict,level,n_filings,items,checked_at').limit(2000),
       supa.rpc('sp_volumes')]);
-    if (!n.error) { _spNews = {}; (n.data || []).forEach(r => { _spNews[r.symbol] = r; }); } else console.warn('[sp_news]', n.error);
     if (!d.error) { _spDil = {}; (d.data || []).forEach(r => { _spDil[r.symbol] = r; }); } else console.warn('[sp_dilution]', d.error);
     if (!v.error) { _spVol = {}; (Array.isArray(v.data) ? v.data : []).forEach(r => { _spVol[r.symbol] = r.v || []; }); } else console.warn('[sp_volumes]', v.error);
     // OPTIONS column: last date in your Options Flow uploads (omen_flow) + contracts that day, or No
-    const syms = [...new Set([...(_spRows || []).map(r => r.symbol), ...(_spCmp || []).map(r => r.symbol)])];
     if (syms.length) { const o = await supa.rpc('sp_options_flow', { p_syms: syms }); if (!o.error) _spOpt = o.data || {}; else console.warn('[sp_options_flow]', o.error); }
     // VOLUME / VOL ×10D columns: signal-day volume vs the average of the 10 trading days before it (sp_vol10)
     { const rr = [...(_spRows || []), ...(_spCmp || [])].map(r => [r.symbol, String(r.signal_date || r.last_date || '').slice(0, 10)]).filter(x => x[1]);
@@ -17900,8 +17949,7 @@ const _spWord = (t, c, tip, click, open) => `<span${click ? ` onclick="${click}"
 function _spNewsBadge(sym, key) {
   const n = _spNews[sym], d = _spDil[sym];
   const nc = !n ? '#506070' : { good: 'var(--green)', bad: 'var(--red)', check: 'var(--amber)' }[n.verdict] || '#8090a0';
-  const ntip = !n ? 'News not checked yet — fills in within 15 minutes' : n.verdict === 'none' ? 'No news about this stock in the last 5 days'
-    : `${{ good: 'Good news', bad: 'Bad news', check: 'Check — mixed or unclear' }[n.verdict] || ''} · ${n.n_articles} article${n.n_articles === 1 ? '' : 's'} in 5 days (${n.n_good} good · ${n.n_bad} bad) — click to read`;
+  const ntip = !n ? 'News not checked yet — fills in within 15 minutes' : _spNewsTip(n);
   const dc = !d ? '#506070' : d.verdict === 'risk' ? 'var(--red)' : d.verdict === 'buyback' ? 'var(--green)' : '#8090a0';
   const dtip = !d ? 'Dilution not checked yet — fills in within 30 minutes' : d.verdict === 'nodata' ? 'Not in the SEC database (foreign / OTC) — no dilution data'
     : d.verdict === 'none' ? 'No dilution filings in the last 12 months'
@@ -18434,6 +18482,8 @@ async function initSinglePattern() {
   } catch (e) { console.warn('[single_pattern] load failed:', e); _spRows = _spRows || []; }
   _spLoading = false;
   _spRender(); jrEodSpPaint();
+  // the news read above may have run before the list was here
+  newsFetch(_spRows.map(r => r.symbol), SP_NEWS_COLS).then(_spRender, e => console.warn('[sp_news]', e));
 }
 function spSetTier(t) { _spTier = t; _spSave(); _spRender(); }
 let _spBusy = false, _spFlash = 0;
@@ -26069,6 +26119,7 @@ const SPA_GUIDE = [
     <p><b>Finding stocks:</b> <b>Find</b> searches ticker or name; the sector buttons (Tech, Energy …) filter; <b>Price $</b> min / max limits the price range, <b>Penny</b> = $0.10–$10.00; <b>Options</b> Yes / Low / No filters by options trading; <b>Score ↓</b> sorts everything by Breakout Score. <b>By Sector</b> / <b>Combined</b> change the view.</p>
     <p><b>Click a ticker</b> for its card: company description, latest news, trend and a 📈 chart. <b>⬇ CSV</b> and <b>🖨 Print / PDF</b> export the rows you see. To remove a ticker or change its sector, use the controls on its row.</p>
     <p>The icons next to a ticker open the chart (📈), the 2-candle pop-up (the blue two-candle button — see <b>The 2-candle pop-up</b>) and the alarm (🔔).</p>
+    <p><b>📰 News button:</b> green = good news, red = bad news, blue = none or mixed (on every list that has it; hover for the count).</p>
     <h4>Price alarms 🔔 (admin)</h4>
     <p><b>🔔</b> on a row opens <b>ALARMS</b> for that ticker: the list of its alarms on top, <b>NEW ALARM</b> below. Pick a <b>Type</b>, fill in the box, choose where it goes and press <b>Save</b>. <b>🔊 Test</b> plays the sound and reads the text without saving.</p>
     <p>Alarm types: {{ac_types}}.</p>

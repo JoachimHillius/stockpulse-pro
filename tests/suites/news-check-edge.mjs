@@ -1,0 +1,33 @@
+// STEP 290: the real news-check file against a stub database and a fake Yahoo. Made-up stocks, no network.
+import { register } from 'node:module';
+let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+const stubUrl = new URL('../lib/stub-supabase.mjs', import.meta.url).href;
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, n) { if (s.startsWith('https://esm.sh/@supabase')) return { url: ${JSON.stringify(stubUrl)}, shortCircuit: true }; if (s.startsWith('jsr:')) return { url: 'data:text/javascript,', shortCircuit: true }; return n(s, c); }`));
+const { DB } = await import('../lib/stub-supabase.mjs');
+let handler; globalThis.Deno = { serve: h => { handler = h; }, env: { get: k => (k === 'SUPABASE_URL' ? 'http://stub.invalid' : 'x') } };
+const call = async () => (await handler(new Request('http://x', { method: 'POST', headers: { 'x-cron-secret': 'x' }, body: '{}' }))).json();
+const keepAlive = setInterval(() => {}, 1000);
+const now = Math.floor(Date.now() / 1000), asked = [];
+let tooMany = false;
+const HEAD = { MOVR: 'MOVR shares soar after contract award', DOWN: 'DOWN announces public offering' };
+globalThis.fetch = async url => {
+  url = String(url);
+  if (!url.includes('/v1/finance/search')) throw new Error('no network in tests: ' + url);
+  const sym = new URL(url).searchParams.get('q'); asked.push(sym);
+  if (tooMany) return new Response('slow down', { status: 429 });
+  return Response.json({ news: HEAD[sym] ? [{ title: HEAD[sym], providerPublishTime: now - 3600, publisher: 'w', link: 'https://example.invalid' }] : [] });
+};
+await import('../../supabase/functions/news-check/index.ts');
+let queued = [{ symbol: 'MOVR', name: null }, { symbol: 'DOWN', name: null }, { symbol: 'QUIET', name: null }], limit = 0;
+const setup = () => { DB.tables = { sp_news: [] }; DB.rpc = { sp_news_queue: a => { limit = a.p_limit; return queued; } }; asked.length = 0; };
+setup();
+let out = await call();
+const row = s => DB.tables.sp_news.find(r => r.symbol === s);
+ok(row('MOVR')?.verdict === 'good' && row('MOVR').n_good === 1, `a scanner mover without a row gets one: good (${JSON.stringify(out)})`);
+ok(row('DOWN')?.verdict === 'bad' && row('QUIET')?.verdict === 'none', 'bad and none are written too');
+ok(limit === 100 && out.limited === false, 'asks the database for up to 100 stocks a run');
+tooMany = true; queued = Array.from({ length: 40 }, (_, i) => ({ symbol: 'S' + i, name: null })); setup();
+out = await call();
+ok(out.limited === true && asked.length <= 4 && !DB.tables.sp_news.length, `"too many requests" stops the run at once (${asked.length} calls, nothing written)`);
+clearInterval(keepAlive);
+process.exit(fails ? 1 : 0);
