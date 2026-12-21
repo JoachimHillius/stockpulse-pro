@@ -22403,11 +22403,12 @@ async function jrEodSaved(kind, date) {
 // One scan run. pastDate (close mode only) rebuilds that day from price history.
 // Live lists everything that passes the filters (a 20-row cap once hid a +147% day); this is only a safety stop.
 const JR_LIVE_N = 500;
+const JR_LIVE_N_SMALL = 1000;   // STEP 293: every 1M+ share stock is listed on "Up" too, several hundred on a busy day; 1000 is the database's own ceiling
 const jrEodClock = at => new Date(at).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', hour: 'numeric', minute: '2-digit', second: '2-digit' });   // h:mm:ss, New York time
 async function jrEodRun(k, tab, pastDate) {
   const supa = await getSupabaseAsync(), F = jrLiveF(tab), when = pastDate ? { p_d: pastDate } : {};
   const live = k === 'live' || k === 'llive' || k === 'mlive' || k === 'elive';
-  const q = k === 'live' ? supa.rpc('jr_live_scan', { p_n: JR_LIVE_N, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol, p_min_shares: F.sh })
+  const q = k === 'live' ? supa.rpc('jr_live_scan', { p_n: JR_LIVE_N_SMALL, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol, p_min_shares: F.sh })
     : k === 'llive' ? supa.rpc('jr_big_live_scan', { p_list: 'large', p_n: JR_LIVE_N, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })
     : k === 'elive' ? supa.rpc('etf_live_scan', { p_n: JR_LIVE_N, p_chg_mode: F.mode, p_chg: F.chg, p_min_dollars: F.dol })   // STEP 270: leveraged / inverse ETFs, their own list
     : k === 'eclose' ? supa.rpc('etf_eod_scan', { p_n: 300, ...when })
@@ -22478,6 +22479,7 @@ function jrEodUnscan(sym) { const S = JR.eod.scanned || []; const k = sym ? S.fi
 function jrEodWhy(r, live) {   // short "why" chips; hover = what it means
   const c = [], chip = (t, col, tip) => c.push(`<span title="${String(tip || '').replace(/"/g, '&quot;')}" style="display:inline-block;margin:1px 3px 1px 0;padding:0 5px;border-radius:4px;font-size:10px;white-space:nowrap;border:1px solid ${col};color:${col};">${t}</span>`);
   if (live && r.sess) chip(r.sess, 'var(--text3)', 'The session the live price is from');
+  if (live && r.hv) chip(r.chg < 0 ? '↓ high volume' : 'high volume', 'var(--amber)', 'Listed for its volume: many shares traded today (1M or more), although it is not up enough for the % filter');
   if (r.runner > 0) chip(`🟩 runner${r.runner > 1 ? ' ×' + r.runner : ''}`, 'var(--green)', 'Got the green 🔥🔥 RUNNER alert ' + (live ? 'today' : 'that day'));
   const ph = r.phase ? phShort(r.phase) : null;
   if (ph && ph.t !== '—') chip(`${ph.e} ${ph.t}${ph.day ? ' · Day ' + ph.day : ''}${ph.r ? ' · ' + ph.r : ''}`, ph.c, String(r.phase).replace(/<[^>]*>/g, ''));
