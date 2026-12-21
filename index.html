@@ -22622,7 +22622,8 @@ async function rrFlagsLoad(syms) {
 const EX_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'application/pdf': 'pdf' }, EX_MAX = 20 * 1048576;
 const exIsPdf = it => /\.pdf$/i.test((it && it.file_path) || '');   // a PDF is told apart by its file name (the path ends in .pdf)
 const EX = { wheelAt: 0, items: [], urls: new Map(), q: '', loaded: false, busy: false, err: '', at: 0, adding: 0, view: null, zoom: 1, panX: 0, panY: 0,
-  open: (() => { try { return localStorage.getItem('jr_ex_open') === '1'; } catch (_) { return false; } })() };
+  open: (() => { try { return localStorage.getItem('jr_ex_open') === '1'; } catch (_) { return false; } })(),
+  tab: (() => { try { return localStorage.getItem('jr_ex_tab') === 'docs' ? 'docs' : 'charts'; } catch (_) { return 'charts'; } })() };   // STEP 298: the open tab is remembered
 function exCss() {
   if (document.getElementById('ex-css')) return;
   const st = document.createElement('style'); st.id = 'ex-css';
@@ -22656,13 +22657,15 @@ async function exSign(paths) {   // 10-minute addresses; one asked again a minut
 }
 let _exImgFix = 0;
 function exImgErr() { if (Date.now() - _exImgFix < 30000) return; _exImgFix = Date.now(); EX.urls.clear(); exLoad(true); }   // an address ran out: ask for new ones once
-const exFiltered = () => { const q = EX.q.trim().toLowerCase(); return !q ? EX.items : EX.items.filter(i => `${i.title} ${i.notes} ${(i.tags || []).join(' ')}`.toLowerCase().includes(q)); };
+const exTabOf = it => exIsPdf(it) ? 'docs' : 'charts';   // the file type decides the tab, nothing is stored for it
+const exTabItems = () => EX.items.filter(i => exTabOf(i) === EX.tab);
+const exFiltered = () => { const q = EX.q.trim().toLowerCase(), list = exTabItems(); return !q ? list : list.filter(i => `${i.title} ${i.notes} ${(i.tags || []).join(' ')}`.toLowerCase().includes(q)); };
 const exDate = d => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
 function exGridHtml() {
   if (EX.err) return `<div class="ex-msg" style="color:var(--red);font-size:12px;padding:10px 2px;">Charts could not be loaded: ${jrEsc(EX.err)} <button class="jr-btn sm" onclick="exLoad(true)">Try again</button></div>`;
   if (!EX.loaded) return `<div class="ex-msg" style="color:var(--text3);font-size:12px;padding:10px 2px;">Loading your charts…</div>`;
   const list = exFiltered();
-  if (!list.length) return `<div class="ex-msg" style="color:var(--text3);font-size:12px;padding:10px 2px;">${EX.items.length ? 'No chart matches this search.' : 'Nothing here yet — use <b>+ Add</b> or drop pictures or PDFs here'}</div>`;
+  if (!list.length) return `<div class="ex-msg" style="color:var(--text3);font-size:12px;padding:10px 2px;">${exTabItems().length ? 'No ' + (EX.tab === 'docs' ? 'doc' : 'chart') + ' matches this search.' : EX.tab === 'docs' ? 'No docs yet — use <b>+ Add</b> or drop PDFs here' : 'No charts yet — use <b>+ Add</b> or drop pictures here'}</div>`;
   return `<div class="ex-grid">${list.map(i => { const u = EX.urls.get(i.file_path);
     return `<button type="button" class="ex-tile" data-id="${jrEsc(i.id)}" onclick="exView('${jrEsc(i.id)}')" title="${jrEsc(i.title || 'Untitled')}">${exIsPdf(i) ? '<div class="ex-pdf" style="height:96px;background:#0b0f14;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:var(--text2);">📄 PDF</div>' : u ? `<img src="${jrEsc(u.url)}" alt="" loading="lazy" onerror="exImgErr()">` : '<div style="height:96px;background:#000;border-radius:5px;"></div>'}<span class="ex-t">${jrEsc(i.title || 'Untitled')}</span><span class="ex-d">${exDate(i.created_at)}</span></button>`; }).join('')}</div>`;
 }
@@ -22675,11 +22678,17 @@ function exRootHtml() {
       <input type="search" class="ex-q" value="${jrEsc(EX.q)}" placeholder="🔍 Search title, notes, tags" oninput="exSearch(this.value)" style="flex:1;min-width:140px;max-width:300px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;">
       <span class="ex-count" style="font-size:11px;color:var(--text3);">${exCountText()}</span>
       <span style="font-size:10.5px;color:var(--text3);">or drop pictures / PDFs here</span></div>
+    <div class="ex-tabs" role="tablist" style="display:flex;gap:4px;margin-top:8px;border-bottom:1px solid var(--border);">${exTabsHtml()}</div>
     <div class="ex-body">${exGridHtml()}</div></div>`;
 }
+const exTabsHtml = () => [['charts', '📊 Charts'], ['docs', '📄 Docs']].map(([t, l]) => {
+  const n = EX.items.filter(i => exTabOf(i) === t).length, on = EX.tab === t;
+  return `<button type="button" role="tab" aria-selected="${on}" class="ex-tab${on ? ' on' : ''}" data-tab="${t}" onclick="exTab('${t}')" style="background:none;border:none;border-bottom:2px solid ${on ? 'var(--cyan)' : 'transparent'};color:${on ? 'var(--cyan)' : 'var(--text2)'};padding:6px 14px;font:inherit;font-weight:700;cursor:pointer;">${l}${EX.loaded ? ` (${n})` : ''}</button>`;
+}).join('');
+function exTab(t) { EX.tab = t === 'docs' ? 'docs' : 'charts'; try { localStorage.setItem('jr_ex_tab', EX.tab); } catch (_) { /* the choice lasts until reload */ } exPaint(); }
 const exCountText = () => EX.adding ? `adding ${EX.adding}…` : EX.loaded ? `${EX.items.length} item${EX.items.length === 1 ? '' : 's'}` : '';
 function exPaint() {   // new data: redraw the pictures and the counts, never the search box (the cursor stays)
-  document.querySelectorAll('.ex-root').forEach(r => { const b = r.querySelector('.ex-body'), c = r.querySelector('.ex-count'); if (b) b.innerHTML = exGridHtml(); if (c) c.textContent = exCountText(); });
+  document.querySelectorAll('.ex-root').forEach(r => { const b = r.querySelector('.ex-body'), c = r.querySelector('.ex-count'), tb = r.querySelector('.ex-tabs'); if (b) b.innerHTML = exGridHtml(); if (c) c.textContent = exCountText(); if (tb) tb.innerHTML = exTabsHtml(); });
   const t = document.getElementById('jr-ex-title'); if (t) t.textContent = exTitleText();
   if (EX.view) exViewPaint();
 }
@@ -22714,7 +22723,7 @@ async function exAdd(list) {
   if (bad.length) showToast('Charts', `${bad.length} file${bad.length > 1 ? 's' : ''} skipped — only PNG, JPG, WebP or PDF up to 20 MB: ${bad.map(f => f.name).join(', ')}`, 'error');
   if (!good.length) return;
   EX.adding = good.length; exPaint();
-  let done = 0;
+  let done = 0; const added = new Set();   // the tabs the new files landed in
   try {
     const supa = await getSupabaseAsync(), uid = (await supa.auth.getSession()).data?.session?.user?.id;
     if (!uid) throw new Error('you are not signed in');
@@ -22725,14 +22734,16 @@ async function exAdd(list) {
         if (up.error) throw up.error;
         const ins = await supa.from('chart_examples').insert({ title: f.name.replace(/\.[^.]+$/, '').slice(0, 200), file_path: path, width: dims.w, height: dims.h }).select().single();
         if (ins.error) { await supa.storage.from('chart-examples').remove([path]); throw ins.error; }
-        EX.items.unshift(ins.data); done++;
+        EX.items.unshift(ins.data); done++; added.add(exTabOf(ins.data));
       } catch (e) { showToast('Charts', `${f.name}: ${e.message || e}`, 'error'); }
       EX.adding--; exPaint();
     }
     EX.items.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     await exSign(EX.items.map(i => i.file_path));
   } catch (e) { showToast('Charts', 'Could not add: ' + (e.message || e), 'error'); }
-  EX.adding = 0; EX.loaded = true; exPaint();
+  EX.adding = 0; EX.loaded = true;
+  if (added.size && !added.has(EX.tab)) { EX.tab = [...added][0]; try { localStorage.setItem('jr_ex_tab', EX.tab); } catch (_) { /* the choice lasts until reload */ } }   // everything went to the other tab: show it there
+  exPaint();
   if (done) showToast('Charts', `${done} item${done > 1 ? 's' : ''} added`, 'success');
 }
 // viewer: zoom, prev / next, Esc closes; title, notes and tags are editable
@@ -26219,7 +26230,7 @@ const SPA_GUIDE = [
     <p>Pick the date at the top to look at or fill in another day. <b>Expand all / Collapse all</b> open or fold every trade card and the Charts / Library card. Downloads (PDF / Excel) export the day, week, month or analytics view; a blank plan can be printed as a fillable PDF or Excel sheet and uploaded back.</p>
     <h4>Charts / Library</h4>
     <p>Your own chart pictures and PDFs, kept in the app (nowhere on your computer). The card sits directly below the trade cards (folded by default; the choice is remembered). <b>+ Add</b> opens a file picker, or drop pictures / PDFs on the card — PNG, JPG, WebP or PDF up to 20 MB, several at once. Thumbnails show newest first with title and date; the search box looks in title, notes and tags.</p>
-    <p>Click a thumbnail for the full-size viewer: <b>− / +</b> or the mouse wheel zoom a picture. A <b>📄 PDF</b> tile opens the PDF right in the viewer, with an <b>Open in new tab</b> button (no zoom buttons: the PDF viewer has its own). The arrows (‹ ›, or ← →) go to the previous / next chart, <b>Esc</b> closes it. Title, notes and tags are editable there (saved when you leave the box); <b>Delete</b> asks first. The Scan window's <b>📊 Charts / Library</b> button opens the same library as a pop-up. Pictures are private: only you can see them.</p>
+    <p>Click a thumbnail for the full-size viewer: <b>− / +</b> or the mouse wheel zoom a picture. Pictures are under <b>📊 Charts</b> and PDFs under <b>📄 Docs</b> (the tab you leave open is remembered; search and ‹ › stay inside the open tab). A <b>📄 PDF</b> tile opens the PDF right in the viewer, with an <b>Open in new tab</b> button (no zoom buttons: the PDF viewer has its own). The arrows (‹ ›, or ← →) go to the previous / next chart, <b>Esc</b> closes it. Title, notes and tags are editable there (saved when you leave the box); <b>Delete</b> asks first. The Scan window's <b>📊 Charts / Library</b> button opens the same library as a pop-up. Pictures are private: only you can see them.</p>
     <h4>Colours and chips</h4>
     {{lg:jr}}`],
   ['xsp', 'XSP/SPX', 'xsp', `
