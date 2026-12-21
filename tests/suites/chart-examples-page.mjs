@@ -132,7 +132,7 @@ async function run(bt, bname, ctxOpts, lab) {
   // Scan window pop-up
   await page.evaluate(async () => { await jrEodScan('etf', 'live'); }); await settle(page);
   const btn = page.locator('#jr-eod .ex-open-btn');
-  ok(await btn.count() === 1 && /Charts/.test(await btn.innerText()) && (await btn.getAttribute('title')) === 'Your Charts / Library (pictures and PDFs)', `${tag}: the Scan window has a 📊 Charts button with the new tooltip`);
+  ok(await btn.count() === 1 && (await btn.innerText()).trim() === '📊 Charts / Library' && (await btn.getAttribute('title')) === 'Your Charts / Library (pictures and PDFs)', `${tag}: the Scan window has a 📊 Charts button with the new tooltip`);
   ok(await page.evaluate(() => { const b = document.querySelector('#jr-eod .ex-open-btn'); const n = b.nextElementSibling; return !!n && /Pop out/.test(n.textContent); }), `${tag}: it sits next to Pop out`);
   await btn.click(); await settle(page);
   ok(await page.evaluate(() => /📊 CHARTS \/ LIBRARY/.test(document.querySelector('#ex-pop h3').textContent) && !!document.querySelector('#ex-pop .ex-root') && document.querySelectorAll('#ex-pop .ex-tile').length >= 3), `${tag}: the pop-up shows the same library`);
