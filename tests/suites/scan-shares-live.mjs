@@ -48,7 +48,7 @@ for (const [bt, bn] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (const 
   await go('small', 'live'); let b = await bar();
   ok(b.shares === 'Off 500K 1M* 5M' && b.dol === 'Off* $200K $500K $1M', `${tag}: Shares Off/500K/1M/5M with 1M on, $ traded Off on (${b.shares} | ${b.dol})`);
   let q = last('jr_live_scan');
-  ok(q && q.p_min_shares === 1000000 && q.p_min_dollars === 0 && q.p_chg_mode === 'up' && q.p_chg === 5 && q.p_n === 500, `${tag}: the first scan asks for 1M shares, no $ limit (${JSON.stringify(q)})`);
+  ok(q && q.p_min_shares === 1000000 && q.p_min_dollars === 0 && q.p_chg_mode === 'up' && q.p_chg === 5 && q.p_n === 1000, `${tag}: the first scan asks for 1M shares, no $ limit (${JSON.stringify(q)})`);
   ok(!b.reset, `${tag}: no Reset button while everything is at the defaults`);
   // 2. every choice, and combined with $ traded
   for (const [lab, val] of [['500K', 500000], ['5M', 5000000], ['Off', 0], ['1M', 1000000]]) { await click('Shares', lab); q = last('jr_live_scan'); ok(q.p_min_shares === val, `${tag}: Shares ${lab} → p_min_shares ${val} (${q.p_min_shares})`); }
