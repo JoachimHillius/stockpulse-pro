@@ -31,6 +31,8 @@
 //      The slow source can no longer hold up prices or alarms: the movers run answers at once and works in the background, the end-of-run refresh is background too,
 //      and an alert waits at most 4 s for a volume. Each movers run reports to vol_feed_note(): ONE Telegram message when the feed goes down, ONE when it is back.
 //      mode "probe" { symbol }: read-only check of every volume source from this server (status, time, number).
+//  v30 (STEP 287): every volume reading carries the price and % vs the previous close; the pullback & hold watch and the volume-surge alert
+//      run here every minute (rules and numbers: database pb_eval() and pb_settings).
 //  mode "diag": checks the bot (webhook / another program already reading its messages) without reading any message.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { addTier } from "../_shared/tier.ts";
@@ -199,15 +201,16 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
   const syms = [...new Set(symsIn)].slice(0, cap);
   if (!syms.length) return {};
   const today = opt.day || etParts().date, stat = opt.stat || newStat(), stopAt = opt.budgetMs ? Date.now() + opt.budgetMs : Infinity;
-  const { data: prevRows } = await supa.from('price_history').select('symbol,trading_date,volume').in('symbol', syms).lt('trading_date', today)
+  const { data: prevRows } = await supa.from('price_history').select('symbol,trading_date,volume,close').in('symbol', syms).lt('trading_date', today)
     .gte('trading_date', new Date(Date.now() - 12 * 864e5).toISOString().slice(0, 10)).order('trading_date', { ascending: false }).limit(2000);
   const prev: Record<string, any> = {};
   for (const r of prevRows || []) if (!prev[r.symbol]) prev[r.symbol] = r;
-  const { data: haveRows } = await supa.from('vol_accum').select('symbol,pre_vol,reg_vol,post_vol,today_vol').in('symbol', syms).eq('d', today);
+  const { data: haveRows } = await supa.from('vol_accum').select('*').in('symbol', syms).eq('d', today);
   const have: Record<string, any> = {};
   for (const r of haveRows || []) have[r.symbol] = r;
   if (opt.assume) for (const k of Object.keys(opt.assume)) have[k] = { ...(have[k] || {}), ...opt.assume[k] };   // read-only check: pretend these readings are saved
   const diag: Record<string, any> = {};
+  const price: Record<string, { px: number | null; pct: number | null }> = {};   // taken from the same chart answer as the volume
   const out: Record<string, any> = {}, zero: any[] = [], unknown: string[] = [], touched: string[] = [];
   // Only a call made while ITS session is running counts for the feed monitor: a missing pre-market number asked for during the regular session is a catch-up and says nothing about whether the feed works now.
   const gates = await loadGates(supa, syms, !!opt.dry);
@@ -240,6 +243,11 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
       const tp = res?.meta?.currentTradingPeriod, ts: number[] = res?.timestamp || [], vol: number[] = res?.indicators?.quote?.[0]?.volume || [];
       if (!tp) { unknown.push(s); continue; }   // Yahoo gave nothing usable: unknown, not zero
       const day = new Date(tp.regular.start * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+      const closes: (number | null)[] = res?.indicators?.quote?.[0]?.close || [];
+      let lastPx: number | null = null;
+      if (day === today) for (let k = closes.length - 1; k >= 0; k--) if (Number(closes[k]) > 0) { lastPx = Number(closes[k]); break; }
+      const prevClose = Number(res.meta.previousClose ?? res.meta.chartPreviousClose ?? prev[s]?.close) || 0;
+      price[s] = { px: lastPx, pct: lastPx && prevClose > 0 ? Math.round((lastPx / prevClose - 1) * 10000) / 100 : null };
       const v = { pre: 0, reg: 0, post: 0 };
       let barsReg = 0, barsPost = 0, firstBar: number | null = null;
       if (day === today) for (let k = 0; k < ts.length; k++) {
@@ -259,16 +267,17 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
       // the Nasdaq numbers already saved are never lost: pre-market only grows until the open, after-hours only grows after the close, and neither changes after that
       const oldPre = Number(have[s]?.pre_vol) || 0, oldPost = postTrusted ? savedPost : 0;
       v.pre = Math.max(v.pre, oldPre); v.post = oldPost;
+      let extAt: string | null = have[s]?.ext_at ?? null;   // when the source last answered for the session that is running: an old number carried forward is not a fresh one
       // the pre-market total is final once the regular session has started, and the after-hours total once it has ended: with a reading in hand there is nothing new to ask
       const preFinal = nowS >= tp.regular.start && have[s]?.pre_vol != null, postFinal = nowS >= tp.post.end && postTrusted;
       if (day === today && nowS >= tp.pre.start && !preFinal) {
         const x = await ask(s, 'pre', cur === 'pre');
-        if (x.st === 'ok') { preKnown = true; if ((x.v as number) > v.pre) v.pre = x.v as number; }
+        if (x.st === 'ok') { if (cur === 'pre') extAt = new Date().toISOString(); preKnown = true; if ((x.v as number) > v.pre) v.pre = x.v as number; }
         else if (cur === 'pre') curUnknown = true;
       }
       if (day === today && nowS >= tp.post.start && !postFinal) {
         const x = await ask(s, 'post', cur === 'post');
-        if (x.st === 'ok') { postKnown = true; if ((x.v as number) > v.post) v.post = x.v as number; }
+        if (x.st === 'ok') { if (cur === 'post') extAt = new Date().toISOString(); postKnown = true; if ((x.v as number) > v.post) v.post = x.v as number; }
         else if (cur === 'post') curUnknown = true;
       }
       const c = combineVolume({ pre: v.pre, post: v.post, barsReg, meta, nowS, tp });
@@ -279,7 +288,7 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
       if (curUnknown && !(Number(have[s]?.today_vol) > 0)) { unknown.push(s); continue; }   // the session that is running right now has no answer: UNKNOWN
       const p = prev[s];
       const row = { symbol: s, d: today, pre_vol: preKnown ? Math.round(v.pre) : null, reg_vol: Math.round(v.reg), post_vol: postKnown ? Math.round(v.post) : null, today_vol: Math.round(total),
-        prev_vol: p?.volume ?? null, prev_date: p?.trading_date ?? null, updated_at: new Date().toISOString() };
+        prev_vol: p?.volume ?? null, prev_date: p?.trading_date ?? null, updated_at: new Date().toISOString(), ...price[s], ext_at: extAt };
       if (total > 0) out[s] = row;
       else if (day === today) { if (Number(have[s]?.today_vol) > 0) touched.push(s); else zero.push(row); }   // every source answered and nothing traded: a real zero (kept out of the alert numbers, as before); an earlier reading is never lowered
     } catch (_) { unknown.push(s); } } }));
@@ -290,9 +299,13 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
   // no answer: an UNKNOWN reading (NULL), so the next run moves on to other movers, and nothing downstream mistakes it for 0.
   // A stock that already has a real reading today only gets marked as tried now (its numbers stay).
   const mark = unknown.filter(s => !(Number(have[s]?.today_vol) > 0));
-  for (const s of mark) rows.push({ symbol: s, d: today, pre_vol: null, reg_vol: null, post_vol: null, today_vol: null, prev_vol: prev[s]?.volume ?? null, prev_date: prev[s]?.trading_date ?? null, updated_at: new Date().toISOString() });
+  for (const s of mark) rows.push({ symbol: s, d: today, pre_vol: null, reg_vol: null, post_vol: null, today_vol: null, prev_vol: prev[s]?.volume ?? null, prev_date: prev[s]?.trading_date ?? null, updated_at: new Date().toISOString(), px: price[s]?.px ?? null, pct: price[s]?.pct ?? null, ext_at: have[s]?.ext_at ?? null });
   const keep = [...unknown.filter(s => Number(have[s]?.today_vol) > 0), ...touched];
-  if (rows.length) await supa.from('vol_accum').upsert(rows, { onConflict: 'symbol' });
+  if (rows.length) {
+    const { error } = await supa.from('vol_accum').upsert(rows, { onConflict: 'symbol' });
+    // before migration 20261248 the px / pct / ext_at columns do not exist: the volume is still saved
+    if (error) await supa.from('vol_accum').upsert(rows.map(({ px: _p, pct: _c, ext_at: _e, ...rest }: any) => rest), { onConflict: 'symbol' });
+  }
   if (keep.length) await supa.from('vol_accum').update({ updated_at: new Date().toISOString() }).in('symbol', keep).eq('d', today);
   return out;
 }
@@ -337,6 +350,14 @@ async function breakoutBars(sym: string): Promise<Bar[]> {
   const res = (await r.json())?.chart?.result?.[0], ts: number[] = res?.timestamp || [], vol: number[] = res?.indicators?.quote?.[0]?.volume || [];
   return ts.map((t, k) => ({ t, v: Number(vol[k]) })).filter(b => Number.isFinite(b.v));
 }
+
+// Pullback watch: today's one-minute prices so far (pre-market included), read ONCE per stock on the day it is first 20% up. The database keeps them.
+async function dayPrices(sym: string): Promise<{ t: number; px: number }[]> {
+  const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym.replace('.', '-'))}?range=1d&interval=1m&includePrePost=true`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(6_000) });
+  const res = (await r.json())?.chart?.result?.[0], ts: number[] = res?.timestamp || [], close: (number | null)[] = res?.indicators?.quote?.[0]?.close || [];
+  return ts.map((t, k) => ({ t, px: Number(close[k]) })).filter(b => b.px > 0);
+}
+const SEEDS_PER_RUN = 8;
 
 async function commands(supa: any): Promise<number> {
   const chat = String(Deno.env.get('TELEGRAM_CHAT_ID') || '');
@@ -511,7 +532,7 @@ Deno.serve(guard(async (req: Request) => {
     if (!ys) { background(refreshP); throw new Error('Yahoo session failed'); }
     const fields = 'symbol,regularMarketPrice,regularMarketChangePercent,regularMarketPreviousClose,regularMarketVolume,marketState,preMarketPrice,preMarketChangePercent,postMarketPrice,postMarketChangePercent';
     const now = new Date(), nowIso = now.toISOString();
-    const q: Record<string, { px: number; pct: number | null; vol: number; sess: string; sk: string }> = {};
+    const q: Record<string, { px: number; pct: number | null; vol: number; sess: string; sk: string; pc: number }> = {};
     await Promise.all(Array.from({ length: Math.ceil(syms.length / 100) }, async (_, i) => {
       try {
         const r = await fetch(`https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(syms.slice(i * 100, i * 100 + 100).join(','))}&fields=${fields}&crumb=${encodeURIComponent(ys.crumb)}`,
@@ -523,7 +544,8 @@ Deno.serve(guard(async (req: Request) => {
           const px = Number(pre ? x.preMarketPrice : post ? x.postMarketPrice : x.regularMarketPrice);
           if (!isFinite(px) || px <= 0) continue;
           q[x.symbol] = { px, pct: Number(pre ? x.preMarketChangePercent : post ? x.postMarketChangePercent : x.regularMarketChangePercent), vol: Number(x.regularMarketVolume) || 0,
-            sess: pre ? ' pre-market' : post ? ' after-hours' : '', sk: pre ? 'pre' : post ? 'post' : (st === 'REGULAR' ? 'reg' : '') };
+            sess: pre ? ' pre-market' : post ? ' after-hours' : '', sk: pre ? 'pre' : post ? 'post' : (st === 'REGULAR' ? 'reg' : ''),
+            pc: Number(st === 'PRE' ? x.regularMarketPrice : x.regularMarketPreviousClose) || 0 };   // yesterday's close: before the open Yahoo's "regular price" is it
         }
       } catch (_) { /**/ }
     }));
@@ -559,7 +581,7 @@ Deno.serve(guard(async (req: Request) => {
       const newHi = ss && px > Number(ss.hi), newLo = ss && px < Number(ss.lo);
       if (ss) { ss.hi = Math.max(Number(ss.hi), px); ss.lo = Math.min(Number(ss.lo), px); ss.updated_at = nowIso; sessUp.push(ss); }
       // price memory for the same-day pattern: one price a minute, only stocks up 20%+ today (no extra calls: this is the price we already have)
-      if (pct != null && isFinite(pct) && pct >= 20) pxRows.push({ symbol: s, d: et.date, at: nowIso.slice(0, 17) + '00.000Z', px, day_low: ss ? Number(ss.lo) : null });
+      if (pct != null && isFinite(pct) && pct >= 20) pxRows.push({ symbol: s, d: et.date, at: nowIso.slice(0, 17) + '00.000Z', px, day_low: ss ? Number(ss.lo) : null, prev_close: q[s].pc || null });
       const extSess = sk === 'pre' || sk === 'post';
       if (px < MIN_PRICE || (!extSess && px * vol < MIN_DOLLARS)) continue;   // extended hours: checked below with today's volume
       const tail = `${pct != null && isFinite(pct) ? ` · ${pct >= 0 ? '+' : ''}${Math.round(pct)}% ${sk === 'post' ? 'vs close' : 'today'}` : ''}${sess}\nSTOP ${s} to mute`;
@@ -588,7 +610,10 @@ Deno.serve(guard(async (req: Request) => {
       }
     }
     if (sessUp.length) for (let i = 0; i < sessUp.length; i += 500) await supa.from('fast_session').upsert(sessUp.slice(i, i + 500), { onConflict: 'symbol,d,sess' });
-    if (pxRows.length) { try { await supa.from('intraday_px').upsert(pxRows, { onConflict: 'symbol,at' }); } catch (e) { console.error('[intraday_px]', String(e).slice(0, 120)); } }   // before the migration: the table is missing, nothing happens
+    if (pxRows.length) { try {
+      const { error } = await supa.from('intraday_px').upsert(pxRows, { onConflict: 'symbol,at' });
+      if (error) await supa.from('intraday_px').upsert(pxRows.map(({ prev_close: _p, ...rest }) => rest), { onConflict: 'symbol,at' });   // before migration 20261248
+    } catch (e) { console.error('[intraday_px]', String(e).slice(0, 120)); } }   // before the migration: the table is missing, nothing happens
 
     await supa.from('fast_ticks').insert(got.map(s => ({ symbol: s, at: nowIso, px: q[s].px, pct: isFinite(Number(q[s].pct)) ? q[s].pct : null, vol: q[s].vol > 0 ? q[s].vol : null })));   // vol = Yahoo's cumulative regular-session volume (alarm type 3 / 4)
     await supa.from('fast_ticks').delete().lt('at', new Date(now.getTime() - 20 * 60_000).toISOString());
@@ -670,6 +695,28 @@ Deno.serve(guard(async (req: Request) => {
         if (texts.length) { await supa.from('telegram_outbox').insert(await Promise.all(texts.map(async text => ({ text: await addTier(supa, text) })))); await flush(); }
       }
     } catch (e) { console.error('[intraday]', String(e).slice(0, 160)); }
+    // PULLBACK & HOLD WATCH + VOLUME SURGE: the rules live in the database (pb_eval, numbers in pb_settings). A failure here never stops the scan.
+    try {
+      const { data: tr, error: trErr } = await supa.rpc('pb_track', { p_quotes: got.filter(s => q[s].pc > 0).map(s => ({ s, px: q[s].px, pc: q[s].pc })) });
+      if (trErr) console.error('[pullback]', trErr.message);
+      else {
+        const seed: string[] = (tr?.seed || []).slice(0, SEEDS_PER_RUN);
+        await Promise.all(seed.map(async s => {
+          try { const pts = await dayPrices(s); if (pts.length) await supa.rpc('pb_seed', { p_symbol: s, p_prev_close: q[s].pc, p_pts: pts }); }
+          catch (e) { console.error('[pullback] seed', s, String(e).slice(0, 80)); }   // tried again next minute
+        }));
+        const inPattern = new Set(pxRows.map(r => r.symbol));
+        const rows = [...new Set<string>([...(tr?.track || []), ...seed])].filter(s => q[s] && !inPattern.has(s))
+          .map(s => ({ symbol: s, d: et.date, at: nowIso.slice(0, 17) + '00.000Z', px: q[s].px, prev_close: q[s].pc || null, same: false }));
+        if (rows.length) await supa.from('intraday_px').upsert(rows, { onConflict: 'symbol,at' });
+        const { data: pb, error: pbErr } = await supa.rpc('pb_eval');
+        if (pbErr) console.error('[pullback]', pbErr.message);
+        else {
+          if (pb?.skipped > 0) console.log(`[pullback] ${pb.skipped} stocks not judged: extended-hours volume unknown`);
+          if (pb?.messages?.length) { await supa.from('telegram_outbox').insert(await Promise.all(pb.messages.map(async (text: string) => ({ text: await addTier(supa, text) })))); await flush(); }
+        }
+      }
+    } catch (e) { console.error('[pullback]', String(e).slice(0, 160)); }
     // the end-of-run volume refresh never holds the answer: it finishes in the background (without a background runner, e.g. in tests, it is awaited)
     if (hasBackground()) background(refreshP);
     const refreshed = hasBackground() ? 'background' : await refreshP;
