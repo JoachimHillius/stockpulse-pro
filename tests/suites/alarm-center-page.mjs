@@ -53,7 +53,7 @@ async function run(bt, bname, ctxOpts, label) {
     const S = window.__speech = { calls: [], overlap: false, active: 0 };   // fake speechSynthesis: records every utterance and what was playing when it was asked for
     Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: class { constructor(text) { this.text = text; } }, configurable: true, writable: true });
     Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { getVoices: () => [{ lang: 'fr-FR', name: 'F' }, { lang: 'en-GB', name: 'GB' }, { lang: 'en-US', name: 'US' }], cancel() {},
-      speak(u) { if (S.active > 0) S.overlap = true; S.active++; S.calls.push({ text: u.text, osc: __audio.osc.length, lang: u.lang, rate: u.rate, voice: u.voice && u.voice.lang }); setTimeout(() => { S.active--; u.onend && u.onend(); }, 20); } } });
+      speak(u) { if (S.active > 0) S.overlap = true; S.active++; S.calls.push({ text: u.text, osc: __audio.osc.length, lang: u.lang, rate: u.rate, pitch: u.pitch, voice: u.voice && u.voice.lang, vname: u.voice && u.voice.name }); setTimeout(() => { S.active--; u.onend && u.onend(); }, 20); } } });
     const N = window.__notes = { shown: [], asked: 0 };
     window.Notification = class { constructor(t, o) { N.shown.push({ t, o }); } static get permission() { return window.__perm || 'granted'; } static requestPermission() { N.asked++; return Promise.resolve('granted'); } };
   });
@@ -202,7 +202,7 @@ async function run(bt, bname, ctxOpts, label) {
   ok(a.osc.length === 2 && a.osc.every(o => o.type === 'sine') && a.osc.map(o => o.f).join('|') === '880|1320', `${tag}: types 1-4 play a short ding (two sine tones: ${a.osc.map(o => o.type + ' ' + o.f).join(' + ')})`);
   const speech = () => page.evaluate(() => ({ calls: __speech.calls.map(c => ({ ...c })), overlap: __speech.overlap }));
   let sp = await speech();
-  ok(sp.calls.length === 1 && sp.calls[0].text === 'XYZ crossed above 12.3 dollars' && sp.calls[0].osc === 2, `${tag}: after the ding the Say text is spoken once (the two ding tones were already made: ${JSON.stringify(sp.calls)})`);
+  ok(sp.calls.length === 1 && sp.calls[0].text === 'X, Y, Z crossed above 12.3 dollars' && sp.calls[0].osc === 2, `${tag}: after the ding the Say text is spoken once (the two ding tones were already made: ${JSON.stringify(sp.calls)})`);
   ok(sp.calls[0].lang === 'en-US' && sp.calls[0].rate === 1 && sp.calls[0].voice === 'en-US', `${tag}: English (US) voice, normal rate`);
   ok((await db.events[0].seen_at) !== null && db.log.some(l => l.method === 'PATCH' && l.table === 'alarm_events' && decodeURIComponent(l.query) === 'id=in.(101)' && l.body.seen_at), `${tag}: seen_at is set once it was shown`);
   ok(await page.evaluate(() => window.__notes.shown.length) === 1 && (await page.evaluate(() => window.__notes.shown[0].t)) === '🔔 ALARM XYZ $12.34 · ⬆️ crossed above $12.30 · +2.1% today', `${tag}: a browser notification was shown (permission granted)`);
@@ -219,7 +219,7 @@ async function run(bt, bname, ctxOpts, label) {
   a = await audio();
   ok(a.osc.length === 4 && a.osc.every(o => o.type === 'sawtooth') && a.osc.map(o => o.f).join('|') === '698|523|698|523', `${tag}: type 5 plays the two-tone horn twice (${a.osc.map(o => o.f).join(' ')})`);
   sp = await speech();
-  ok(sp.calls.length === 2 && sp.calls.every(c => c.text === 'MAG 7 fast move. NVDA up 0.6 percent in one minute' && c.osc === 4), `${tag}: type 5 is spoken twice, after the second horn (4 horn tones were made before each) (${sp.calls.length} times)`);
+  ok(sp.calls.length === 2 && sp.calls.every(c => c.text === 'MAG 7 fast move. N, V, D, A up 0.6 percent in one minute' && c.osc === 4), `${tag}: type 5 is spoken twice, after the second horn (4 horn tones were made before each) (${sp.calls.length} times)`);
   ok(await page.evaluate(() => document.querySelector('.ac-banner').classList.contains('horn')) && /MAG 7\+ FAST MOVE — NVDA \+0\.6% IN 1 MIN/.test(await page.locator('.ac-banner').innerText()), `${tag}: the horn banner is the red one`);
   await page.locator('.ac-banner').click();
   // an event that must not run script, and one that is not for the computer
@@ -249,7 +249,7 @@ async function run(bt, bname, ctxOpts, label) {
     { id: 204, symbol: 'DDD', to_computer: true, seen_at: null, horn: false, text: 'd', say: null, px: 1, fired_at: NOW });
   await page.evaluate(async () => { await acPoll(); }); await page.waitForTimeout(1500);
   sp = await speech();
-  ok(sp.calls.map(c => c.text).join('|') === 'AAA first|BBB horn|BBB horn|CCC third' && !sp.overlap, `${tag}: four alarms at once: spoken in order, the horn twice, nothing on top of anything, an alarm with no text says nothing (${sp.calls.map(c => c.text).join(' | ')})`);
+  ok(sp.calls.map(c => c.text).join('|') === 'A, A, A first|B, B, B horn|B, B, B horn|C, C, C third' && !sp.overlap, `${tag}: four alarms at once: spoken in order, the horn twice, nothing on top of anything, an alarm with no text says nothing (${sp.calls.map(c => c.text).join(' | ')})`);
   ok(sp.calls.map(c => c.osc).join() === '2,6,6,8', `${tag}: each voice starts after its own sound and before the next alarm's sound (tones made so far: ${sp.calls.map(c => c.osc).join(',')})`);
   ok(await page.locator('.ac-banner').count() === 4, `${tag}: all four banners are on screen`);
   await page.evaluate(() => document.querySelectorAll('.ac-banner').forEach(x => x.click()));
@@ -259,19 +259,42 @@ async function run(bt, bname, ctxOpts, label) {
   await page.evaluate(() => acOpen('TSLA', { type: 1 })); await page.fill('#ac-level', '420'); const postsBefore = db.log.filter(l => l.method !== 'GET').length;
   await page.locator('.ac-test').click(); await page.waitForTimeout(700);
   sp = await speech(); a = await audio();
-  ok(sp.calls.length === 1 && sp.calls[0].text === 'TSLA crossed above 420 dollars' && a.osc.length === 2, `${tag}: Test with no Say text: the ding, then the automatic text "${sp.calls[0]?.text}"`);
+  ok(sp.calls.length === 1 && sp.calls[0].text === 'T, S, L, A crossed above 420 dollars' && a.osc.length === 2, `${tag}: Test with no Say text: the ding, then the automatic text "${sp.calls[0]?.text}"`);
   await page.fill('#ac-say', 'TSLA is moving to the 420 level'); await page.evaluate(() => { __audio.osc.length = 0; __speech.calls.length = 0; });
   await page.locator('.ac-test').click(); await page.waitForTimeout(700);
   sp = await speech();
-  ok(sp.calls.length === 1 && sp.calls[0].text === 'TSLA is moving to the 420 level', `${tag}: Test with a Say text speaks it`);
+  ok(sp.calls.length === 1 && sp.calls[0].text === 'T, S, L, A is moving to the 420 level', `${tag}: Test with a Say text speaks it`);
   await page.selectOption('#ac-type', '5'); await page.evaluate(() => { __audio.osc.length = 0; __speech.calls.length = 0; }); await page.fill('#ac-say', '');
   await page.locator('.ac-test').click(); await page.waitForTimeout(900);
   sp = await speech(); a = await audio();
-  ok(a.osc.length === 4 && a.osc[0].type === 'sawtooth' && sp.calls.length === 2 && sp.calls[0].text === 'MAG 7 fast move. NVDA up 0.5 percent in one minute', `${tag}: Test of the horn: two horn tones twice, then the automatic text twice (${sp.calls[0]?.text})`);
+  ok(a.osc.length === 4 && a.osc[0].type === 'sawtooth' && sp.calls.length === 2 && sp.calls[0].text === 'MAG 7 fast move. N, V, D, A up 0.5 percent in one minute', `${tag}: Test of the horn: two horn tones twice, then the automatic text twice (${sp.calls[0]?.text})`);
   ok(db.log.filter(l => l.method !== 'GET').length === postsBefore, `${tag}: Test saves nothing`);
   const autos = await page.evaluate(() => [acAutoSay(2, 'XYZ', { pct: 3.2, window: 1, dir: 'up' }), acAutoSay(2, 'XYZ', { pct: 2.5, window: 5, dir: 'down' }), acAutoSay(3, 'XYZ', { mult: 4 }), acAutoSay(4, 'XYZ', { shares: 10000000 }), acAutoSay(4, 'XYZ', { shares: 750000 }), acAutoSay(1, 'XYZ', { level: 0.5, direction: 'below' })]);
   ok(autos.join(' / ') === 'XYZ up 3.2 percent in one minute / XYZ down 2.5 percent in five minutes / XYZ volume spike, 4 times normal / XYZ volume reached 10 million / XYZ volume reached 750 thousand / XYZ crossed below 0.5 dollars', `${tag}: the automatic words of the Test button match the database's (${autos.join(' / ')})`);
   await page.evaluate(() => acClose());
+
+  // ── STEP 305: the tickers are spelled, and the most natural voice is used ──
+  await page.evaluate(() => { __audio.osc.length = 0; __speech.calls.length = 0; AC.voice = null; });
+  await page.evaluate(() => acAnnounce({ say: 'Watch HTCR — volume and price now.', symbol: 'HTCR', horn: false }));
+  await page.evaluate(() => acAnnounce({ say: 'AMD good news: OpenAI Helped AMD Beat Blackwell. MAG 7 fast move.', symbol: 'AMD', horn: false }));
+  sp = await speech();
+  ok(sp.calls.map(c => c.text).join(' | ') === 'Watch H, T, C, R — volume and price now. | A, M, D good news: OpenAI Helped A, M, D Beat Blackwell. MAG 7 fast move.', `${tag}: what is spoken has the tickers spelled (${sp.calls.map(c => c.text).join(' | ')})`);
+  ok(sp.calls.every(c => c.rate === 1 && c.pitch === 1 && c.vname === 'US'), `${tag}: rate 1, pitch 1, and with only plain voices the US English one`);
+  // a Premium voice is offered: it wins over a known natural voice, and it is chosen once (the list is not asked again for every sentence)
+  await page.evaluate(() => { window.__voiceAsks = 0; window.__voices = [{ lang: 'en-US', name: 'Samantha' }, { lang: 'en-US', name: 'Zoe (Premium)' }, { lang: 'fr-FR', name: 'Amelie (Premium)' }];
+    speechSynthesis.getVoices = () => { window.__voiceAsks++; return window.__voices; }; AC.voice = null; __speech.calls.length = 0; });
+  await page.evaluate(() => acSpeak('one')); await page.evaluate(() => acSpeak('two'));
+  sp = await speech(); const asks = await page.evaluate(() => window.__voiceAsks);
+  ok(sp.calls.length === 2 && sp.calls.every(c => c.vname === 'Zoe (Premium)'), `${tag}: a Premium English voice is preferred (${sp.calls.map(c => c.vname).join(', ')})`);
+  ok(asks === 1, `${tag}: the voice is chosen once and kept (the list was read ${asks} time)`);
+  // the list arrives late: first nothing, then voices appear and the browser says so
+  await page.evaluate(() => { window.__voices = []; AC.voice = null; AC.voiceWatch = false; speechSynthesis.onvoiceschanged = null; __speech.calls.length = 0; });
+  await page.evaluate(() => acSpeak('early'));
+  await page.evaluate(() => { window.__voices = [{ lang: 'en-US', name: 'Alex' }, { lang: 'en-US', name: 'Evan (Enhanced)' }]; speechSynthesis.onvoiceschanged && speechSynthesis.onvoiceschanged(); });
+  await page.evaluate(() => acSpeak('late'));
+  sp = await speech();
+  ok(sp.calls.length === 2 && sp.calls[0].vname === undefined && sp.calls[1].vname === 'Evan (Enhanced)', `${tag}: no voices yet: still spoken; when they load, the Enhanced one is chosen (${sp.calls.map(c => c.vname).join(', ')})`);
+  await page.evaluate(() => { speechSynthesis.getVoices = () => [{ lang: 'fr-FR', name: 'F' }, { lang: 'en-GB', name: 'GB' }, { lang: 'en-US', name: 'US' }]; AC.voice = null; AC.voiceWatch = false; });
 
   // ── a browser without speechSynthesis: no voice, no error, banner and sound still work ──
   await page.evaluate(() => { Object.defineProperty(window, 'speechSynthesis', { value: undefined, configurable: true }); __audio.osc.length = 0; __speech.calls.length = 0; });
