@@ -28,7 +28,7 @@ const pts = (upto = hl.length) => hl.slice(0, upto).map(([hi, lo], i, a) => ({ t
 const sent = new Set(); let boxCalls = 0, flagSaves = [];
 const setup = ({ series = [{ symbol: 'TKLF', pts: pts() }], mute = false } = {}) => {
   DB.calls = []; boxCalls = 0;
-  DB.tables = { fast_watch: [{ symbol: 'TKLF' }], tg_mute: mute ? [{ symbol: 'TKLF' }] : [], telegram_outbox: [], fast_ticks: [], fast_alerts: [], fast_session: [], vol_accum: [], tg_state: [], intraday_px: [] };
+  DB.tables = { fast_watch: [{ symbol: 'TKLF' }], tg_mute: mute ? [{ symbol: 'TKLF' }] : [], telegram_outbox: [], fast_ticks: [{ symbol: 'TKLF', at: new Date(Date.now() - 60_000).toISOString(), px: 2.12 }], fast_alerts: [], fast_session: [{ symbol: 'TKLF', d: new Date().toISOString().slice(0, 10), sess: 'reg', hi: 2.12, lo: 2.0, hi_sent: null, lo_sent: null }], vol_accum: [], tg_state: [], intraday_px: [] };   // the stock is already being watched (not a first sighting, STEP 302)
   DB.rpc = { alarm_eval: () => 0, breakout_live: () => [], intraday_series: () => series, intraday_claim: a => { const k = a.p_symbol + a.p_kind; if (sent.has(k) || mute) return false; sent.add(k); return true; },
     intraday_boxes: () => { boxCalls++; return { boxes: 2, float_shares: 364000, flag_state: flagSaves.length ? 'none' : 'not checked' }; }, breakout_flag_save: a => { flagSaves.push(a); return null; } };
 };

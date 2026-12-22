@@ -33,6 +33,8 @@
 //      mode "probe" { symbol }: read-only check of every volume source from this server (status, time, number).
 //  v30 (STEP 287): every volume reading carries the price and % vs the previous close; the pullback & hold watch and the volume-surge alert
 //      run here every minute (rules and numbers: database pb_eval() and pb_settings).
+//  v31 (STEP 302): FIRST SIGHTING. A stock whose first price of this session (or first in 10 minutes) is already +/-15% from its reference gets one
+//      "just showed up" alert at once (🚀 / 🔻), with the computer voice (alarm_events, owner only). The 1-minute rules below need a previous minute and cannot fire on a first price.
 //  mode "diag": checks the bot (webhook / another program already reading its messages) without reading any message.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { addTier } from "../_shared/tier.ts";
@@ -47,6 +49,7 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 const MIN_PRICE = 0.10, MIN_DOLLARS = 1_000_000;   // STEP 88: $1M+ traded
 const UP = (px: number) => px < 10 ? [0.03, 0.06] : [0.05, 0.10];   // [1 min, 5 min]
 const NA_MOVE = 20, NA_MIN_PRICE = 0.30;   // volume unknown in extended hours: session move of 20%+ (up or down) and price $0.30+
+const FIRST_MOVE = 15, FIRST_REG_STEP = 6;   // STEP 302: first sighting: 15%+ from the session reference; regular session also 6%+ from its last known price today
 const DOWN = [0.05, 0.10], EXTEND = 0.05, RUNNER = 20;   // STEP 88: 📈/📉 only for ±20% movers, re-sent every +5%
 
 function etParts(d = new Date()) {
@@ -551,9 +554,9 @@ Deno.serve(guard(async (req: Request) => {
     }));
 
     const got = Object.keys(q);
-    const since = new Date(now.getTime() - 7 * 60_000).toISOString();
+    const since = new Date(now.getTime() - 10 * 60_000).toISOString();   // 10 minutes: also tells a first sighting (STEP 302); at() below only looks at the last 5
     const [{ data: ticks }, { data: recent }, { data: sessRows, error: sessErr }] = await Promise.all([
-      supa.from('fast_ticks').select('symbol,at,px').in('symbol', got).gte('at', since).limit(10000),
+      supa.from('fast_ticks').select('symbol,at,px').in('symbol', got).gte('at', since).limit(20000),
       supa.from('fast_alerts').select('symbol,at,px,kind').in('symbol', got).gte('at', new Date(now.getTime() - 15 * 60_000).toISOString()),   // STEP 88: 15-min re-send window
       supa.from('fast_session').select('*').in('symbol', got).eq('d', et.date)]);
     const sessMap: Record<string, any> = {};
@@ -571,6 +574,34 @@ Deno.serve(guard(async (req: Request) => {
       return c ? c.px : null;
     };
 
+    // STEP 302 FIRST SIGHTING: a stock whose first price this session (or first in 10 minutes) is already 15%+ from its reference (Yahoo's change for this session:
+    // after hours vs today's close, pre-market and regular vs the previous close). Nothing for a stock that already alerted today (an all-day runner).
+    const firstSeen = new Set<string>(), lastKnown: Record<string, number> = {};
+    {
+      const cands = got.filter(s => {
+        const { px, pct, sk } = q[s];
+        if (!sk || pct == null || !isFinite(pct) || Math.abs(pct) < FIRST_MOVE || px < MIN_PRICE) return false;
+        const firstOfSession = !sessErr && !!sessRows && !sessMap[`${s}:${sk}`];
+        return !(hist[s] || []).length || firstOfSession;
+      });
+      if (cands.length) {
+        try {
+          const dayStart = new Date(Date.parse(et.date + 'T04:00:00Z')).toISOString();   // midnight New York at the earliest; nothing alerts in the hours between
+          const [{ data: fa }, { data: ra }, { data: vx }] = await Promise.all([
+            supa.from('fast_alerts').select('symbol').in('symbol', cands).gte('at', dayStart),
+            supa.from('runner_alerts').select('symbol').eq('d', et.date).in('symbol', cands),
+            supa.from('vol_accum').select('symbol,px').eq('d', et.date).in('symbol', cands)]);
+          const done = new Set([...(fa || []), ...(ra || [])].map((r: any) => r.symbol));
+          for (const r of vx || []) if (Number(r.px) > 0) lastKnown[r.symbol] = Number(r.px);
+          for (const s of cands) {
+            const h = (hist[s] || []).slice().sort((a, b) => b.t - a.t)[0];
+            if (h) lastKnown[s] = h.px;
+            if (!done.has(s)) firstSeen.add(s);
+          }
+        } catch (e) { console.error('[first sighting]', String(e).slice(0, 120)); }   // without the lookups nothing is sent; the other rules go on
+      }
+    }
+
     const msgs: string[] = [], alerts: any[] = [], keep: string[] = [], sessUp: any[] = [], pxRows: any[] = [];
     for (const s of got) {
       const { px, pct, vol, sess, sk } = q[s];
@@ -587,12 +618,24 @@ Deno.serve(guard(async (req: Request) => {
       const tail = `${pct != null && isFinite(pct) ? ` · ${pct >= 0 ? '+' : ''}${Math.round(pct)}% ${sk === 'post' ? 'vs close' : 'today'}` : ''}${sess}\nSTOP ${s} to mute`;
       const j1 = p1 ? px / p1 - 1 : 0, j5 = p5 ? px / p5 - 1 : 0, [u1, u5] = UP(px);
       let sent = false;
-      if ((j1 >= u1 || j5 >= u5) && !(lastUp[s] && px < lastUp[s] * 1.05)) {   // up: not re-sent within 15 min unless 5% above the last alert
+      const oneMinuteRule = j1 >= u1 || j5 >= u5 || j1 <= -DOWN[0] || j5 <= -DOWN[1];   // a stock already moving against its last minutes keeps the 🚀 / 🔻 below, exactly as before
+      if (firstSeen.has(s) && pct != null && !oneMinuteRule) {   // STEP 302: first sighting, up or down; same 15-minute / 5% rule as the 🚀 / 🔻 below
+        const up = pct > 0, last = lastKnown[s];
+        const regOk = sk !== 'reg' || last == null || (up ? px >= last * (1 + FIRST_REG_STEP / 100) : px <= last * (1 - FIRST_REG_STEP / 100));
+        const repeatOk = up ? !(lastUp[s] && px < lastUp[s] * 1.05) : !(lastDn[s] && px > lastDn[s] * 0.95);
+        if (regOk && repeatOk) {
+          const ref = px / (1 + pct / 100), where = sk === 'post' ? ' after hours' : sk === 'pre' ? ' pre-market' : ' today';
+          msgs.push(`${up ? '🚀' : '🔻'} ${s} ${up ? '+' : ''}${Math.round(pct)}%${where} · ${money(px)} (${sk === 'post' ? 'close' : 'prev close'} ${money(ref)}) · just showed up\nSTOP ${s} to mute`);
+          alerts.push({ symbol: s, px, kind: up ? 'first' : 'dnfirst', move_pct: Math.round(pct * 10) / 10 }); sent = true;
+          if (ss) { if (up) ss.hi_sent = px; else ss.lo_sent = px; }   // the 📈 / 📉 right after does not tell the same news again (next one only after 5% more)
+        }
+      }
+      if (!sent && (j1 >= u1 || j5 >= u5) && !(lastUp[s] && px < lastUp[s] * 1.05)) {   // up: not re-sent within 15 min unless 5% above the last alert
         const in1 = j1 >= u1, mv = in1 ? j1 : j5, from = in1 ? p1! : p5!;
         msgs.push(`🚀 ${s} +${Math.round(mv * 100)}% in ${in1 ? '1 min' : '5 min'} · ${money(px)} (from ${money(from)})${tail}`);
         alerts.push({ symbol: s, px, kind: in1 ? '1m' : '5m', move_pct: Math.round(mv * 1000) / 10 }); sent = true;
       }
-      if ((j1 <= -DOWN[0] || j5 <= -DOWN[1]) && !(lastDn[s] && px > lastDn[s] * 0.95)) {   // down: not re-sent within 15 min unless 5% below the last alert
+      if (!sent && (j1 <= -DOWN[0] || j5 <= -DOWN[1]) && !(lastDn[s] && px > lastDn[s] * 0.95)) {   // down: not re-sent within 15 min unless 5% below the last alert
         const in1 = j1 <= -DOWN[0], mv = in1 ? j1 : j5, from = in1 ? p1! : p5!;
         msgs.push(`🔻 ${s} ${Math.round(mv * 100)}% in ${in1 ? '1 min' : '5 min'} · ${money(px)} (from ${money(from)})${tail}`);
         alerts.push({ symbol: s, px, kind: in1 ? 'dn1m' : 'dn5m', move_pct: Math.round(mv * 1000) / 10 }); sent = true;
@@ -638,7 +681,8 @@ Deno.serve(guard(async (req: Request) => {
         if (!(x.sk === 'pre' || x.sk === 'post')) return true;
         const v = va[s];
         if (v && Number(v.today_vol) > 0) return a.px * Number(v.today_vol) >= MIN_DOLLARS;
-        if (Math.abs(Number(x.pct)) >= NA_MOVE && a.px >= NA_MIN_PRICE) { naIdx.push(k); return true; }
+        const firstHit = a.kind === 'first' || a.kind === 'dnfirst';   // STEP 302: a first sighting is 15%+, below the 20% of the other rules; the $0.30 floor stays
+        if ((firstHit || Math.abs(Number(x.pct)) >= NA_MOVE) && a.px >= NA_MIN_PRICE) { naIdx.push(k); return true; }
         return false; });
       const allowed = new Set<number>();
       for (const k of naIdx) if (await volnaClaim(supa, alerts[k].symbol)) allowed.add(k);   // one at a time: two alerts for one stock in the same minute count twice
@@ -648,6 +692,18 @@ Deno.serve(guard(async (req: Request) => {
       alerts.length = 0; alerts.push(...A); msgs.length = 0; msgs.push(...M);
     }
     if (alerts.length) await supa.from('fast_alerts').insert(alerts);
+    // STEP 302: the computer voice for a first sighting (same table the alarm center reads; written for the owner only). A failure here never stops the scan.
+    try {
+      const firsts = alerts.map((a, k) => ({ a, m: msgs[k] })).filter(({ a }) => a.kind === 'first' || a.kind === 'dnfirst');
+      if (firsts.length) {
+        const { data: owner } = await supa.rpc('sp_owner');
+        if (owner) await supa.from('alarm_events').insert(firsts.map(({ a, m }) => {
+          const up = a.kind === 'first', where = q[a.symbol].sk === 'post' ? ' after hours' : q[a.symbol].sk === 'pre' ? ' pre market' : ' today';
+          return { user_id: owner, symbol: a.symbol, text: m.split('\n')[0], px: a.px, to_computer: true,
+            say: `${a.symbol} ${up ? 'up' : 'down'} ${Math.abs(Math.round(a.move_pct))} percent${where}, ${+(a.px < 1 ? a.px.toFixed(4) : a.px.toFixed(2))} dollars, just showed up` };
+        }));
+      }
+    } catch (e) { console.error('[first sighting voice]', String(e).slice(0, 120)); }
     if (msgs.length) {
       // today's runners (a RUNNER alert today) carry the runner label on their 🚀 / 📈 messages too — e.g. the 4 PM spike
       const asyms = [...new Set(alerts.map(a => a.symbol))];
