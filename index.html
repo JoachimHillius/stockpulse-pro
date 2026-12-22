@@ -10572,6 +10572,41 @@ function acAutoSay(type, sym, p) {
   return `MAG 7 fast move. ${sym} ${way} ${+p.pct} percent in one minute`;
 }
 // Web Speech: an English voice, normal rate. No speechSynthesis in this browser: nothing is said, nothing breaks (banner and sound still work).
+// <<voice-spell
+// Tickers are spelled letter by letter ("HTCR" -> "H, T, C, R"; commas make the light pause). The symbol of the alarm always counts; any other ALL-CAPS word of 1-5
+// letters (optionally ".A" / ".B") counts unless it is a normal word / abbreviation the alerts use. Mixed-case and lower-case words, numbers, prices and percents are left alone.
+const AC_NOT_TICKER = new Set(('A I AM PM ET OK NEWS VWAP HOD LOD MAG ETF RSI CPI FED FOMC STOP WATCH RUNNER ALARM NEW UP DOWN USA IPO CEO FDA AI US USD NOW ALL THE AND FOR OR TO ON IN OF AT IT SO BE '
+  + 'HIGH LOW BUY SELL MOVE FAST VOLUME SPIKE PRE OPEN CLOSE SEC EPS GDP SPX XSP OMEN TEST NA OTC EMA SMA TV').split(' '));
+function acSpell(text, symbol) {
+  const letters = w => w.split('').join(', ');
+  const one = (word, cls) => letters(word) + (cls ? ', class ' + cls : '');
+  let out = String(text ?? '');
+  const sym = String(symbol || '').toUpperCase().match(/^([A-Z0-9]{1,10})(?:\.([A-Z]))?$/);
+  if (sym) {   // the alarm's own symbol, wherever it stands (also longer than 5 letters)
+    const re = new RegExp('(^|[^A-Za-z0-9$.])' + sym[1] + (sym[2] ? '\\.' + sym[2] : '') + '(?![A-Za-z0-9])', 'g');
+    out = out.replace(re, (m, pre) => pre + one(sym[1], sym[2]));
+  }
+  return out.replace(/(^|[^A-Za-z0-9$.])([A-Z]{1,5})(?:\.([A-Z]))?(?![A-Za-z0-9])/g, (m, pre, word, cls) => (AC_NOT_TICKER.has(word) && !cls) ? m : pre + one(word, cls));
+}
+// the most natural English voice, chosen once the voices have loaded: Premium / Enhanced, then known natural voices, then the first US English one, then any English
+function acPickVoice(voices) {
+  const en = (voices || []).filter(v => /^en/i.test(v.lang || '')), us = en.filter(v => /^en[-_]US/i.test(v.lang || ''));
+  for (const test of [v => /premium|enhanced/i.test(v.name || ''), v => /\b(samantha|ava|allison|zoe)\b|google us english/i.test(v.name || '')]) {
+    const hit = us.find(test) || en.find(test);
+    if (hit) return hit;
+  }
+  return us[0] || en[0] || null;
+}
+function acVoice(synth) {
+  if (AC.voice) return AC.voice;
+  try {
+    const voices = (synth.getVoices && synth.getVoices()) || [];
+    if (voices.length) AC.voice = acPickVoice(voices);
+    if (!AC.voiceWatch && 'onvoiceschanged' in synth) { AC.voiceWatch = true; synth.onvoiceschanged = () => { AC.voice = null; try { acVoice(synth); } catch (_) {} }; }   // the list can grow after the page loads: choose again
+  } catch (_) { /**/ }
+  return AC.voice;
+}
+// voice-spell>>
 function acSpeak(text, times = 1) {
   const synth = window.speechSynthesis, said = String(text || '').trim();
   if (!synth || typeof window.SpeechSynthesisUtterance !== 'function' || !said) return Promise.resolve(false);
@@ -10581,10 +10616,10 @@ function acSpeak(text, times = 1) {
       if (n >= times) { resolve(true); return; }
       n++;
       try {
-        const u = new window.SpeechSynthesisUtterance(said), voices = (synth.getVoices && synth.getVoices()) || [];
-        u.lang = 'en-US'; u.rate = 1;
-        const voice = voices.find(v => /^en[-_]US/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang));
-        if (voice) u.voice = voice;
+        const u = new window.SpeechSynthesisUtterance(said);
+        u.lang = 'en-US'; u.rate = 1; u.pitch = 1;
+        const voice = acVoice(synth);
+        if (voice) { u.voice = voice; if (voice.lang) u.lang = voice.lang; }
         let done = false; const timer = setTimeout(() => fin(), 15000);   // some browsers never report the end
         const fin = () => { if (done) return; done = true; clearTimeout(timer); next(); };
         u.onend = fin; u.onerror = fin;
@@ -10599,12 +10634,12 @@ async function acAnnounce(ev) {
   const horn = !!ev.horn;
   if (!(await acPlay(horn))) { AC.pending = [...AC.pending, ev].slice(-5); acChip(true); return; }
   await acWait(horn ? AC.gap.horn : AC.gap.ding);
-  await acSpeak(ev.say, horn ? 2 : 1);   // the horn alarm is spoken twice
+  await acSpeak(acSpell(ev.say, ev.symbol), horn ? 2 : 1);   // the horn alarm is spoken twice
 }
 async function acTest() {   // the 🔊 Test button: the sound and the voice for what is in the form, nothing is saved
   const b = acBuild(); if (b.error) { showToast('Alarms', b.error, 'error'); return; }
   const row = b.row, sym = (row.symbols && row.symbols[0]) || 'NVDA';
-  const ev = { horn: row.type === 5, say: row.say || acAutoSay(row.type, sym, row.params) };
+  const ev = { horn: row.type === 5, symbol: sym, say: row.say || acAutoSay(row.type, sym, row.params) };
   await acUnlock();
   AC.q = AC.q.then(() => acAnnounce(ev)).catch(() => {});
   if (row.to_phone) acTestPhone();   // Phone ticked: the test goes to the phone as well

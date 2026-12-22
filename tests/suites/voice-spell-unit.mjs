@@ -1,0 +1,38 @@
+// STEP 305: the ticker spelling and the voice choice, taken straight out of index.html and run on their own. Made-up sentences only.
+import fs from 'node:fs';
+let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+const html = fs.readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+const block = html.slice(html.indexOf('// <<voice-spell'), html.indexOf('// voice-spell>>'));
+ok(block.length > 200, 'the spelling code is in the page');
+const { acSpell, acPickVoice } = new Function(block + '; return { acSpell, acPickVoice };')();
+const eq = (a, b, m) => ok(a === b, `${m}${a === b ? '' : ' → got "' + a + '"'}`);
+eq(acSpell('Watch HTCR — volume and price now.', 'HTCR'), 'Watch H, T, C, R — volume and price now.', 'a watch alert');
+eq(acSpell('SOFI volume surge: 1M shares in 10 min, $12.93', 'SOFI'), 'S, O, F, I volume surge: 1M shares in 10 min, $12.93', 'volume surge: "1M", "10 min" and the price stay');
+eq(acSpell('AMD good news: OpenAI Helped AMD Beat Blackwell', 'AMD'), 'A, M, D good news: OpenAI Helped A, M, D Beat Blackwell', 'both AMD spelled, OpenAI untouched');
+eq(acSpell('MAG 7 fast move. NVDA up 0.5 percent', 'NVDA'), 'MAG 7 fast move. N, V, D, A up 0.5 percent', 'MAG is not spelled, NVDA is');
+eq(acSpell('BRK.B up 2 percent', 'BRK.B'), 'B, R, K, class B up 2 percent', 'class shares (the symbol)');
+eq(acSpell('BRK.B up 2 percent', ''), 'B, R, K, class B up 2 percent', 'class shares (found by the pattern)');
+eq(acSpell('HTCR up 35 percent after hours, 1.48 dollars, just showed up', 'HTCR'), 'H, T, C, R up 35 percent after hours, 1.48 dollars, just showed up', 'first sighting: numbers stay');
+eq(acSpell('NEWS: STOP WATCH RUNNER ALARM NEW UP DOWN USA IPO CEO FDA AI AM PM ET OK VWAP HOD LOD ETF RSI CPI FED FOMC'), 'NEWS: STOP WATCH RUNNER ALARM NEW UP DOWN USA IPO CEO FDA AI AM PM ET OK VWAP HOD LOD ETF RSI CPI FED FOMC', 'every stop-list word stays as it is');
+eq(acSpell('A stock, I think, at 9 AM'), 'A stock, I think, at 9 AM', '"A" and "I" are words');
+eq(acSpell('Tesla and nvda and OpenAI and McDonalds'), 'Tesla and nvda and OpenAI and McDonalds', 'mixed-case and lower-case words are never touched');
+eq(acSpell('TOOLONGWORD LONGER'), 'TOOLONGWORD LONGER', 'more than 5 capitals in a row is not a ticker');
+eq(acSpell('ABCDEF up', 'ABCDEF'), 'A, B, C, D, E, F up', 'the alarm\'s own symbol counts even when longer than 5');
+eq(acSpell('HTCR and HTCR again; XHTCRX', 'HTCR'), 'H, T, C, R and H, T, C, R again; XHTCRX', 'every place the symbol stands, but not inside another word');
+eq(acSpell('F volume reached 2 million', 'F'), 'F volume reached 2 million', 'one-letter symbol');
+eq(acSpell('MAG 7 fast move. TSLA up 1 percent', 'MAG'), 'M, A, G 7 fast move. T, S, L, A up 1 percent', 'the alarm\'s own symbol wins over the stop list');
+eq(acSpell(''), '', 'empty text'); eq(acSpell(null), '', 'null');
+eq(acSpell(acSpell('HTCR up', 'HTCR'), 'HTCR'), 'H, T, C, R up', 'spelling twice changes nothing more');
+// the voice choice
+const v = (name, lang = 'en-US') => ({ name, lang });
+const name = x => x && x.name;
+eq(name(acPickVoice([v('Alex'), v('Samantha'), v('Zoe (Premium)'), v('Fred')])), 'Zoe (Premium)', 'Premium beats the known natural names');
+eq(name(acPickVoice([v('Alex'), v('Evan (Enhanced)'), v('Samantha')])), 'Evan (Enhanced)', 'Enhanced counts too');
+eq(name(acPickVoice([v('Alex'), v('Ava'), v('Fred')])), 'Ava', 'a known natural voice');
+eq(name(acPickVoice([v('Fred'), v('Google US English'), v('Alex')])), 'Google US English', 'Google US English');
+eq(name(acPickVoice([v('Daniel (Premium)', 'en-GB'), v('Samantha')])), 'Daniel (Premium)', 'a Premium English voice (any country) beats a plain US one');
+eq(name(acPickVoice([v('Amelie (Premium)', 'fr-FR'), v('Alex'), v('Fred', 'en-GB')])), 'Alex', 'never a non-English voice; otherwise the first US English');
+eq(name(acPickVoice([v('Fred', 'en-GB'), v('Hans', 'de-DE')])), 'Fred', 'no US voice: any English');
+eq(acPickVoice([v('Hans', 'de-DE')]), null, 'no English voice: none (the browser default speaks)');
+eq(acPickVoice([]), null, 'no voices at all: none, no error'); eq(acPickVoice(undefined), null, 'voices not given: none, no error');
+console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
