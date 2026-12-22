@@ -19912,7 +19912,7 @@ function jrUndoToast(label, onUndo) {
   setTimeout(() => t.remove(), 10000);
 }
 // delete trades (soft when possible) and offer Undo. Returns true when the database accepted it.
-async function jrDeleteTrades(ids, label) {
+async function jrDeleteTrades(ids, label, afterUndo) {
   const snap = JR.trades.filter(t => ids.includes(t.id));
   const { error, soft } = await jrRemoveRows('jr_trades', ids);
   if (error) { showToast('Journal', 'Not deleted: ' + error.message, 'error'); return false; }
@@ -19920,6 +19920,7 @@ async function jrDeleteTrades(ids, label) {
   if (soft) jrUndoToast(label, async () => {
     const { data, error: er } = await jrRestoreRows('jr_trades', ids);
     if (er) { showToast('Journal', 'Not restored: ' + er.message, 'error'); return; }
+    if (afterUndo) { try { await afterUndo(); } catch (_) { /* the rows are back; only the re-link failed */ } }   // STEP 299: a stock round that left one row behind → that row rejoins the group
     JR.trades = JR.trades.filter(t => !dl.has(t.id)).concat((data && data.length ? data.map(jrNumRow) : snap.map(t => ({ ...t, deleted_at: null })))); jrSortTrades();
     snap.forEach(t => { delete JR.edit['t' + t.id]; if (t.scalp_group) delete JR.edit['g' + t.scalp_group]; });
     jrRender(); showToast(label, 'Restored ✓', 'info');
@@ -20155,6 +20156,11 @@ const jrAvgFmt = x => { let s = Number(x).toFixed(4).replace(/0+$/, ''); if ((s.
 const jrSaleWhen = (d, t) => { const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']; if (!d) return ''; const [, m, day] = String(d).split('-').map(Number); return `${MON[m - 1]} ${day}${t ? ' ' + String(t).slice(0, 5).replace(/^0/, '') : ''}`; };   // Dec 1 9:45
 // STEP 291: the card's top line — total shares / contracts and the average price of all buys
 function jrTotalInner(e) {
+  if (e.scalp && e.kind === 'penny') {   // STEP 299: the card's top line for stock rounds
+    const rs = (e.rounds || []).filter(r => jrNum(r.qty) && jrNum(r.entry) != null); if (!rs.length) return '';
+    const shares = rs.reduce((a, r) => a + jrNum(r.qty), 0), pnl = Math.round(rs.reduce((a, r) => a + (jrRoundPnl(r, 'penny') || 0), 0) * 100) / 100;
+    return `Rounds: <b>${rs.length}</b> · Total: <b>${shares.toLocaleString('en-US')}</b> shares traded · P&amp;L <b class="${pnl > 0 ? 'jr-pos' : pnl < 0 ? 'jr-neg' : ''}">${jrMoney(pnl)}</b>`;
+  }
   if (e.scalp) return '';
   const v = jrCardVals(e); if (!v.qty || v.entry == null) return '';
   return `Total: <b>${Number(v.qty).toLocaleString('en-US')}</b> ${e.kind === 'option' ? 'contracts' : 'shares'} @ <b>${jrAvgFmt(v.entry)}</b> avg`;
@@ -20430,7 +20436,7 @@ function jrGrpMember(k) {   // P&L and result exactly as the card shows them
   if (e.scalp) {
     const saved = (JR.trades || []).filter(t => t.scalp_group === e.scalp_group && t.d === (e._origD || e.d));
     if (!e._dirty && saved.length) return { pnl: saved.reduce((a, t) => a + (t.pnl || 0), 0), res: jrWorst(saved) };
-    return { pnl: (e.rounds || []).reduce((a, r) => a + (jrRoundPnl(r) || 0), 0), res: jrCardVals(jrScalpCur(e)).res };
+    return { pnl: (e.rounds || []).reduce((a, r) => a + (jrRoundPnl(r, e.kind) || 0), 0), res: jrCardVals(jrScalpCur(e)).res };
   }
   const t = e.id && !e._dirty ? (JR.trades || []).find(x => x.id === e.id) : null;
   if (t) return { pnl: t.pnl || 0, res: t.result || null };
@@ -20591,18 +20597,23 @@ function jrScalpEditOf(ts) {
   ts = ts.slice().sort((a, b) => String(a.entry_time || '').localeCompare(String(b.entry_time || '')) || a.id - b.id);
   const e = jrEditOf(ts[0]), hm = x => x ? String(x).slice(0, 5) : null;
   Object.assign(e, { _k: 'g' + ts[0].scalp_group, id: null, scalp: true, scalp_group: ts[0].scalp_group, qty: null, entry: null, exit: null, entry_time: null, exit_time: null, adds: [], _dirty: false,
-    rounds: ts.map(t => ({ id: t.id, opt_type: t.opt_type === 'put' ? 'put' : 'call', qty: jrNum(t.qty), stock_entry: jrNum(t.stock_entry), entry: jrNum(t.entry), exit: jrNum(t.exit), entry_time: hm(t.entry_time), exit_time: hm(t.exit_time), result: t.result || null, saved: true, hadEntry: jrNum(t.entry) != null && !t.rules?._askEntry, hadExit: jrNum(t.exit) != null })) });
+    rounds: ts.map(t => ({ id: t.id, opt_type: t.opt_type === 'put' ? 'put' : 'call', qty: jrNum(t.qty), stock_entry: jrNum(t.stock_entry), entry: jrNum(t.entry), exit: jrNum(t.exit), entry_time: hm(t.entry_time), exit_time: hm(t.exit_time), result: t.result || null, saved: true, hadEntry: jrNum(t.entry) != null && !t.rules?._askEntry, hadExit: jrNum(t.exit) != null,
+      // STEP 299: a stop and (stocks) a session per round; add-on buys / partial sales of a stock round stay exactly as saved
+      stop: jrNum(t.plan_stop), _s0: jrNum(t.plan_stop), _stopSet: jrNum(t.plan_stop) != null, session: t.session || 'reg', exit_date: t.exit_date || null,
+      _buys: Array.isArray(t.buys) && t.buys.length > 1 ? t.buys : null, _q0: jrNum(t.qty), _e0: jrNum(t.entry), _sells: Array.isArray(t.sells) && t.sells.length ? t.sells : null })) });
   return e;
 }
 function jrScalpCur(e) {   // the round being worked on (last one with numbers) — drives max loss / stop / size checks
   const rs = (e.rounds || []).filter(r => jrNum(r.qty) || jrNum(r.entry) != null), r = rs[rs.length - 1] || (e.rounds || [])[0] || {};
-  return { ...e, scalp: false, adds: [], qty: r.qty, entry: r.entry, exit: r.exit, opt_type: r.opt_type || 'call' };
+  return { ...e, scalp: false, adds: [], qty: r.qty, entry: r.entry, exit: r.exit, opt_type: e.kind === 'option' ? r.opt_type || 'call' : e.opt_type, ...(e.kind === 'penny' ? { session: r.session || e.session } : {}) };
 }
+// STEP 299: round 1 starts with the stop the card already works out (% or $ of the card's stop setting)
+function jrRoundStop0(e) { const st = jrPlanLevels({ ...e, entry: jrNum(e.entry), qty: jrNum(e.qty) }).stop; return { stop: st, _s0: st, _stopSet: st != null }; }
 function jrScalp(k, on) {
   const e = JR.edit[k]; if (!e || !!e.scalp === on) return;
   if (on) {
     e.scalp = true; e.setup = e.setup || 'scalp';
-    e.rounds = [{ id: e.id || null, opt_type: e.opt_type === 'put' ? 'put' : 'call', qty: e.qty ?? null, stock_entry: e.stock_entry ?? null, entry: e.entry ?? null, exit: e.exit ?? null, entry_time: e.entry_time || null, exit_time: e.exit_time || null, hadEntry: !!e._hadEntry, hadExit: !!e._hadExit }];
+    e.rounds = [{ id: e.id || null, opt_type: e.opt_type === 'put' ? 'put' : 'call', qty: e.qty ?? null, stock_entry: e.stock_entry ?? null, entry: e.entry ?? null, exit: e.exit ?? null, entry_time: e.entry_time || null, exit_time: e.exit_time || null, hadEntry: !!e._hadEntry, hadExit: !!e._hadExit, ...jrRoundStop0(e) }];
     e.adds = [];
   } else {
     const rs = e.rounds || [];
@@ -20610,6 +20621,13 @@ function jrScalp(k, on) {
     const r = rs[0] || {};
     e._delIds = (e._delIds || []).concat(rs.slice(1).map(x => x.id).filter(Boolean));
     Object.assign(e, { scalp: false, id: r.id || null, opt_type: r.opt_type || 'call', qty: r.qty ?? null, stock_entry: r.stock_entry ?? e.stock_entry ?? null, entry: r.entry ?? null, exit: r.exit ?? null, entry_time: r.entry_time || null, exit_time: r.exit_time || null, rounds: null, _hadEntry: !!r.hadEntry, _hadExit: !!r.hadExit });
+    if (e.kind === 'penny') {   // STEP 299: the round that stays becomes a normal stock card again — its own session, stop, add-on buys and partial sales come with it
+      e.opt_type = null; e.session = r.session || e.session || 'reg'; e.exit_date = r.exit_date || null; e._sameDay = !!r.hadExit && !r.exit_date;
+      const same = r._buys && jrNum(r.qty) === r._q0 && jrNum(r.entry) === r._e0;
+      if (same) { e.qty = jrNum(r._buys[0].qty); e.entry = jrNum(r._buys[0].price); e.adds = r._buys.slice(1).map(b => ({ qty: jrNum(b.qty), price: jrNum(b.price) })); } else e.adds = [];
+      if (r._sells) e.sells = r._sells; else delete e.sells;
+      if (jrNum(r.stop) != null && jrNum(r.entry) && jrNum(r.stop) !== jrNum(r._s0)) { e._u_plan_stop_pct = false; e.plan_stop_usd = null; e.plan_stop_pct = Math.round((1 - jrNum(r.stop) / jrNum(r.entry)) * 1000) / 10; }   // only a stop typed on the round replaces the card's
+    }
   }
   e._dirty = true; jrRender(); jrMarkDirty(k);
 }
@@ -20627,21 +20645,23 @@ function jrTypeSet(k, v) {
   if (e.scalp) { jrScalp(k, false); if (JR.edit[k].scalp) return; }   // a spread has no rounds: leaving scalping asks first
   jrSet(k, 'opt_type', v, true);
 }
-function jrRoundPnl(r) { const q = jrNum(r.qty), a = jrNum(r.entry), b = jrNum(r.exit); return q && a != null && b != null ? Math.round((b - a) * q * 100 * 100) / 100 : null; }
+function jrRoundPnl(r, kind) { const q = jrNum(r.qty), a = jrNum(r.entry), b = jrNum(r.exit); return q && a != null && b != null ? Math.round((b - a) * q * (kind === 'penny' ? 1 : 100) * 100) / 100 : null; }   // STEP 299: stocks ×1, options ×100
 function jrRoundsHtml(k) {
-  const e = JR.edit[k], rs = e.rounds || [];
+  const e = JR.edit[k], rs = e.rounds || [], P = e.kind === 'penny';
   const tm = (i, f) => `<input type="time" id="jr-rtm-${k}-${i}-${f}" value="${e.rounds[i][f] || ''}" style="width:106px;padding:4px 2px 4px 6px;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:4px;font-family:inherit;color-scheme:dark;" onchange="jrRound('${k}',${i},'${f}',this.value||null)">`;
-  const num = (i, f, ph, w) => `<input type="number" step="any" ${f === 'entry' ? `id="jr-ri-${k}-${i}"` : ''} value="${jrEsc(f === 'qty' ? (rs[i][f] ?? '') : f === 'stock_entry' ? (rs[i][f] ?? '') : jrPx2(rs[i][f]))}" placeholder="${ph}" style="width:${w}px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" oninput="jrRound('${k}',${i},'${f}',this.value)">`;
+  const num = (i, f, ph, w) => `<input type="number" step="any" ${{ entry: 'jr-ri', stop: 'jr-rs', qty: 'jr-rq', exit: 'jr-rx' }[f] ? `id="${{ entry: 'jr-ri', stop: 'jr-rs', qty: 'jr-rq', exit: 'jr-rx' }[f]}-${k}-${i}"` : ''} value="${jrEsc(f === 'qty' ? (rs[i][f] ?? '') : f === 'stock_entry' ? (rs[i][f] ?? '') : jrPx2(rs[i][f]))}" placeholder="${ph}" style="width:${w}px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:4px;font-family:inherit;" oninput="jrRound('${k}',${i},'${f}',this.value)">`;
   const lines = rs.map((r, i) => `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
       <b style="width:26px;color:var(--text2);">R${i + 1}</b>
-      <div class="jr-seg">${[['call', 'Call'], ['put', 'Put']].map(([v, l]) => `<button class="${r.opt_type === v ? 'on' : ''}" onclick="jrRound('${k}',${i},'opt_type','${v}')">${l}</button>`).join('')}</div>
-      ${num(i, 'qty', 'contracts', 80)}<span style="color:var(--text3);">stock $</span>${num(i, 'stock_entry', '0.00', 74)}<span style="color:var(--text3);">in $</span>${num(i, 'entry', '0.00', 66)}${tm(i, 'entry_time')}
+      ${P ? `<div class="jr-seg">${[['pre', 'Pre'], ['reg', 'Regular'], ['post', 'After']].map(([v, l]) => `<button class="${(r.session || 'reg') === v ? 'on' : ''}" onclick="jrRound('${k}',${i},'session','${v}')">${l}</button>`).join('')}</div>`
+        : `<div class="jr-seg">${[['call', 'Call'], ['put', 'Put']].map(([v, l]) => `<button class="${r.opt_type === v ? 'on' : ''}" onclick="jrRound('${k}',${i},'opt_type','${v}')">${l}</button>`).join('')}</div>`}
+      ${num(i, 'qty', P ? 'shares' : 'contracts', 80)}${P ? '' : `<span style="color:var(--text3);">stock $</span>${num(i, 'stock_entry', '0.00', 74)}`}<span style="color:var(--text3);">in $</span>${num(i, 'entry', '0.00', 66)}${tm(i, 'entry_time')}
       <span style="color:var(--text3);">→ out $</span>${num(i, 'exit', '0.00', 66)}${tm(i, 'exit_time')}
+      <span style="color:var(--text3);">stop $</span>${num(i, 'stop', '0.00', 66)}
       <span id="jr-rp-${k}-${i}" style="min-width:74px;font-weight:700;"></span>
-      ${r.saved && !e._dirty ? (r.result ? `<span class="jr-tag ${r.result}">${r.result.toUpperCase()}</span>` : '<span class="jr-tag none">NOT REVIEWED</span>') : ''}${jrCutEarly({ kind: 'option', pnl: jrRoundPnl(r), qty: r.qty, entry: r.entry }) ? ' ' + jrCutTag() : ''}
+      ${r.saved && !e._dirty ? (r.result ? `<span class="jr-tag ${r.result}">${r.result.toUpperCase()}</span>` : '<span class="jr-tag none">NOT REVIEWED</span>') : ''}${jrCutEarly({ kind: e.kind, pnl: jrRoundPnl(r, e.kind), qty: r.qty, entry: r.entry }) ? ' ' + jrCutTag() : ''}
       <button class="jr-btn del sm" onclick="jrRoundDel('${k}',${i})" title="Remove this round">✕</button></div>`).join('');
   return `<div style="display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px dashed var(--border2);border-radius:6px;background:rgba(0,212,255,.035);">
-    <div style="font-size:10px;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.5px;">Scalping rounds — each round counts as its own trade · same rules and notes</div>
+    <div style="font-size:10px;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.5px;">${P ? 'Rounds' : 'Scalping rounds'} — each round counts as its own trade · same rules and notes</div>
     ${lines}
     <div style="display:flex;gap:10px;align-items:center;"><button class="jr-btn g sm" onclick="jrRoundAdd('${k}')">+ Next round</button><span id="jr-rtot-${k}" style="font-size:12px;"></span></div></div>`;
 }
@@ -20650,31 +20670,78 @@ function jrRound(k, i, f, val) {
   r[f] = val; r.saved = r.saved && f !== 'opt_type' ? r.saved : r.saved; e._dirty = true;
   if (f === 'entry' && jrNum(val) != null && !jrPastDay(e) && !r.entry_time) r.entry_time = jrNowHM();   // computer clock, editable
   if (f === 'exit' && jrNum(val) != null && !jrPastDay(e) && !r.exit_time) r.exit_time = jrNowHM();
-  if (f === 'opt_type') jrRender(); else jrRefreshCard(k);
+  // STEP 299: the stop starts from the card's stop setting (% or $) and follows the entry until it is typed in by hand
+  if (f === 'stop') r._stopSet = jrNum(val) != null;
+  else if ((f === 'entry' || f === 'qty') && !r._stopSet) r.stop = jrPlanLevels({ ...e, entry: jrNum(r.entry), qty: jrNum(r.qty) }).stop;
+  if (f === 'opt_type' || f === 'session') jrRender(); else jrRefreshCard(k);
   jrMarkDirty(k);
 }
 function jrRoundAdd(k) {
   const e = JR.edit[k], last = (e.rounds || [])[e.rounds.length - 1] || {};
-  e.rounds.push({ id: null, opt_type: last.opt_type || 'call', qty: last.qty ?? null, entry: null, exit: null, entry_time: null, exit_time: null });
+  e.rounds.push({ id: null, opt_type: last.opt_type || 'call', session: last.session || e.session || 'reg', qty: last.qty ?? null, entry: null, exit: null, entry_time: null, exit_time: null, stop: null });
   e._dirty = true; jrRender(); jrMarkDirty(k);
   setTimeout(() => { const el = document.getElementById(`jr-ri-${k}-${e.rounds.length - 1}`); if (el) el.focus(); }, 30);
 }
+// STEP 299: "+ Round" on a stock card — the card turns into round lines; the trade that is already there stays Round 1 (same row, numbers, rules, notes)
+function jrStockRound(k) {
+  const e = JR.edit[k]; if (!e || e.scalp || e.kind !== 'penny') return;
+  const v = jrCardVals(e), lv = jrPlanLevels({ ...e, entry: v.entry, qty: v.qty }), hm = x => x ? String(x).slice(0, 5) : null;
+  e.scalp = true;
+  e.rounds = [{ id: e.id || null, opt_type: 'call', session: e.session || 'reg', qty: v.qty, entry: v.entry, exit: v.exit, entry_time: hm(e.entry_time), exit_time: hm(e.exit_time), exit_date: e.exit_date || null,
+    stop: lv.stop, _s0: lv.stop, _stopSet: lv.stop != null, hadEntry: !!e._hadEntry, hadExit: !!e._hadExit, saved: !!e.id, result: e.result || null,
+    _buys: v.buys.length > 1 ? v.buys : null, _q0: v.qty, _e0: v.entry, _sells: Array.isArray(e.sells) && e.sells.length ? e.sells : null }];
+  e.adds = [];
+  jrRoundAdd(k);
+}
 function jrRoundDel(k, i) {
   const e = JR.edit[k], r = e.rounds[i]; if (!r) return;
+  if (e.kind === 'penny') { jrStockRoundDel(k, i); return; }
   if (r.id) e._delIds = (e._delIds || []).concat(r.id);
   e.rounds.splice(i, 1); if (!e.rounds.length) e.rounds.push({ id: null, opt_type: r.opt_type || 'call', qty: null, entry: null, exit: null });
   e._dirty = true; jrRender(); jrMarkDirty(k);
 }
+// A saved stock round is deleted right away (soft delete, Undo in the message). The last round that is left turns the card back into a normal stock card.
+async function jrStockRoundDel(k, i) {
+  const e = JR.edit[k], r = e.rounds[i]; if (!r) return;
+  if (e.rounds.length < 2) { showToast('Journal', 'This is the only round — use ✕ at the top of the card to delete the trade.', 'info'); return; }
+  const sym = String(e.symbol || 'Trade').toUpperCase(), wasDirty = !!e._dirty, group = e.scalp_group || null;
+  const rest = e.rounds.filter((_, j) => j !== i), keep = rest.length === 1 ? rest[0] : null;
+  if (r.id) {
+    // Undo brings the round back and puts the remaining row back into the group
+    const relink = keep && keep.id && group ? async () => { await jrSetGroup(keep.id, group); } : null;
+    if (!(await jrDeleteTrades([r.id], sym + ' round', relink))) return;
+  }
+  e.rounds.splice(i, 1);
+  if (!keep) { jrRender(); jrMarkDirty(k); return; }
+  if (keep.id) { await jrSetGroup(keep.id, null); }   // the row is a single trade again
+  if (keep.id && !wasDirty) { delete JR.edit[k]; jrRender(); return; }   // nothing unsaved: the card is rebuilt from the saved row
+  jrScalp(k, false);
+}
+async function jrSetGroup(id, group) {
+  const supa = await getSupabaseAsync(), t = (JR.trades || []).find(x => x.id === id);
+  if (!t || (t.scalp_group || null) === group) return;
+  const { error } = await supa.from('jr_trades').update({ scalp_group: group }).eq('id', id);
+  if (error) { showToast('Journal', 'Could not update the round: ' + error.message, 'error'); return; }
+  t.scalp_group = group; delete JR.edit['t' + id];
+}
 async function jrSaveScalp(k, sym) {
-  const e = JR.edit[k], n = jrNum;
+  const e = JR.edit[k], n = jrNum, P = e.kind === 'penny';
   const rs = (e.rounds || []).filter(r => n(r.qty) && n(r.entry) != null);
-  if (!rs.length) { showToast('Journal', `${sym}: fill in contracts and premium in for round 1`, 'error'); return false; }
+  if (!rs.length) { showToast('Journal', `${sym}: fill in ${P ? 'shares and entry' : 'contracts and premium in'} for round 1`, 'error'); return false; }
   const quick = !e._open && !e._ovr && !jrAnswered(e.rules);
   const group = e.scalp_group || ('sg' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
   const rows = rs.map(r => {
-    const e2 = { ...e, scalp: false, adds: [], id: r.id || null, opt_type: r.opt_type || 'call', qty: r.qty, stock_entry: r.stock_entry ?? null, entry: r.entry, exit: r.exit, entry_time: r.entry_time, exit_time: r.exit_time, exit_date: null };
+    const e2 = { ...e, scalp: false, adds: [], id: r.id || null, opt_type: P ? null : r.opt_type || 'call', qty: r.qty, stock_entry: r.stock_entry ?? null, entry: r.entry, exit: r.exit, entry_time: r.entry_time, exit_time: r.exit_time, exit_date: P ? r.exit_date || null : null, ...(P ? { session: r.session || e.session || 'reg' } : {}) };
+    if (P) { if (r._sells) e2.sells = r._sells; else delete e2.sells; }   // partial sales belong to their own round
     const v2 = jrCardVals(e2);
-    return { r, v2, row: { ...jrTradeRow(e2, v2, sym, quick), scalp_group: group, setup: e.setup || 'scalp' } };
+    const row = { ...jrTradeRow(e2, v2, sym, quick), scalp_group: group, setup: P ? e.setup || null : e.setup || 'scalp' };
+    if (P && r._buys && n(r.qty) === r._q0 && n(r.entry) === r._e0) row.buys = r._buys;
+    // the round's own stop (price) → plan_stop; a round whose stop was not touched keeps what the card computed (so Round 1 stays as it was)
+    if (n(r.stop) != null && (r._s0 === undefined || n(r.stop) !== n(r._s0))) {
+      row.plan_stop = n(r.stop); row.plan_stop_usd = null;
+      row.plan_stop_pct = n(r.entry) ? Math.round((1 - n(r.stop) / n(r.entry)) * 1000) / 10 : null;
+    }
+    return { r, v2, row };
   });
   const bad = rows.find(x => !quick && x.v2.res === 'fail');
   if (bad && !String(e.notes || '').trim()) { showToast('Journal', `${sym} round ${rs.indexOf(bad.r) + 1} is a FAIL — write in the notes what happened and why before saving.`, 'error'); return false; }
@@ -20864,6 +20931,7 @@ function jrCardSwitch(k) {
   e.kind = to; e._dirty = true; jrRender(); jrMarkDirty(k);
   showToast(String(e.symbol || 'Trade').toUpperCase(), `Moved to ${to === 'penny' ? 'Stocks' : 'Options'} — click Save to keep it`, 'info');
 }
+const jrStockRoundBtn = k => `<button class="jr-btn sm" style="border-color:var(--orange,#fb923c);color:var(--orange,#fb923c);" onclick="jrStockRound('${k}')" title="Stopped out and went back in? Adds another entry / exit on this card — each round has its own shares, entry, exit, times and stop">+ Round</button>`;
 function jrCardSwitchHtml(k) {
   const e = JR.edit[k]; if (e.scalp) return '';
   return `<span class="jr-seg" title="Wrong kind? Switch it — everything you typed stays" style="margin-left:6px;">
@@ -20891,7 +20959,8 @@ function jrCardHtml(k, n, tool) {
   const stopF = `<div class="jr-f" style="flex:none;min-width:150px;"><label>Stop (% or $ below ${P ? 'entry' : 'premium in'})</label>${jrPick(k, 'plan_stop_pct', JR_STOP_PCT[e.kind], o => o === '' ? '%' : o + '%', [], 'plan_stop_usd')}<div class="jr-auto" id="jr-ps-${k}" style="margin-top:3px;"></div></div>`;
   const sym = `<div class="jr-f" style="min-width:110px;position:relative;"><span style="position:absolute;right:0;top:-3px;">${_symBoxBtns('#jr-sym-' + k, e.symbol)}</span><label>Ticker</label><input id="jr-sym-${k}" type="text" autocomplete="off" value="${jrEsc(e.symbol)}" placeholder="type A…"
      style="text-transform:uppercase;font-weight:700;" oninput="jrSymInput('${k}',this.value)" onkeydown="jrSymKey(event,'${k}')" onblur="setTimeout(()=>jrSymClose('${k}'),180)"><div class="jr-dd" id="jr-dd-${k}" style="display:none;"></div></div>`;
-  const top = P ? `${sym}
+  const top = P && e.scalp ? `${sym}${jrDateF(k, 'd', 'Date', false)}`
+    : P ? `${sym}
       <div class="jr-f" style="flex:none;"><label>Session</label>${jrSegHtml(k, 'session', [['pre', 'Pre'], ['reg', 'Regular'], ['post', 'After']])}</div>
       ${f('qty', 'Shares', 'number', '0')}${f('entry', 'Entry', 'number', '0.00')}${jrDateTimeF(k, 'd', 'entry_time', 'Entry date · time', false)}${f('exit', 'Exit', 'number', '0.00')}${jrDateTimeF(k, 'exit_date', 'exit_time', 'Exit date · time', true)}
       <div class="jr-f"><label>P&amp;L</label><div class="jr-auto" id="jr-pnl-${k}"></div></div>`
@@ -20917,7 +20986,7 @@ function jrCardHtml(k, n, tool) {
     <h3>#${n}${e.source === 'sheet' ? ' · <span style="text-transform:none;">imported from your sheet</span>' : ''}${jrCardSwitchHtml(k)}<span style="margin-left:8px;text-transform:none;letter-spacing:0;">${jrBrokerHtml(k)}</span>
       <span class="jr-sp" id="jr-st-${k}" style="text-transform:none;letter-spacing:0;"></span>
       ${e.id && !e.scalp && jrNum(e.exit) == null && !(JR._cm && JR._cm.k === k) ? `<button class="jr-btn sm" onclick="jrSellPop(${e.id})" title="Sell part of the position: shares sold, price, date, time">Sell part</button>` : ''}
-      ${jrGrpBtn(k, tool)}<button class="jr-btn g sm" onclick="jrSaveCard('${k}')">Save</button>
+      ${P && !e.scalp ? jrStockRoundBtn(k) : ''}${jrGrpBtn(k, tool)}<button class="jr-btn g sm" onclick="jrSaveCard('${k}')">Save</button>
       <button class="jr-btn sm" onclick="jrCardToggle('${k}')" title="Fold this trade to one line">▾ Collapse</button>
       <button class="jr-btn del sm" onclick="jrDeleteCard('${k}')" title="Delete this trade">✕</button></h3>
     <div id="jr-total-${k}" style="font-size:17px;color:var(--cyan);margin:2px 0 8px;">${jrTotalInner(e)}</div>
@@ -20944,22 +21013,22 @@ function jrCardQuickHtml(k, n, tool) {   // the one-line card
     <div class="jr-row" style="align-items:flex-start;gap:8px;flex-wrap:wrap;">
       <div style="font-weight:700;color:var(--text2);padding-top:22px;">#${n}</div>
       ${sym}
-      <div class="jr-f" style="flex:none;"><label>Session</label>${jrSegHtml(k, 'session', [['pre', 'Pre'], ['reg', 'Reg'], ['post', 'After']])}</div>
-      ${e.scalp ? `<div class="jr-f" style="flex:none;"><label>Type</label><div class="jr-seg"><button class="on">Scalping</button></div></div>
-      <div class="jr-f" style="flex:none;width:96px;"><label>Strike</label><input type="text" value="${jrEsc(e.strike ?? '')}" placeholder="182.5" oninput="jrSet('${k}','strike',this.value)"></div>
+      ${P && e.scalp ? '' : `<div class="jr-f" style="flex:none;"><label>Session</label>${jrSegHtml(k, 'session', [['pre', 'Pre'], ['reg', 'Reg'], ['post', 'After']])}</div>`}
+      ${e.scalp ? `${P ? '' : `<div class="jr-f" style="flex:none;"><label>Type</label><div class="jr-seg"><button class="on">Scalping</button></div></div>
+      <div class="jr-f" style="flex:none;width:96px;"><label>Strike</label><input type="text" value="${jrEsc(e.strike ?? '')}" placeholder="182.5" oninput="jrSet('${k}','strike',this.value)"></div>`}
       <div class="jr-f" style="flex:none;"><label>Rounds P&amp;L</label><div class="jr-auto" id="jr-rtq-${k}" style="min-width:90px;"></div></div>`
       : `${f('qty', '0', 54)}${f('entry', '0.00', 62)}${jrDateTimeF(k, 'd', 'entry_time', 'Entry date · time', false)}${f('exit', '0.00', 62)}${jrDateTimeF(k, 'exit_date', 'exit_time', 'Exit date · time', true)}
       <div class="jr-f" style="flex:none;width:76px;"><label>P&amp;L</label><div class="jr-auto" id="jr-pnl-${k}"></div><div style="min-height:12px;margin-top:2px;white-space:nowrap;font-size:9px;">${tag.replace('class="jr-tag', 'style="font-size:9px;padding:0 4px;" class="jr-tag')}</div></div>`}
       <span class="jr-sp"></span>
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;padding-top:16px;"><div style="display:flex;gap:5px;align-items:center;">
         <span id="jr-st-${k}" style="font-size:11px;"></span><button class="jr-btn sm" ${e.scalp ? 'style="display:none;"' : ''} onclick="jrCardSwitch('${k}')" title="Wrong kind? Move this trade to ${P ? 'Options' : 'Stocks'} — everything typed stays">⇄ ${P ? 'Options' : 'Stock'}</button>
-        ${!P && !e.scalp ? `<button class="jr-btn sm" style="border-color:var(--orange,#fb923c);color:var(--orange,#fb923c);" onclick="jrScalp('${k}',true);jrRoundAdd('${k}')" title="Scalping the same contract (same strike and expiration)? Turns this card into round lines and adds the next round — each round is saved as its own trade">+ Round</button>` : ''}
+        ${!P && !e.scalp ? `<button class="jr-btn sm" style="border-color:var(--orange,#fb923c);color:var(--orange,#fb923c);" onclick="jrScalp('${k}',true);jrRoundAdd('${k}')" title="Scalping the same contract (same strike and expiration)? Turns this card into round lines and adds the next round — each round is saved as its own trade">+ Round</button>` : P && !e.scalp ? jrStockRoundBtn(k) : ''}
         ${jrGrpBtn(k, tool)}<button class="jr-btn g sm" onclick="jrSaveCard('${k}')">Save</button>
         <button class="jr-btn sm" onclick="jrCardToggle('${k}')" title="Show everything: dates, ${P ? 'plan levels' : 'type, strike, expiration'}, add-ons, rules, notes">▸ Expand</button>
         <button class="jr-btn del sm" onclick="jrDeleteCard('${k}')" title="Delete this trade">✕</button></div>
         ${jrBrokerHtml(k)}</div>
     </div>
-    ${e.scalp ? `<div id="jr-rounds-${k}" style="margin-top:6px;">${jrRoundsHtml(k)}</div>` : filledAdds ? `<div id="jr-adds-${k}" data-shape="${jrEsc(jrAddsShape(e))}" style="margin-top:6px;">${jrCardAddsHtml(k, true)}</div>` : ''}</div>`;
+    ${P && e.scalp ? `<div id="jr-total-${k}" style="font-size:15px;color:var(--cyan);margin:6px 0 2px;">${jrTotalInner(e)}</div>` : ''}${e.scalp ? `<div id="jr-rounds-${k}" style="margin-top:6px;">${jrRoundsHtml(k)}</div>` : filledAdds ? `<div id="jr-adds-${k}" data-shape="${jrEsc(jrAddsShape(e))}" style="margin-top:6px;">${jrCardAddsHtml(k, true)}</div>` : ''}</div>`;
 }
 function jrCardAddsHtml(k, noBlank) {
   const e = JR.edit[k]; if (!e || jrNum(e.entry) == null || !jrNum(e.qty)) return '';
@@ -21055,10 +21124,11 @@ function jrRefreshCard(k) {
   if (e.scalp) {
     let tot = 0, nOk = 0;
     (e.rounds || []).forEach((r, i) => {
-      const p = jrRoundPnl(r), el = document.getElementById(`jr-rp-${k}-${i}`);
+      const p = jrRoundPnl(r, e.kind), el = document.getElementById(`jr-rp-${k}-${i}`);
       if (p != null) { tot += p; nOk++; }
       if (el) { el.textContent = p == null ? (jrNum(r.entry) != null ? 'open' : '') : jrMoney(p); el.className = p > 0 ? 'jr-pos' : p < 0 ? 'jr-neg' : ''; }
       ['entry_time', 'exit_time'].forEach(tf => { const t = document.getElementById(`jr-rtm-${k}-${i}-${tf}`); if (t && t !== document.activeElement) t.value = r[tf] || ''; });
+      const sIn = document.getElementById(`jr-rs-${k}-${i}`); if (sIn && sIn !== document.activeElement) sIn.value = jrPx2(r.stop);   // the stop follows the entry until it is typed by hand
     });
     const txt = nOk ? `${nOk} closed · <b class="${tot > 0 ? 'jr-pos' : tot < 0 ? 'jr-neg' : ''}">${jrMoney(Math.round(tot * 100) / 100)}</b>` : '—';
     const t1 = document.getElementById('jr-rtot-' + k); if (t1) t1.innerHTML = nOk ? `Total ${txt}` : '';
@@ -21140,8 +21210,8 @@ function jrMissing(e, v, quick) {
   if (e.scalp) {
     const rs = e.rounds || [], used = rs.filter(r => n(r.qty) || n(r.entry) != null || n(r.exit) != null);
     (used.length ? used : rs.slice(0, 1)).forEach(r => { const i = rs.indexOf(r);
-      if (!n(r.qty)) m.push({ round: i, f: 'qty', l: `Round ${i + 1} · contracts`, t: 'number', ph: '0' });
-      if (n(r.entry) == null) m.push({ round: i, f: 'entry', l: `Round ${i + 1} · premium in`, t: 'number', ph: '0.00' });
+      if (!n(r.qty)) m.push({ round: i, f: 'qty', l: `Round ${i + 1} · ${P ? 'shares' : 'contracts'}`, t: 'number', ph: '0' });
+      if (n(r.entry) == null) m.push({ round: i, f: 'entry', l: `Round ${i + 1} · ${P ? 'entry price' : 'premium in'}`, t: 'number', ph: '0.00' });
       if (jrPastDay(e) && !r.hadEntry && !r.entry_time) m.push({ round: i, f: 'entry_time', l: `Round ${i + 1} · entry time`, t: 'time' });
       if (jrPastDay(e) && !r.hadExit && n(r.exit) != null && !r.exit_time) m.push({ round: i, f: 'exit_time', l: `Round ${i + 1} · exit time`, t: 'time' }); });
   } else {
@@ -21191,7 +21261,7 @@ function jrMissSave(k) {
 }
 async function jrSaveCard(k) {
   const e = JR.edit[k]; if (!e) return;
-  const v = jrCardVals(e);
+  const v = jrCardVals(e.scalp && e.kind === 'penny' ? jrScalpCur(e) : e);   // STEP 299: stock rounds are checked on the round being worked on
   { const miss = jrMissing(e, v, !e._open && !e._ovr && !jrAnswered(e.rules)); if (miss.length) { jrMissPop(k, miss); return false; } }
   const sym = String(e.symbol || '').trim().toUpperCase();
   if (!sym) { showToast('Journal', 'Ticker is required', 'error'); return false; }
@@ -26221,7 +26291,7 @@ const SPA_GUIDE = [
     <p>Your trading routine, in the order you use it:</p>
     <ol><li><b>Watchlist</b> — the day's short list: up to <b>20 large caps</b> and <b>20 penny stocks</b>, picked from your main Watchlist (or typed), or added from the 🔎 Scan window. It starts empty every day; <b>Copy previous day</b> carries yesterday's over. Columns show the last close, change, volume and the 4 days before.</li>
       <li><b>Plan</b> — <b>→ Plan</b> on a watch-list row creates a penny or options plan: entry price, stop %, size from your daily budget (budget left is shown), the trading rules (fold them with ▸) and notes. Planning more than one lot? Fill in the <b>Add-on</b> line under the plan (price + shares / contracts). Once you tap <b>Taken → Today</b> the trade has its own card: <b>Open trade</b> on the plan opens the same card as on Today (buys, Sell part, Close trade, rules, notes, delete). The same ticker can be planned again and again — <b>Trade it again</b> on a closed plan starts a fresh one. Deleted a trade or plan by mistake? Tap <b>Undo</b> in the message, or <b>Recently deleted</b> at the top of the Journal (30 days).</li>
-      <li><b>Today</b> — your trades for the day, market open/close (SPY, VIX) and your daily risk limits. Each trade is one line — ticker, session, shares, entry, exit; <b>▸ Expand</b> shows dates, plan levels, add-ons, rules and notes (a trade saved before any rule is ticked shows NOT REVIEWED). Below the trade cards sits the <b>Charts / Library</b> card.</li>
+      <li><b>Today</b> — your trades for the day, market open/close (SPY, VIX) and your daily risk limits. Each trade is one line — ticker, session, shares, entry, exit; <b>▸ Expand</b> shows dates, plan levels, add-ons, rules and notes (a trade saved before any rule is ticked shows NOT REVIEWED). Below the trade cards sits the <b>Charts / Library</b> card.<br>Stopped out and went back in? <b>+ Round</b> adds another entry / exit on the same card. Each round has its own shares, entry, exit, times and stop; the card shows the total.</li>
       <li><b>Open positions</b> — open trades by age: <b>Open positions</b> (under 7 days, plus every option), <b>Swing trades 1 week+</b> and <b>Swing trades 1 month+</b>, and the closed-sales log.</li>
       <li><b>Calendar</b> — every day's result at a glance; click a day to open it.</li>
       <li><b>Audit</b> — weekly and monthly reviews: what worked, what to change.</li>
