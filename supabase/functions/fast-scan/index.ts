@@ -33,6 +33,7 @@
 //      mode "probe" { symbol }: read-only check of every volume source from this server (status, time, number).
 //  v30 (STEP 287): every volume reading carries the price and % vs the previous close; the pullback & hold watch and the volume-surge alert
 //      run here every minute (rules and numbers: database pb_eval() and pb_settings).
+//  v32 (STEP 306): a large cap's 🚀 / 🔻 also writes a voice row (alarm_events kind 'large_spike'); large cap = sp_size_tier 'large' / 'both', the Scan window's rule.
 //  v31 (STEP 302): FIRST SIGHTING. A stock whose first price of this session (or first in 10 minutes) is already +/-15% from its reference gets one
 //      "just showed up" alert at once (🚀 / 🔻), with the computer voice (alarm_events, owner only). The 1-minute rules below need a previous minute and cannot fire on a first price.
 //  mode "diag": checks the bot (webhook / another program already reading its messages) without reading any message.
@@ -704,6 +705,28 @@ Deno.serve(guard(async (req: Request) => {
         }));
       }
     } catch (e) { console.error('[first sighting voice]', String(e).slice(0, 120)); }
+    // STEP 306: a LARGE CAP's fast move (🚀 / 🔻, 1-minute or 5-minute rule) is spoken too. "Large cap" = the Scan window's Large caps tab: the database size rule
+    // sp_size_tier(symbol) is 'large' or 'both'. One row per alert, so the Telegram no-repeat rule (15 minutes / 5%) applies to the voice as well. Owner only.
+    // The row carries kind 'large_spike' (migration 20261254); before that migration the insert fails, is logged, and nothing else is affected.
+    try {
+      const spikes = alerts.map((a, k) => ({ a, m: msgs[k] })).filter(({ a }) => ['1m', '5m', 'dn1m', 'dn5m'].includes(a.kind));
+      if (spikes.length) {
+        const { data: owner } = await supa.rpc('sp_owner');
+        if (owner) {
+          const large: Record<string, boolean> = {};
+          await Promise.all([...new Set(spikes.map(({ a }) => a.symbol as string))].map(async sym => {
+            const { data: tier } = await supa.rpc('sp_size_tier', { p_symbol: sym });
+            large[sym] = tier === 'large' || tier === 'both';
+          }));
+          const rows = spikes.filter(({ a }) => large[a.symbol]).map(({ a, m }) => {
+            const up = a.kind === '1m' || a.kind === '5m', per = a.kind.endsWith('1m') ? 'one minute' : 'five minutes';
+            return { user_id: owner, symbol: a.symbol, text: m.split('\n')[0], px: a.px, to_computer: true, kind: 'large_spike',
+              say: `${a.symbol} ${up ? 'spiking up' : 'dropping'} ${Math.abs(Math.round(a.move_pct))} percent in ${per}, ${+(a.px < 1 ? a.px.toFixed(4) : a.px.toFixed(2))} dollars.` };
+          });
+          if (rows.length) { const { error } = await supa.from('alarm_events').insert(rows); if (error) console.error('[large spike voice]', String(error.message).slice(0, 120)); }
+        }
+      }
+    } catch (e) { console.error('[large spike voice]', String(e).slice(0, 120)); }
     if (msgs.length) {
       // today's runners (a RUNNER alert today) carry the runner label on their 🚀 / 📈 messages too — e.g. the 4 PM spike
       const asyms = [...new Set(alerts.map(a => a.symbol))];

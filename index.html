@@ -10532,7 +10532,10 @@ async function acPoll() {
   AC.busy = true;
   try {
     const supa = await getSupabaseAsync(); if (!supa) return;
-    const { data, error } = await supa.from('alarm_events').select('id,symbol,text,px,horn,fired_at,say').eq('to_computer', true).is('seen_at', null).order('id').limit(20);
+    // STEP 306: voice = false rows show the banner only (no sound, no voice). Before the database has that column, the old list of columns is asked for.
+    const ask = cols => supa.from('alarm_events').select(cols).eq('to_computer', true).is('seen_at', null).order('id').limit(20);
+    let { data, error } = AC.noVoiceCol ? await ask('id,symbol,text,px,horn,fired_at,say') : await ask('id,symbol,text,px,horn,fired_at,say,voice');
+    if (error && !AC.noVoiceCol && /voice|column/i.test(String(error.message || ''))) { AC.noVoiceCol = true; ({ data, error } = await ask('id,symbol,text,px,horn,fired_at,say')); }
     if (error || !data || !data.length) return;
     for (const ev of data) { if (AC.shown.has(ev.id)) continue; AC.shown.add(ev.id); acShow(ev); }
     await supa.from('alarm_events').update({ seen_at: new Date().toISOString() }).in('id', data.map(e => e.id));
@@ -10550,7 +10553,8 @@ function acShow(ev) {
   const hint = document.createElement('small'); hint.textContent = 'click to close'; b.appendChild(hint);
   b.addEventListener('click', () => b.remove());
   box.appendChild(b);
-  try { if ('Notification' in window && Notification.permission === 'granted') new Notification(text.split('\n')[0], { body: text.split('\n').slice(1).join('\n') || undefined, tag: 'ac-' + ev.id, requireInteraction: !!ev.horn }); } catch (_) { /* notifications not available here */ }
+  try { if ('Notification' in window && Notification.permission === 'granted') new Notification(text.split('\n')[0], { body: text.split('\n').slice(1).join('\n') || undefined, tag: 'ac-' + ev.id, requireInteraction: !!ev.horn, silent: ev.voice === false }); } catch (_) { /* notifications not available here */ }
+  if (ev.voice === false) return;   // STEP 306: not important enough to be heard: banner and notification only
   AC.q = AC.q.then(() => acAnnounce(ev)).catch(() => {});   // one alarm after another: sound, then voice
 }
 function acTone(ctx, type, freq, at, dur, vol) {
@@ -26249,6 +26253,7 @@ const SPA_GUIDE = [
     <p><b>🔔</b> on a row opens <b>ALARMS</b> for that ticker: the list of its alarms on top, <b>NEW ALARM</b> below. Pick a <b>Type</b>, fill in the box, choose where it goes and press <b>Save</b>. <b>🔊 Test</b> plays the sound and reads the text without saving.</p>
     <p>Alarm types: {{ac_types}}.</p>
     <p><b>Telegram</b> sends the alarm to your Telegram (checked on the server every 5 minutes, so it works with the app closed). <b>Computer</b> shows a pop-up, plays a sound and reads it out loud on this computer; <b>Say</b> is the text read out (left empty, the alarm is read out for you).</p>
+    <p>The computer voice speaks only for news (MAG 7+ and your lists: good and bad; other movers: good), large-cap spikes, first-sighting spikes and your own alarms; other alerts show as a silent banner and on Telegram.</p>
     <p><b>Repeat:</b> at most once every 15 minutes. Without it the alarm fires once and switches itself off — it then shows <b>↻ Re-arm</b>, which switches it on again. Turning Repeat on for an alarm that already fired arms it again as a repeating one. The <b>Alarms list</b> under the Watchlist toolbar shows every armed alarm; ✕ removes one.</p>
     <p><b>ref chip:</b> a stock up 10% or more today (from 4:00 AM) with earlier runs to compare gets a small <b>ref</b> chip next to its ticker; click it to open the pop-up with the references.</p>
     <h4>Colours and chips</h4>

@@ -67,6 +67,7 @@ async function run(bt, bname, ctxOpts, label) {
     const mm = p.match(/\/rest\/v1\/(\w+)$/);
     if (!mm) return route.fulfill({ json: [] });
     let body = null; try { body = JSON.parse(route.request().postData() || 'null'); } catch (_) { /* no body */ }
+    if (m === 'GET' && mm[1] === 'alarm_events' && db.noVoiceColumn && (u.searchParams.get('select') || '').includes('voice')) { db.log.push({ method: 'GET', table: 'alarm_events', query: u.searchParams.toString(), body: null }); return route.fulfill({ status: 400, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: '42703', message: 'column alarm_events.voice does not exist' }) }); }   // the database before migration 20261254
     const out = db.handle(m, mm[1], u.searchParams, body);
     return route.fulfill({ status: m === 'GET' ? 200 : 204, headers: { 'content-type': 'application/json' }, body: m === 'GET' ? JSON.stringify(out) : '' });
   });
@@ -295,6 +296,33 @@ async function run(bt, bname, ctxOpts, label) {
   sp = await speech();
   ok(sp.calls.length === 2 && sp.calls[0].vname === undefined && sp.calls[1].vname === 'Evan (Enhanced)', `${tag}: no voices yet: still spoken; when they load, the Enhanced one is chosen (${sp.calls.map(c => c.vname).join(', ')})`);
   await page.evaluate(() => { speechSynthesis.getVoices = () => [{ lang: 'fr-FR', name: 'F' }, { lang: 'en-GB', name: 'GB' }, { lang: 'en-US', name: 'US' }]; AC.voice = null; AC.voiceWatch = false; });
+
+  // ── STEP 306: voice = false shows the banner only: no sound, no voice, a silent notification ──
+  await page.evaluate(() => { __audio.osc.length = 0; __speech.calls.length = 0; __notes.shown.length = 0; });
+  const banners0 = await page.locator('.ac-banner').count();
+  db.events.push({ id: 9201, symbol: 'HTCR', to_computer: true, seen_at: null, horn: false, voice: false, text: 'Watch HTCR — volume and price now.', say: 'Watch HTCR — volume and price now.', px: 1.5, fired_at: NOW });
+  await page.evaluate(async () => { await acPoll(); }); await page.waitForTimeout(400);
+  ok(await page.locator('.ac-banner').count() === banners0 + 1 && (await page.locator('.ac-banner').last().innerText()).startsWith('Watch HTCR — volume and price now.'), `${tag}: a silent alert still shows its banner`);
+  ok((await audio()).osc.length === 0 && (await speech()).calls.length === 0, `${tag}: voice = false: no ding and no voice`);
+  ok(await page.evaluate(() => __notes.shown.length === 1 && __notes.shown[0].o.silent === true), `${tag}: its browser notification is silent`);
+  ok(db.events.find(e => e.id === 9201).seen_at != null, `${tag}: it is marked seen`);
+  db.events.push({ id: 9202, symbol: 'HTCR', to_computer: true, seen_at: null, horn: false, voice: true, text: 'HTCR good news: Test Corp Wins Contract.', say: 'HTCR good news: Test Corp Wins Contract.', px: 1.5, fired_at: NOW });
+  db.events.push({ id: 9203, symbol: 'TSLA', to_computer: true, seen_at: null, horn: false, voice: false, text: 'TSLA on watch', say: 'TSLA on watch', px: 9, fired_at: NOW });
+  await page.evaluate(async () => { await acPoll(); }); await page.waitForTimeout(600);
+  sp = await speech();
+  ok(sp.calls.length === 1 && sp.calls[0].text === 'H, T, C, R good news: Test Corp Wins Contract.' && (await audio()).osc.length === 2, `${tag}: two alerts at once: only the voice = true one is heard (one ding, one sentence: ${sp.calls.map(c => c.text).join(' | ')})`);
+  ok(await page.locator('.ac-banner').count() === banners0 + 3, `${tag}: all three banners are on screen`);
+  // the database does not have the column yet: the page asks again without it, remembers that, and speaks as before
+  await page.evaluate(() => { __audio.osc.length = 0; __speech.calls.length = 0; });
+  db.noVoiceColumn = true; const g0b = db.log.length;
+  db.events.push({ id: 9204, symbol: 'ABC', to_computer: true, seen_at: null, horn: false, text: 'ABC crossed', say: 'ABC crossed above 5 dollars', px: 5, fired_at: NOW });
+  await page.evaluate(async () => { await acPoll(); }); await page.waitForTimeout(500);
+  const asked = db.log.slice(g0b).filter(l => l.method === 'GET' && l.table === 'alarm_events').map(l => /voice/.test(decodeURIComponent(l.query)));
+  ok(asked.join() === 'true,false' && (await speech()).calls.length === 1 && await page.evaluate(() => AC.noVoiceCol === true), `${tag}: before the migration: asked with voice, then without, spoken as before (${asked.join()})`);
+  db.events.push({ id: 9205, symbol: 'ABC', to_computer: true, seen_at: null, horn: false, text: 'ABC again', say: 'ABC again', px: 5, fired_at: NOW }); const g1b = db.log.length;
+  await page.evaluate(async () => { await acPoll(); }); await page.waitForTimeout(300);
+  ok(db.log.slice(g1b).filter(l => l.method === 'GET' && l.table === 'alarm_events').every(l => !/voice/.test(decodeURIComponent(l.query))), `${tag}: and it does not ask for the missing column again`);
+  db.noVoiceColumn = false; await page.evaluate(() => { AC.noVoiceCol = false; document.querySelectorAll('.ac-banner').forEach(b => b.remove()); });
 
   // ── a browser without speechSynthesis: no voice, no error, banner and sound still work ──
   await page.evaluate(() => { Object.defineProperty(window, 'speechSynthesis', { value: undefined, configurable: true }); __audio.osc.length = 0; __speech.calls.length = 0; });
