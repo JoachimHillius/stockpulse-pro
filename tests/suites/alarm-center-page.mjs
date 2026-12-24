@@ -335,6 +335,35 @@ async function run(bt, bname, ctxOpts, label) {
   ok(errs.length === errsBefore, `${tag}: the Test button without speechSynthesis does not break either`);
   await page.evaluate(() => acClose());
 
+  // ── STEP 310: "Clear all (N)" on top of the banner stack: screen only, nothing is written anywhere ──
+  await page.evaluate(() => document.querySelectorAll('.ac-banner, .ac-clear').forEach(x => x.remove()));
+  const show = n => page.evaluate(k => { for (let i = 0; i < k; i++) acShow({ id: 9000 + Math.floor(Math.random() * 1e6), symbol: 'TST', text: 'Test banner ' + i, voice: false }); }, n);
+  const clr = page.locator('.ac-clear');
+  await show(1);
+  ok(await page.locator('.ac-banner').count() === 1 && await clr.count() === 0, `${tag}: one banner: no Clear all button`);
+  await show(2);
+  ok(await page.locator('.ac-banner').count() === 3 && await clr.count() === 1 && (await clr.innerText()) === '✕ Clear all (3)', `${tag}: three banners: "✕ Clear all (3)"`);
+  ok(await page.evaluate(() => document.querySelector('#ac-banners').firstElementChild.classList.contains('ac-clear')), `${tag}: the button is at the TOP of the stack`);
+  const geo = await page.evaluate(() => { const b = document.querySelector('.ac-clear').getBoundingClientRect(), a = document.querySelector('.ac-banner').getBoundingClientRect(),
+    cx = b.left + b.width / 2, cy = b.top + b.height / 2; return { sameWidth: Math.abs(b.width - a.width) < 2, hit: document.elementFromPoint(cx, cy) === document.querySelector('.ac-clear'), compact: b.height < a.height }; });
+  ok(geo.sameWidth && geo.compact, `${tag}: the button has the width of the banners and is smaller`);
+  ok(geo.hit, `${tag}: the button can be clicked (pointer-events)`);
+  await page.locator('.ac-banner').first().click();
+  ok(await page.locator('.ac-banner').count() === 2 && (await clr.innerText()) === '✕ Clear all (2)', `${tag}: closing one banner: "✕ Clear all (2)"`);
+  await page.locator('.ac-banner').first().click();
+  ok(await page.locator('.ac-banner').count() === 1 && await clr.count() === 0, `${tag}: one banner left: the button goes away`);
+  await show(3);
+  ok((await clr.innerText()) === '✕ Clear all (4)', `${tag}: banners added later: the number follows ("(4)")`);
+  const logBefore = db.log.length, reqs = []; const onReq = r => reqs.push(r.method() + ' ' + r.url()); page.on('request', onReq);
+  const spoken0 = (await speech()).calls.length, osc0 = (await audio()).osc.length;
+  await clr.click(); await page.waitForTimeout(300); page.off('request', onReq);
+  ok(await page.locator('.ac-banner').count() === 0 && await clr.count() === 0, `${tag}: Clear all removes every banner and the button`);
+  ok(db.log.length === logBefore && reqs.filter(u => !/localhost/.test(u)).length === 0, `${tag}: Clear all makes no database or network call`);
+  ok((await speech()).calls.length === spoken0 && (await audio()).osc.length === osc0, `${tag}: Clear all does not touch the sound or the voice`);
+  await show(1);
+  ok(await page.locator('.ac-banner').count() === 1 && await clr.count() === 0 && (await page.locator('.ac-banner').innerText()).startsWith('Test banner 0'), `${tag}: a banner after Clear all shows alone, no button`);
+  await page.locator('.ac-banner').click();
+
   // ── the 15-second timer ──
   await page.evaluate(() => { clearInterval(AC.timer); AC.timer = 0; });
   await page.evaluate(() => acStart());

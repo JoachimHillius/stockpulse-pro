@@ -300,6 +300,8 @@ body .ac-strip .ac-all{display:grid;grid-template-columns:repeat(auto-fill,minma
 #ac-banners{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:100000;display:flex;flex-direction:column;gap:6px;width:min(94vw,560px);pointer-events:none;}
 .ac-banner{pointer-events:auto;cursor:pointer;background:#1d4ed8;color:#fff;border:2px solid #1e3a8a;border-radius:8px;padding:10px 14px;font-size:13px;font-weight:700;white-space:pre-line;box-shadow:0 6px 24px rgba(0,0,0,.5);}
 .ac-banner.horn{background:#dc2626;border-color:#7f1d1d;font-size:15px;}
+.ac-clear{pointer-events:auto;cursor:pointer;align-self:stretch;background:#1e3a8a;color:#fff;border:2px solid #172554;border-radius:8px;padding:4px 14px;font:700 12px/1.2 inherit;font-family:inherit;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.35);}
+.ac-clear:hover{background:#172554;}
 .ac-banner small{display:block;font-weight:400;opacity:.8;margin-top:4px;font-size:10px;}
 #ac-chip{position:fixed;right:12px;bottom:12px;z-index:100000;background:#b45309;color:#fff;border:2px solid #78350f;border-radius:16px;padding:7px 14px;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.5);}
 #wl-print #wl-alarm-strip,#wl-print .wl-symbtns{display:none;}
@@ -10543,6 +10545,19 @@ async function acPoll() {
   } catch (e) { console.warn('[alarms] events not read:', e.message || e); } finally { AC.busy = false; }
 }
 const acPlain = html => String(html ?? '').replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+// STEP 310: with 2 or more banners on screen, one "Clear all (N)" button sits on top of the stack. It only clears the screen: nothing is written anywhere
+// (not seen_at, not the voice queue), and a banner that arrives later shows as usual.
+function acClearSync(box) {
+  const n = box.querySelectorAll('.ac-banner').length;
+  let btn = box.querySelector('.ac-clear');
+  if (n < 2) { if (btn) btn.remove(); return; }
+  if (!btn) {
+    btn = document.createElement('button'); btn.type = 'button'; btn.className = 'ac-clear';
+    btn.addEventListener('click', () => { box.querySelectorAll('.ac-banner').forEach(x => x.remove()); acClearSync(box); });
+  }
+  btn.textContent = '✕ Clear all (' + n + ')';
+  if (box.firstChild !== btn) box.insertBefore(btn, box.firstChild);
+}
 function acShow(ev) {
   const text = acPlain(ev.text);
   let box = document.getElementById('ac-banners');
@@ -10551,8 +10566,9 @@ function acShow(ev) {
   b.className = 'ac-banner' + (ev.horn ? ' horn' : ''); b.setAttribute('role', 'alert'); b.dataset.acEvent = ev.id;
   b.textContent = text;
   const hint = document.createElement('small'); hint.textContent = 'click to close'; b.appendChild(hint);
-  b.addEventListener('click', () => b.remove());
+  b.addEventListener('click', () => { b.remove(); acClearSync(box); });
   box.appendChild(b);
+  acClearSync(box);
   try { if ('Notification' in window && Notification.permission === 'granted') new Notification(text.split('\n')[0], { body: text.split('\n').slice(1).join('\n') || undefined, tag: 'ac-' + ev.id, requireInteraction: !!ev.horn, silent: ev.voice === false }); } catch (_) { /* notifications not available here */ }
   if (ev.voice === false) return;   // STEP 306: not important enough to be heard: banner and notification only
   AC.q = AC.q.then(() => acAnnounce(ev)).catch(() => {});   // one alarm after another: sound, then voice
