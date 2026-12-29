@@ -55,7 +55,7 @@ async function run(bt, bname, ctxOpts, lab) {
   ok(/headline/.test('headline') && /ordered by today.s change, highest first/i.test(await page.evaluate(() => document.getElementById('jr-eod').innerText)), `${tag}: the header says the list is ordered by today's change, highest first`);
   const yes = await yesCol();
   const heads = await page.evaluate(() => [...document.querySelectorAll('#jr-eod-tbl th')].map(t => t.textContent.trim()));   // STEP 317: the old High call flow column is gone from this tab
-  ok(heads.includes('Open / Close score') && !heads.includes('High call flow') && !yes.length && got.indexOf('AMD') > got.indexOf('META'), `${tag}: MAG 7+ has the Open / Close score column, no call-flow YES (${yes}), AMD (−4.2%) is not on top`);
+  ok(heads.includes('Today / Open / Close') && !heads.includes('High call flow') && !yes.length && got.indexOf('AMD') > got.indexOf('META'), `${tag}: MAG 7+ has the Today / Open / Close column, no call-flow YES (${yes}), AMD (−4.2%) is not on top`);
   const changes = await page.evaluate(() => [...document.querySelectorAll('#jr-eod-tbl tr')].slice(1).map(r => r.children[4]?.innerText.trim()));
   ok(changes.slice(0, 7).join() === '+3.5%,+1.2%,+1.2%,+0.4%,0%,-0.3%,-4.2%' && changes.slice(7).every(c => c === '—'), `${tag}: the Change column reads +3.5, +1.2, +1.2, +0.4, 0, −0.3, −4.2, then — (${changes.slice(0, 8).join(' ')})`);
   // Rescan keeps the rule even if the server order changes
