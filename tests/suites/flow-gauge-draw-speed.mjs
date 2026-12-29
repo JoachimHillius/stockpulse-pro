@@ -147,25 +147,24 @@ for (const [type, name] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (co
   await page.evaluate(() => jrEodScan('small', 'live'));
   await page.waitForFunction(() => document.querySelector('#jr-eod .cf-flash'), null, { timeout: 15000 });
   let v = await view();
-  ok(v.tabs.join('|') === 'Small stocks|Large caps · 2 YES|MAG 7+ · 2 YES|ETFs' && v.flashing.length === 2 && v.at < 0, `${tag} tabs with YES flash with the count; Small stocks has no column (${v.tabs.join(' / ')})`);
+  ok(v.tabs.join('|') === 'Small stocks|Large caps · 2 YES|MAG 7+|ETFs' && v.flashing.length === 1 && v.at < 0, `${tag} only Large caps flashes with the count (STEP 317: MAG 7+ has no call-flow YES any more); Small stocks has no column (${v.tabs.join(' / ')})`);
   await page.evaluate(() => jrEodScan('mag', 'live'));
-  await page.waitForSelector('#jr-eod .cf-yes');
+  await page.waitForFunction(() => [...document.querySelectorAll('#jr-eod-tbl th')].some((t) => t.textContent === 'Open / Close score'));
   v = await view();
-  ok(v.syms.slice(0, 2).sort().join() === 'META,MU' && v.flags.slice(0, 2).join() === 'YES,YES' && v.flags.slice(2).every((f) => f === ''), `${tag} MAG 7+: YES rows on top, every other cell empty (${v.syms.slice(0, 4).join()})`);
-  ok(v.heads[v.at - 1] === 'Best time' && v.lined, `${tag} the column sits next to Best time and the columns line up`);
-  ok(v.look[0] === v.look[1] && v.look[2] !== 'rgb(255, 255, 255)', `${tag} YES is green, same size as $ traded (${v.look.join(' ')})`);
-  ok(/calls \(expiry within 7 days\), 2:30–4 PM on 12\/8: \$2\.2M vs puts/.test(v.title) && /Calls ÷ puts: (5\.5×|no puts at all)/.test(v.title) && /\+2% above the open on 38% of 8 earlier MAG 7\+ YES days/.test(v.title), `${tag} tooltip: call $, put $, ratio, past hit rate`);
-  ok(v.flashing.join() === 'Large caps · 2 YES' && v.tabs.includes('MAG 7+ · 2 YES'), `${tag} the opened tab stops flashing and keeps its count`);
+  ok(v.at < 0 && !v.heads.includes('High call flow') && !(await page.evaluate(() => !!document.querySelector('#jr-eod .cf-yes'))) && v.heads[v.heads.indexOf('Open / Close score') - 1] === 'Best time', `${tag} MAG 7+: the Open / Close score column replaced High call flow, next to Best time`);
+  ok(v.flashing.join() === 'Large caps · 2 YES', `${tag} Large caps keeps flashing while MAG 7+ is open`);
   await page.evaluate(() => jrEodScan('large', 'live'));
   await page.waitForFunction(() => /NOTSCANNED/.test(document.getElementById('jr-eod-tbl')?.textContent || ''));
   v = await view();
+  ok(v.look[0] === v.look[1] && v.look[2] !== 'rgb(255, 255, 255)', `${tag} YES is green, same size as $ traded (${v.look.join(' ')})`);
+  ok(/calls \(expiry within 7 days\), 2:30–4 PM on 12\/8: \$2\.2M vs puts/.test(v.title) && /Calls ÷ puts: (5\.5×|no puts at all)/.test(v.title) && /\+2% above the open on \d+% of \d+ earlier large-cap YES days|no earlier YES days yet/.test(v.title), `${tag} Large caps tooltip: call $, put $, ratio, past hit rate`);
   ok(v.syms.join() === 'COIN,NOTSCANNED,AAA,BBB' && v.flags.join() === 'YES,YES,,' && v.lined && !v.flashing.length, `${tag} Large caps: YES on top, a YES stock the scan missed is added (${v.syms.join()})`);
   await page.evaluate(() => jrEodScan('small', 'live'));
   ok((await view()).flashing.length === 0, `${tag} opened tabs stay quiet`);
-  await page.evaluate(() => jrEodScan('mag', 'live'));
+  await page.evaluate(() => jrEodScan('large', 'live'));
   await page.evaluate(() => { const real = Date.now; window.__real = real; Date.now = () => Date.parse('2026-12-10T15:00:30Z'); cfTick(); });
   v = await view();
-  ok(v.tabs.join('|') === 'Small stocks|Large caps|MAG 7+|ETFs' && v.flags.every((f) => f === ''), `${tag} 10:00 AM the next day: flags and counts are cleared`);
+  ok(v.tabs.join('|') === 'Small stocks|Large caps|MAG 7+|ETFs' && v.flags.every((f) => !f), `${tag} 10:00 AM the next day: flags and counts are cleared`);
   await page.evaluate(() => { Date.now = window.__real; jrEodClose(); });
 
   // ---- conviction gauge ----
