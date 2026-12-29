@@ -15,7 +15,8 @@ const full = (symbol, o) => ({ symbol, today_pct: 50, today_n: 30, today_level: 
   close_pct: 72, close_n: 28, close_level: 'stock-coarse', close_words: 'middle of range · day ↑ · group flat', close_avg_peak_usd: 3.1, close_avg_dip_usd: 1.4, close_minute: '15:56',
   stats_at: '2026-12-09T01:30:00Z', sector: 'Technology', sector_pct: 0.8,
   yday_date: '2026-12-08', yday_chg_usd: -4.5, yday_chg_pct: -1.2, yday_open_peak_usd: 2.1, yday_open_peak_time: '9:47', yday_open_close_usd: 0.9, yday_close_peak_usd: 7.9, yday_close_peak_time: '15:56', yday_close_close_usd: 2.27, ...o });
-const SCORES = [full('NVDA'), full('TSLA', { today_pct: 35, today_n: 28, open_pct: 35, open_n: 28, close_pct: 70, close_n: 30 }), full('META', { today_pct: 50, open_pct: 50, close_pct: null, close_n: null, close_level: null, close_words: null, close_avg_peak_usd: null }),
+const OM = { omen_note: 'ok', omen_date: '2026-12-08', omen_calls_usd: 3200000, omen_puts_usd: 850000, omen_label: 'calls' };
+const SCORES = [full('NVDA', OM), full('TSLA', { omen_note: 'stale', omen_date: '2026-12-02', today_pct: 35, today_n: 28, open_pct: 35, open_n: 28, close_pct: 70, close_n: 30 }), full('META', { omen_note: 'none', today_pct: 50, open_pct: 50, close_pct: null, close_n: null, close_level: null, close_words: null, close_avg_peak_usd: null }),
   full('MSFT', { today_pct: 80, today_n: 9, open_pct: 80, open_n: 9 }), full('AAPL', { today_pct: 60, today_n: 15, open_pct: 40, open_n: 15, close_pct: 25, close_n: 20 }),
   full('GOOGL', { today_pct: null, today_n: null, today_level: null, today_words: null, open_pct: null, open_n: null, open_level: null, open_slot: null, open_words: null, open_avg_peak_usd: null, close_pct: null, close_n: null, close_level: null, close_words: null, close_avg_peak_usd: null })];   // AMD: no row at all
 
@@ -104,6 +105,12 @@ async function run(bt, bname, ctxOpts, lab) {
   console.log(`CONTRAST ${tag}: cell ${minCell.toFixed(2)}:1, hover ${minHov.toFixed(2)}:1, window ${minPop.toFixed(2)}:1`);
   await page.locator('#os-pop .os-x').click();
   ok(await page.evaluate(() => !document.getElementById('os-pop')), `${tag}: ✕ closes the window`);
+  ok(/Omen flow\s*\(upload 12\/8\): calls \$3\.2M · puts \$850K → calls-heavy/.test(pop.text), `${tag}: Omen line in the TODAY block (upload date, calls, puts, label)`);
+  ok(/^TODAY 50% OPEN spike 64%/.test(nv.text) && !/Omen/i.test(nv.text), `${tag}: the cell itself has no Omen text`);
+  const popOf = async sym => { await page.evaluate(x => document.querySelector(`#jr-eod-tbl td[data-os="${x}"] .os-i`).click(), sym); const t = await page.evaluate(() => document.getElementById('os-pop').innerText); await page.keyboard.press('Escape'); return t; };
+  ok(/older than 3 trading days — not used/.test(await popOf('TSLA')), `${tag}: a stale upload is said to be ignored`);
+  ok(/Omen flow\s*no Omen upload/.test(await popOf('META')), `${tag}: no upload says so`);
+  ok(!/Omen/.test(await popOf('MSFT')), `${tag}: no Omen line when the server sends none (non-admin)`);
   await page.evaluate(() => document.querySelector('#jr-eod-tbl td[data-os="AMD"] .os-i').click());
   ok(await page.evaluate(() => /No score yet/.test(document.getElementById('os-pop')?.innerText || '') && /No full session found/.test(document.getElementById('os-pop')?.innerText || '')), `${tag}: a stock without scores opens a window that says so`);
   await page.keyboard.press('Escape');
