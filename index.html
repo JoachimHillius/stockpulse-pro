@@ -23155,7 +23155,14 @@ function osOpen(sym) {
     ? `<div class="os-block" data-win="${win}" style="margin-top:10px;"><b>${title}</b><div>No score yet — not enough matching past days${note ? ' (' + jrEsc(note) + ')' : ''}.</div></div>`
     : `<div class="os-block" data-win="${win}" style="margin-top:10px;"><div style="margin-bottom:3px;"><b>${title}</b> ${osBadge(pct, n)}${note ? ` <span>${jrEsc(note)}</span>` : ''}</div><table style="border-collapse:collapse;font-size:13px;">
       ${row('Score', `${Math.round(Number(pct))}%${osTone(pct, n) === 'none' ? ' — no edge' : ''}`)}${row('Days', String(n))}${row('Level used', osLevel(level))}${row('Situation', words || '—')}${rows}${row('Stats built', built)}</table></div>`;
-  const todayRows = row('Average', `up ${osMoney(r.today_avg_up_usd)} / down ${osMoney(r.today_avg_dn_usd)} vs yesterday's close`);
+  // Omen numbers are admin-only: for everybody else omen_note is null and no line is shown.
+  const osMd = d => d ? `${Number(String(d).slice(5, 7))}/${Number(String(d).slice(8, 10))}` : '';
+  const osBig = v => { const x = Number(v); return x >= 1e6 ? '$' + (x / 1e6).toFixed(1) + 'M' : '$' + Math.round(x / 1e3) + 'K'; };
+  const omenWord = { calls: 'calls-heavy', puts: 'puts-heavy', mixed: 'mixed' };
+  const omenRow = r.omen_note === 'ok' ? row('Omen flow', `(upload ${osMd(r.omen_date)}): calls ${osBig(r.omen_calls_usd)} · puts ${osBig(r.omen_puts_usd)} → ${omenWord[r.omen_label] || 'mixed'}`)
+    : r.omen_note === 'stale' ? row('Omen flow', `last upload ${osMd(r.omen_date)} is older than 3 trading days — not used`)
+    : r.omen_note === 'none' ? row('Omen flow', 'no Omen upload') : '';
+  const todayRows = omenRow + row('Average', `up ${osMoney(r.today_avg_up_usd)} / down ${osMoney(r.today_avg_dn_usd)} vs yesterday's close`);
   const openRows = row('Avg peak', `${osMoney(r.open_avg_peak_usd)} above the 9:30 price on spike days`) + row('Avg dip', `${osAbs(r.open_avg_dip_usd)} below it`) + row('Best slot', osSlot(r.open_slot) || '—') + row('Peak minute', r.open_minute ? osSlot(r.open_minute) : '—');
   const closeRows = row('Avg peak', `${osMoney(r.close_avg_peak_usd)} above the 3:45 price on spike days`) + row('Avg dip', `${osAbs(r.close_avg_dip_usd)} below it`) + row('Window', '3:45–4:00') + row('Peak minute', r.close_minute ? osSlot(r.close_minute) : '—');
   const yd = r.yday_date ? `${Number(String(r.yday_date).slice(5, 7))}/${Number(String(r.yday_date).slice(8, 10))}` : '';
