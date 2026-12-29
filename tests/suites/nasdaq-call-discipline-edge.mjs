@@ -91,7 +91,7 @@ setup(); await call({ mode: 'probe', symbol: 'DSCA' });
 ok(calls.length === 0, 'probe without nasdaq:true: no Nasdaq call');
 // 11) the code: sources are a list, nothing else changes who we are
 const src = fs.readFileSync(new URL('../../supabase/functions/fast-scan/index.ts', import.meta.url), 'utf8');
-ok(/VOLUME_SOURCES: VolumeSource\[\] = \[\{ name: 'nasdaq', ext: nasdaqExt \}\]/.test(src), 'one source today (nasdaq), the list is where a second one goes');
+ok(/volumeSources = \(supa: any\): VolumeSource\[\] => \[schwabVolumeSource\(supa\), \{ name: 'nasdaq', ext: nasdaqExt \}\]/.test(src), 'two sources (STEP 326): Schwab first, Nasdaq as the fallback, the list is where another one goes');
 ok(/SRC_PARALLEL = 6, SRC_CALLS_PER_RUN = 60, SRC_RESPACE_MS = 10 \* 60_000, SRC_TEST_EVERY_MS = 30 \* 60_000, SRC_FAILS_TO_DOWN = 3/.test(src), 'the limits: 6 at a time, 60 per run, 10 minutes per stock, test every 30 minutes, 3 failures');
 ok(!/proxy|HTTPS_PROXY|createHttpClient|X-Forwarded/i.test(src.split('\n').filter(l => !l.trim().startsWith('//')).join('\n')), 'no proxy, no forwarded address, no custom client');
 ok((src.match(/api\.nasdaq\.com/g) || []).length === 1, 'one place talks to Nasdaq');

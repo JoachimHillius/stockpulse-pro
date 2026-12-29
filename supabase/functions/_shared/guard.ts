@@ -28,7 +28,7 @@ function same(given: string, expected: string): boolean {
 }
 
 // the database checks the token's signature and the admin flag in one call
-async function isAdmin(token: string): Promise<boolean> {
+export async function isAdmin(token: string): Promise<boolean> {
   try {
     const response = await fetch(Deno.env.get('SUPABASE_URL')! + '/rest/v1/rpc/sp_is_admin', {
       method: 'POST', body: '{}', signal: AbortSignal.timeout(8000),

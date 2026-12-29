@@ -26849,7 +26849,31 @@ function spaAccountCard() {
       <span style="color:#8090a0;">Your personal link:</span> <b style="color:var(--cyan);">${spaEsc(url)}</b>
       <button class="btn btn-sm" onclick="navigator.clipboard.writeText('${spaEsc(url)}');this.textContent='Copied ✓'">Copy</button>
       <span style="color:#8090a0;">· people who signed up through it: <b style="color:var(--text);">${me.referrals || 0}</b></span>
-      <button class="btn btn-cyan btn-sm" style="margin-left:auto;" onclick="spaSaveMe(this)">Save</button></div>`;
+      <button class="btn btn-cyan btn-sm" style="margin-left:auto;" onclick="spaSaveMe(this)">Save</button></div>${me.role === 'admin' ? swLineHtml() : ''}`;
+  if (me.role === 'admin') swLoad();
+}
+// ---- Schwab login (admin only). The server keeps the tokens; the page only learns "connected / not connected" and the time left. ----
+const SW = { st: null, err: '' };
+function swLineHtml() {
+  const st = SW.st, on = !!(st && st.connected);
+  const text = !st ? (SW.err || 'checking…') : on ? `Connected · re-login due in ${spaEsc(st.refresh_left_text || '—')}`
+    : !st.configured ? 'Not connected (the Schwab keys are not set on the server)' : `Not connected${st.last_error ? ' — last problem: ' + spaEsc(st.last_error) : ''}`;
+  return `<div id="sw-line" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px;font-size:13px;color:var(--text);"><b>Schwab</b> <span id="sw-text" data-connected="${on ? 1 : 0}">${text}</span>
+    <button type="button" id="sw-btn" class="btn btn-cyan btn-sm" onclick="swConnect()">${on ? 'Re-login Schwab' : 'Connect Schwab'}</button></div>`;
+}
+async function swLoad() {
+  try { const supa = await getSupabaseAsync(); const { data, error } = await supa.functions.invoke('schwab-auth', { body: { mode: 'status' } });
+    if (error || !data || data.ok !== true) throw new Error(error?.message || 'no answer'); SW.st = data; SW.err = '';
+  } catch (e) { SW.st = null; SW.err = 'status not available'; }
+  const line = document.getElementById('sw-line'); if (line) line.outerHTML = swLineHtml();
+}
+async function swConnect() {
+  const win = window.open('', '_blank');   // opened first, so the browser allows it; sent to Schwab once the server has made the address
+  try {
+    const supa = await getSupabaseAsync(); const { data, error } = await supa.functions.invoke('schwab-auth', { body: { mode: 'start' } });
+    if (error || !data || data.ok !== true || !/^https:\/\//.test(data.url || '')) throw new Error(data?.error || error?.message || 'no answer');
+    if (win) win.location.href = data.url; else location.assign(data.url);
+  } catch (e) { if (win) win.close(); showToast('Schwab', 'Could not start the login: ' + e.message, 'error'); }
 }
 async function spaSaveMe(b) {
   const c = await spaClient();
