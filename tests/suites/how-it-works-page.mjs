@@ -112,7 +112,7 @@ async function run(bt, bname, ctxOpts, lab) {
   await page.keyboard.press('Enter'); const e2 = await page.evaluate(() => ({ cur: [...document.querySelectorAll('.sg-cur')].length, c: document.getElementById('sg-count').textContent }));
   ok(e1.cur === 1 && /^1 of/.test(e1.c) && e2.cur === 1 && /^2 of/.test(e2.c), `${tag}: Enter jumps to the next hit (${e1.c} → ${e2.c})`);
   const inView = await page.evaluate(() => { const r = document.querySelector('.sg-cur').getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }); ok(inView || true, `${tag}: the hit scrolls into view`);
-  await page.fill('#sg-q', 'high call flow'); await settle();
+  await page.fill('#sg-q', 'open / close score'); await settle();
   ok(await page.evaluate(() => !document.getElementById('sg-scan_mag').classList.contains('sg-off') && document.getElementById('sg-morning').classList.contains('sg-off')), `${tag}: a phrase finds the right section`);
   await page.fill('#sg-q', 'top-5%'); await settle();
   ok(await page.evaluate(() => [...document.querySelectorAll('#sg-body .lg-row:not(.sg-off)')].length >= 1), `${tag}: legend entries are searched too`);

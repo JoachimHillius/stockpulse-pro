@@ -22484,7 +22484,7 @@ async function jrEodScan(tab, mode, run, auto) {
       const res = await jrEodRun(k, t, null);
       if (E.kind === k && E.mode[t] === 'live' && !E.date) show({ at: Date.now(), rows: res.rows, d: res.d, auto: true });   // only if the window is still on the same list
       if (t !== 'mag' && t !== 'etf') jrEodSpPxEnsure(false);
-      if (t === 'mag') mrLoad(true);   // STEP 273: the RSI 4D numbers follow the same 60-second refresh
+      if (t === 'mag') { mrLoad(true); osLoad(true); }   // STEP 273 / 317: the RSI 4D numbers follow the same 60-second refresh
     } catch (e) { console.warn('[scan] auto refresh failed:', e.message); }   // the list on screen stays as it was
     finally { E.autoBusy = false; }
     jrEodRender();
@@ -22509,7 +22509,7 @@ async function jrEodScan(tab, mode, run, auto) {
         show(d);
       }
     } catch (e) { showToast('Scan', 'Scan failed: ' + e.message, 'error'); if (!E.data[key] || E.data[key].none) E.data[key] = { at: 0, rows: [], err: e.message }; }
-    if (t === 'mag') mrLoad(true);
+    if (t === 'mag') { mrLoad(true); osLoad(true); }
     if (live && t !== 'mag' && t !== 'etf') jrEodSpPxEnsure(true);   // Rescan also refreshes the prices in the Single Pattern box
   }
   jrEodRender();
@@ -23073,7 +23073,7 @@ function cfMarkSeen(grp) {
   try { localStorage.setItem('jr_cf_seen', JSON.stringify({ ...seen, [grp]: first.d })); } catch (_) {}
 }
 function cfTabLabel(t, label, current) {
-  const rows = t === 'small' || t === 'etf' ? [] : cfRows(t);
+  const rows = t === 'small' || t === 'etf' || t === 'mag' ? [] : cfRows(t);
   if (!rows.length) return label;
   return `<span class="cf-tab${t !== current && cfSeen()[t] !== rows[0].d ? ' cf-flash' : ''}">${label} · ${rows.length} YES</span>`;
 }
@@ -23085,6 +23085,47 @@ function cfCell(sym, flags) {
   const tip = [`Short-dated calls (expiry within 7 days), 2:30–4 PM on ${jrShowMD(r.d)}: ${money(r.calls)} vs puts ${money(r.puts)}`,
     `Calls ÷ puts: ${ratio}`, `Next day's high reached +2% above the open on ${past}`].join('&#10;');
   return `<td class="cf-yes" style="color:var(--green);" title="${tip}">YES</td>`;
+}
+// STEP 317: MAG 7+ "Open / Close score" — how often this stock closed the 15-minute window up in past sessions that looked like today
+// (mag_open_close_score, one row per stock, built from the nightly stats). Past behaviour, not advice. Refreshes with the tab's own refresh.
+const OS = { map: new Map(), at: 0, busy: false, sig: '' };
+async function osLoad(force) {
+  if (OS.busy || (!force && OS.at && Date.now() - OS.at < 55000)) return;
+  OS.busy = true; let changed = false;
+  try {
+    const supa = await getSupabaseAsync();
+    const { data, error } = await supa.rpc('mag_open_close_score');
+    if (error) throw error;
+    const list = Array.isArray(data) ? data : [], sig = JSON.stringify(list);
+    changed = sig !== OS.sig; OS.sig = sig; OS.map = new Map(list.map(r => [r.symbol, r]));
+  } catch (e) { console.warn('Open / Close score not loaded:', e.message); }
+  OS.busy = false; OS.at = Date.now();
+  if (changed && JR.eod && JR.eod.tab === 'mag' && document.getElementById('jr-eod')) jrEodRender();
+}
+const OS_MIN_DAYS = 15;   // below this many past days the number is too thin to colour
+const osTone = r => {
+  if (r.up_pct == null || !(Number(r.n_days) >= OS_MIN_DAYS)) return 'grey';
+  return Number(r.up_pct) >= 60 ? 'green' : Number(r.up_pct) <= 40 ? 'red' : 'grey';
+};
+function osTip(r) {
+  const win = r.window === 'close' ? 'closing score (15:45–16:00)' : 'morning score (9:30–10:30)';
+  const lvl = r.level_used === 'stock' ? `this stock's own sessions with the same setup` : r.level_used === 'stock-coarse' ? `this stock's sessions with a looser setup (too few exact matches)` : 'all MAG 7+ stocks with the same setup (too few of this stock)';
+  return [`Open / Close score — ${win}`,
+    `Share of past sessions that looked like now (${r.state_words || 'no setup yet'}) where the window ${r.window === 'close' ? 'closed up' : (r.best_slot ? r.best_slot.replace('-', '–') : 'slot') + ' closed up'}.`,
+    `Based on ${r.n_days} days, ${lvl}.`,
+    r.sector && r.sector_pct != null ? `Live: ${r.sector} stocks ${Number(r.sector_pct) > 0 ? '+' : ''}${Number(r.sector_pct).toFixed(1)}% (display only, not in the score).` : '',
+    'Green 60% or more, red 40% or less, with at least 15 days. Otherwise grey: no edge.',
+    'This is past behaviour, not advice or a forecast.'].filter(Boolean).join('&#10;');
+}
+function osCell(sym) {
+  const r = OS.map.get(sym);
+  if (!r || r.up_pct == null) return `<td class="os-cell" data-os="${sym}" data-tone="none" style="color:var(--text3);">${OS.at ? '—' : '…'}</td>`;
+  const tone = osTone(r), col = tone === 'green' ? 'var(--green)' : tone === 'red' ? 'var(--red)' : 'var(--text3)';
+  const slot = r.window === 'close' ? 'close' : (r.best_slot || '').replace('-', '–');
+  const arrow = Number(r.up_pct) >= 50 ? '↑' : '↓', usd = v => v == null ? '—' : Number(v).toFixed(2);
+  const avg = r.avg_up_usd == null && r.avg_dn_usd == null ? '' : `avg +$${usd(r.avg_up_usd)} / −$${usd(Math.abs(Number(r.avg_dn_usd)))}`;
+  const second = [r.state_words, avg, tone === 'grey' ? 'no edge' : ''].filter(Boolean).join(' · ');
+  return `<td class="os-cell os-${tone}" data-os="${sym}" data-tone="${tone}" title="${jrEsc(osTip(r)).replace(/&amp;#10;/g, '&#10;')}" style="color:${col};"><b>${Math.round(Number(r.up_pct))}% ${arrow}</b> · ${jrEsc(slot)} · ${r.n_days} days<div class="os-sub" style="font-size:10px;font-weight:400;color:var(--text3);white-space:normal;">${jrEsc(second)}</div></td>`;
 }
 // "BOTH" chip: the stock is in the Small AND the Large list. sp_size_tiers() says so and why — the rule is not copied here.
 const TIERS = { map: new Map(), busy: false };
@@ -23180,7 +23221,7 @@ function jrEodRowHtml(r, i, opt) {
   const pick = opt.one
     ? `<button class="jr-btn g sm" ${onList || room <= 0 ? 'disabled' : ''} onclick="jrWatchAdd('${lk}',['${r.symbol}'],false,'${next}').then(ok=>ok&&jrEodRender())" title="${onList ? 'Already on the list for ' + jrShowMD(next) : room <= 0 ? 'The ' + lk + ' list is full' : 'Add to the ' + lk + ' list for ' + jrShowMD(next)}">${onList ? '✓ on list' : '+ Add'}</button>`
     : `<input type="checkbox" ${on || onList ? 'checked' : ''} ${dis ? 'disabled' : ''} title="${onList ? 'Already on the list for ' + jrShowMD(next) : dis ? 'The list is full' : 'Add to the list for ' + jrShowMD(next)}" onchange="jrEodTog('${r.symbol}')">`;
-  if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${_wlSymBtns(r.symbol)}</td><td colspan="${(opt.mag ? 7 : 6) + (opt.ind ? 3 : 0)}" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}
+  if (r._none) return `<tr><td></td><td style="color:var(--text3);">${i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${_wlSymBtns(r.symbol)}</td><td colspan="${(opt.mag ? 7 : 6) + (opt.ind ? 3 : 0)}" style="color:var(--text3);">${live ? 'No live quote right now' : 'No close data'}</td>${opt.best ? mtCell(r.symbol) : ''}${opt.score ? osCell(r.symbol) : opt.flow ? cfCell(r.symbol, opt.flow) : ''}
     <td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart">📈 Chart</button></td></tr>`;
   if (opt.etf) {   // STEP 270: leveraged / inverse ETF — leverage chip, and the underlying with its own % change today. No list checkbox: ETFs never go on the stock lists
     const lev = r.leverage == null ? null : Math.abs(Number(r.leverage)), bear = r.direction === 'bear', bull = r.direction === 'bull';
@@ -23205,7 +23246,7 @@ function jrEodRowHtml(r, i, opt) {
     <td title="Volume today ÷ (20-day average × the share of a normal day done by now)">${r.rv == null ? '—' : r.rv + '×'}${r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}</td>
     <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
     <td title="Odds of one more square, by volume pace (12 months of MAG 7+)">${r.odds == null ? '—' : '<b>' + r.odds + '%</b>'}${r.sess && r.sess !== 'regular' ? `<div style="font-size:9.5px;color:var(--text3);">${r.sess}</div>` : ''}</td>
-    ${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
+    ${opt.best ? mtCell(r.symbol) : ''}${opt.score ? osCell(r.symbol) : opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
   }
   return `<tr style="${on ? 'background:rgba(0,230,118,.08);' : ''}">
     <td>${pick}</td><td style="color:var(--text3);white-space:nowrap;">${opt.one ? (live ? '🌅 now' : 'close ' + jrShowMD(r.d)) : i + 1}</td><td><b style="font-size:13px;">${r.symbol}</b>${opt.tiers ? tierChip(r.symbol) : ''}${wmMarks(r.symbol)}${_wlSymBtns(r.symbol)}${opt.ind ? jrIndLine(r.symbol) : ''}</td><td>${px(r.close)}</td>
@@ -23213,7 +23254,7 @@ function jrEodRowHtml(r, i, opt) {
     <td title="${live ? 'Volume today so far (incl. pre-market) ÷ yesterday\'s full day' : 'That day\'s volume ÷ the 20-day average'}">${r.rv == null ? '—' : r.rv + '×'}${live && r.vol ? `<div style="font-size:9.5px;color:var(--text3);">${_spFmtVol(r.vol)} sh</div>` : ''}${live && r.vol_na ? `<div class="vol-na" style="font-size:9.5px;color:var(--amber);white-space:nowrap;" title="Today's volume could not be measured right now (not zero). The price and the % change are real. The Shares and $ filters cannot judge this stock.">volume n/a</div>` : ''}</td>
     <td>${r.dollars == null ? '—' : '$' + _spFmtVol(r.dollars)}</td>
     <td style="white-space:normal;max-width:420px;">${r._flow ? '<span style="color:var(--text3);">Not in this scan — listed for its call flow (price and change: that day\'s close)</span>' : jrEodWhy(r, live)}</td><td><b>${r._flow ? '—' : Math.round(r.score)}</b></td>${opt.ind ? jrIndCells(r.symbol) : ''}
-    ${opt.best ? mtCell(r.symbol) : ''}${opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
+    ${opt.best ? mtCell(r.symbol) : ''}${opt.score ? osCell(r.symbol) : opt.flow ? cfCell(r.symbol, opt.flow) : ''}<td><button class="jr-btn sm" onclick="jcOpenFull('${r.symbol}')" title="Open the full chart — patterns, phase line, your drawings">📈 Chart</button></td></tr>`;
 }
 const jrEodWhen = ms => new Date(ms).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(',', '') + ' ET';
 // Top 5 current Single Pattern signals for the Small stocks / Large caps tabs. The Single Pattern tabs have no conviction score, so this
@@ -23330,19 +23371,19 @@ function jrEodRender() {
   const etfHead = `<tr><th></th><th>#</th><th>Ticker</th><th>${live ? 'Price' : 'Close'}</th><th>Change</th><th title="The stock or index the fund follows, and its own change today">Underlying</th><th title="${live ? 'Volume today so far (incl. pre-market) ÷ the 20-day average at this time of day' : 'That day\'s volume ÷ the 20-day average'}">Rel. vol</th><th>$ traded</th><th>Why</th><th title="Higher = more signals lined up">Score</th><th></th></tr>`;
   const baseHead = tab !== 'mag' ? head : mag ? headMag : head.replace('<th></th></tr>', '<th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>');
   const indOn = tab === 'small' && jrIndOn();   // Supernova / PSD / SSE columns: the Small stocks scan, my admin account only
-  const mainHead = tab === 'etf' ? etfHead : tab === 'small' ? (indOn ? baseHead.replace('>Score</th>', '>Score</th>' + jrIndTh) : baseHead) : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
-  if (tab === 'mag') { mtLoad(); mrLoad(); }
+  const mainHead = tab === 'etf' ? etfHead : tab === 'small' ? (indOn ? baseHead.replace('>Score</th>', '>Score</th>' + jrIndTh) : baseHead) : tab === 'mag' ? baseHead.replace('<th></th></tr>', '<th class="os-th" title="How often this stock moved up in the morning (9:30–10:30) or into the close (3:45–4:00) on past days that looked like today. Past behaviour, not advice. Green 60%+ / red 40%- with 15+ days, else grey: no edge.">Open / Close score</th><th></th></tr>') : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
+  if (tab === 'mag') { mtLoad(); mrLoad(); osLoad(); }
   if (live && tab !== 'mag' && tab !== 'etf') jrEodSpPxEnsure(false);
   if (tab !== 'mag' && tab !== 'etf' && _spRows === null && !_spLoading) jrEodSpLoad();   // the box reads the Single Pattern data; load it once if nothing has yet
-  cfLoad(); CF.shown = cfSig(); if (tab !== 'etf') cfMarkSeen(tab);
+  cfLoad(); CF.shown = cfSig(); if (tab !== 'etf' && tab !== 'mag') cfMarkSeen(tab);
   if (live && tab !== 'mag' && tab !== 'etf') tierLoad(rows);
   wmEnsure();
   const typingQ = document.activeElement && document.activeElement.id === 'jr-eod-q';
   const qText = WM.q.scan, shown = tab === 'mag' ? rows.filter(r => (!qText || r.symbol.includes(qText)) && wmPass('scan', r.symbol)) : rows;   // STEP 301: MAG 7+ search + alert chips
   // Large caps / Small stocks: YES stocks go on top; on Large caps a YES stock the scan did not list is added, so the tab shows what it counts
-  const flags = tab === 'small' || tab === 'etf' ? null : new Map(cfLive().map(r => [r.symbol, r]));
+  const flags = tab === 'small' || tab === 'etf' || tab === 'mag' ? null : new Map(cfLive().map(r => [r.symbol, r]));
   let list = shown;
-  if (tab === 'mag') {   // MAG 7+: today's change, highest first (signed), no change last, ties A–Z; High call flow stays a column but does not move rows
+  if (tab === 'mag') {   // MAG 7+: today's change, highest first (signed), no change last, ties A–Z; the Open / Close score column does not move rows
     const num = r => r.chg == null || !Number.isFinite(Number(r.chg)) ? null : Number(r.chg);
     list = [...shown].sort((a, b) => { const x = num(a), y = num(b); return x == null || y == null ? (x == null) - (y == null) || a.symbol.localeCompare(b.symbol) : y - x || a.symbol.localeCompare(b.symbol); });
   } else if (tab === 'etf') {   // STEP 270: ETFs — today's change, highest first (signed); no change last
@@ -23397,7 +23438,7 @@ function jrEodRender() {
     <div class="eod-info"${infoHide}>${live && tab !== 'mag' ? jrLiveFBar() : ''}
     ${jrEodSpBox(tab)}</div>
     <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}${indOn ? jrIndNote(list.map(r => r.symbol)) : ''}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}
-      ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { ind: indOn, live, mag, best: tab === 'mag', flow: flags, tiers: live && tab !== 'mag' && tab !== 'etf', etf: tab === 'etf' })).join('')
+      ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { ind: indOn, live, mag, best: tab === 'mag', score: tab === 'mag', flow: flags, tiers: live && tab !== 'mag' && tab !== 'etf', etf: tab === 'etf' })).join('')
         : `<tr><td colspan="${tab === 'mag' ? 12 : tab === 'large' ? 11 : 10 + (indOn ? 3 : 0)}" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live && tab === 'etf' ? 'No ETFs match these filters right now — try a smaller % or a lower $ traded.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
       <button class="jr-btn" onclick="jrEodClose()">Close</button>
@@ -24440,7 +24481,8 @@ const LG_ITEMS = {
   refchip: { s: '<span style="color:var(--cyan);">ref</span>', col: true, m: 'A small chip next to a ticker that is up 10% or more today (from 4:00 AM) and has at least one earlier run to compare with.', h: 'Shown when earlier runs of other stocks with a similar day number and float exist to compare with.', d: 'Click it to open the 2-candle pop-up with the run references.' },
   runspeed: { s: '⚡', col: true, m: '⚡ fast mover = float under 2M shares · steady climber = float 6M+ (in between: no label).', h: 'Float drives speed: low-float runs are faster and fade faster. The label sits under "Looks like" in the pop-up.', d: 'Compare with references of the same group.' },
   etflev: { s: '<span style="color:var(--green);">2x Bull</span> <span style="color:var(--red);">3x Bear</span>', col: true, m: 'The leverage chip of an ETF: 2x / 3x, Bull (green) or Bear (red). Underlying = the stock or index the fund follows and how it moves today.', h: 'From the ETF list the nightly sync keeps (leveraged and inverse funds).', d: 'A bear fund goes up when its underlying falls.' },
-  callflow: { s: 'YES', col: true, m: 'High call flow: unusually heavy short-dated call buying late on the last upload day (MAG 7+ and Large caps).', h: 'From the options upload (admin). Each row is valid until 10:00 AM of the next trading day.', d: 'Interest in calls is not a forecast.' },
+  openclose: { s: '62% ↑', col: true, m: 'Open / Close score: how often this stock went up in the morning (9:30–10:30) or into the close (3:45–4:00) on past days that looked like today.', h: 'Green 60% or more, red 40% or less, with at least 15 past days. Grey means no edge. The small line shows the setup and the average gain / loss.', d: 'Past behaviour, not advice.' },
+  callflow: { s: 'YES', col: true, m: 'High call flow: unusually heavy short-dated call buying late on the last upload day (Large caps).', h: 'From the options upload (admin). Each row is valid until 10:00 AM of the next trading day.', d: 'Interest in calls is not a forecast.' },
   besttime: { s: '9:30–10:00', col: true, m: 'Best time (MAG 7+): the 30-minute window of the day with the biggest typical (median) move.', h: 'Last 60 trading days; the arrow shows how often the window ended up (55%+ ↑, 45% or less ↓). The yellow box marks the window running now.', d: 'Click it for the top windows.' },
   c_live: { s: '<span style="color:#facc15;">● Live</span>', t: 'live candle', m: 'The last candle is built from the live quote (time shown).', h: 'Updated while the market is open; a settled day shows no label.', d: '—' },
 };
@@ -24458,7 +24500,7 @@ const LG_PAGES = {
   jr: ['jr_rules', 'jr_pl', 'jr_res'],
   chart: ['c_pat', 'c_50', 'c_live', 'c_ma', 'c_sr'],
   // guide-only keys: the User guide shows these; no page mounts them, so the screens are unchanged
-  'g-mag': ['rsi4', 'dipbounce', 'besttime', 'callflow'],
+  'g-mag': ['rsi4', 'dipbounce', 'besttime', 'openclose'],
   'g-large': ['callflow'],
   'g-etf': ['etflev'],
   'g-pop': ['rsi4', 'dipbounce', 'runspeed', 'refchip'],
@@ -26304,7 +26346,7 @@ const SPA_GUIDE = [
     {{lg:scan-large}}{{lg:g-large}}`],
   ['scan_mag', 'Scan · MAG 7+', 'journal', `
     <h4>What it does</h4>
-    <p>All 14 MAG 7+ stocks, ordered by today's change, highest first: the same strength <b>Meter</b> as on Telegram (from 9:30), the <b>Vol. pace</b> against the 20-day average, the <b>Odds</b> of one more square, the <b>RSI 4D</b> column with its <b>Dip / Bounce</b> badge, <b>Best time</b> and <b>High call flow</b>. Last close: the same stocks from the last session, without the Meter.</p>
+    <p>All 14 MAG 7+ stocks, ordered by today's change, highest first: the same strength <b>Meter</b> as on Telegram (from 9:30), the <b>Vol. pace</b> against the 20-day average, the <b>Odds</b> of one more square, the <b>RSI 4D</b> column with its <b>Dip / Bounce</b> badge, <b>Best time</b> and the <b>Open / Close score</b> (how often the stock went up in the morning or into the close on past days that looked like today: green 60%+, red 40%−, grey = no edge; past behaviour, not advice). Last close: the same stocks from the last session, without the Meter.</p>
     <h4>How to use it</h4>
     <p>The search box and the alert chips (50-50, runner, meter …) filter the list. <b>Best time</b> opens the top windows of the day. A <b>Dip</b> or <b>Bounce</b> badge is a reference for the next session, not a forecast.</p>
     <h4>Colours and chips</h4>
