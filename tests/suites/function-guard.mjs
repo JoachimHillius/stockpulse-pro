@@ -8,7 +8,7 @@ const root = new URL('../../supabase/functions/', import.meta.url);
 const realGuard = new URL('_shared/guard.ts', root).href;
 const stub = new URL('../lib/stub-supabase.mjs', import.meta.url).href;
 const marker = 'data:text/javascript,' + encodeURIComponent(`import { guard as real } from ${JSON.stringify(realGuard + '?real')};
-export { serverHeaders } from ${JSON.stringify(realGuard + '?real')};
+export { serverHeaders, isAdmin } from ${JSON.stringify(realGuard + '?real')};
 export const guard = (_handler, options) => real(() => new Response('ran'), options);`);
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, n) {
   if (s.endsWith('_shared/guard.ts')) return { url: ${JSON.stringify(marker)}, shortCircuit: true };
@@ -27,8 +27,8 @@ globalThis.fetch = async (url, options) => {
   return Response.json(token === 'admin-token');
 };
 
-const PAGE = ['chart-data', 'fast-scan', 'next-day', 'option-quotes', 'outlook35', 'sync-price-history', 'sync-swing-baselines', 'ticker-info', 'yahoo-history'];
-// (PAGE = a signed-in admin may call it too; outlook35 is not on the page, but its dry run is started with the owner's login)
+const PAGE = ['chart-data', 'fast-scan', 'next-day', 'option-quotes', 'outlook35', 'schwab-auth', 'sync-price-history', 'sync-swing-baselines', 'ticker-info', 'yahoo-history'];
+// (PAGE = a signed-in admin may call it too; schwab-auth: the Settings page starts the login, and the function itself re-checks the admin for everything but the cron refresh; outlook35 is not on the page, but its dry run is started with the owner's login)
 const PUBLIC = ['auth-login'];   // it is the login itself
 const USER_AUTH = ['send-push'];   // phone alarms: any signed-in USER may call it (for their own devices only), so it does not use the admin guard; the send-push suite tests it
 const all = fs.readdirSync(root).filter((d) => !d.startsWith('_') && fs.existsSync(new URL(d + '/index.ts', root))).sort();

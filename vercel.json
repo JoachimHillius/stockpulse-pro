@@ -1,5 +1,6 @@
 {
   "rewrites": [
+    { "source": "/schwab-callback", "destination": "/schwab-callback.html" },
     { "source": "/:name([a-zA-Z]{1,24}[0-9]{0,4})", "destination": "/index.html" }
   ],
   "headers": [

@@ -26,6 +26,8 @@
 //  v12 (STEP 94): mode "movers" (pg_cron every 2 min, 4 AM – 8 PM): measures today's volume for the 60 biggest movers not measured in 5 min.
 //  mode "vol" { symbols: [...] }: the same numbers for the app pop-up.
 //  v14 (STEP 101): the runner label on 🚀 / 📈 shows today's strength meter (meter_state) — 1–5 squares, 🟪 above +50%.
+//  v33 (STEP 326): pre-market / after-hours volume is read from Schwab FIRST (read-only 1-minute price history with extended hours, one request per stock per run, at most 60 a minute), Nasdaq is the fallback,
+//      and no answer is NULL (unknown), never 0. vol_feed_status.source says which source answered. No orders: only /marketdata/v1/pricehistory is called.
 //  v15 (STEP 283): the volume feed can fail without hiding movers. Nasdaq answered slowly (8+ s) on 12/17 and every pre-market reading was saved as 0.
 //      A source that does not answer is now UNKNOWN (NULL in vol_accum), never 0; a real 0 is only saved when Nasdaq answered and reported no trades.
 //      The slow source can no longer hold up prices or alarms: the movers run answers at once and works in the background, the end-of-run refresh is background too,
@@ -45,6 +47,7 @@ import { intradayPass, type Pt } from "../_shared/intraday.ts";
 import { meterSquares } from "../_shared/meter.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { guard } from '../_shared/guard.ts';
+import { schwabVolumeSource } from '../_shared/schwab.ts';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 const MIN_PRICE = 0.10, MIN_DOLLARS = 1_000_000;   // STEP 88: $1M+ traded
@@ -108,14 +111,16 @@ async function nasdaqExt(sym: string, type: 'pre' | 'post', timeoutMs = NASDAQ_T
 //  * UP: at most 6 calls at the same time, at most 60 calls per run (last week's level: 60 stocks per run, 1 call each), the biggest movers first
 //    (the movers list is already in that order), and the same stock is not asked again within 10 minutes. The rest show "volume n/a" (or keep their saved reading).
 // The state lives in public.nasdaq_ask_log, because every run is a new process. If that table cannot be read, NO call is made (fail closed).
-// A second source is plugged in by adding one entry to VOLUME_SOURCES: it gets its own back-off state and is tried after the ones before it. There is only Nasdaq today.
+// A source is plugged in by adding one entry to volumeSources(): it gets its own back-off state and is tried after the ones before it.
+// STEP 326: Schwab (read-only 1-minute history with extended hours, server side) is asked FIRST; Nasdaq is the fallback; if neither answers the volume is NULL (unknown), never 0.
+// A Schwab that is not connected (or has nothing yet) is 'skip': it says nothing about the feed and Nasdaq is tried as before.
 // Never a proxy, another server, another address or another identity: the same plain request from the same place, just fewer of them.
 type VolumeSource = { name: string; ext: (sym: string, type: 'pre' | 'post', timeoutMs?: number) => Promise<Ext> };
-const VOLUME_SOURCES: VolumeSource[] = [{ name: 'nasdaq', ext: nasdaqExt }];
+const volumeSources = (supa: any): VolumeSource[] => [schwabVolumeSource(supa), { name: 'nasdaq', ext: nasdaqExt }];
 const SRC_PARALLEL = 6, SRC_CALLS_PER_RUN = 60, SRC_RESPACE_MS = 10 * 60_000, SRC_TEST_EVERY_MS = 30 * 60_000, SRC_FAILS_TO_DOWN = 3;
 type Gate = { src: VolumeSource; ready: boolean; fails: number; lastAt: number; okInRun: boolean; testing: boolean; testDone: Promise<void> | null; endTest: () => void; calls: number; running: number; waiters: Array<() => void>; asked: Map<string, number>; fresh: Map<string, number> };
-async function loadGates(supa: any, syms: string[], dry: boolean): Promise<Gate[]> {
-  return await Promise.all(VOLUME_SOURCES.map(async (src): Promise<Gate> => {
+async function loadGates(supa: any, syms: string[], dry: boolean, sources: VolumeSource[]): Promise<Gate[]> {
+  return await Promise.all(sources.map(async (src): Promise<Gate> => {
     const g: Gate = { src, ready: false, fails: 0, lastAt: 0, okInRun: false, testing: false, testDone: null, endTest: () => {}, calls: 0, running: 0, waiters: [], asked: new Map(), fresh: new Map() };
     if (dry) return g;   // the read-only check never calls a source
     try {
@@ -155,6 +160,11 @@ async function gateCall(g: Gate, sym: string, type: 'pre' | 'post', stat: VolSta
     g.calls++;   // counted when it goes out, so calls in flight count too
     const x = await g.src.ext(sym, type);
     const now = Date.now();
+    if (x.st === 'skip') {   // the source chose not to ask (e.g. Schwab not connected): nothing was spent, nothing is remembered, and a test call is handed back
+      g.calls--;
+      if (wasTest) { g.testing = false; g.endTest(); }
+      return x;
+    }
     g.calls += (x.n || 1) - 1; g.asked.set(`${sym}:${type}`, now); g.fresh.set(`${sym}:${type}`, now);
     if (x.st === 'ok') { g.fails = 0; g.okInRun = true; } else g.fails++;
     if (x.st !== 'ok' && gateDown(g)) { g.lastAt = now; stat.paused = true; }   // three in a row (or the test failed): stop for this run, next test in 30 minutes
@@ -172,8 +182,8 @@ async function saveGates(supa: any, gates: Gate[]) {
   }
 }
 // What one measuring pass saw, for the feed monitor: how many Nasdaq calls worked / failed, why, and how long they took.
-type VolStat = { ok: number; fail: number; why: Record<string, number>; ms: number[]; unknown: number; callOk: number; callFail: number; paused: boolean; sess: '' | 'pre' | 'post' };
-const newStat = (): VolStat => ({ ok: 0, fail: 0, why: {}, ms: [], unknown: 0, callOk: 0, callFail: 0, paused: false, sess: '' });
+type VolStat = { src: Record<string, number>; ok: number; fail: number; why: Record<string, number>; ms: number[]; unknown: number; callOk: number; callFail: number; paused: boolean; sess: '' | 'pre' | 'post' };
+const newStat = (): VolStat => ({ src: {}, ok: 0, fail: 0, why: {}, ms: [], unknown: 0, callOk: 0, callFail: 0, paused: false, sess: '' });
 // a promise that gives up after ms (the work keeps going in the background; the caller just stops waiting)
 const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p, new Promise<T>(r => setTimeout(() => r(fallback), ms))]);
 // work that may finish after the answer has gone out (Supabase keeps the function alive for it)
@@ -183,7 +193,7 @@ const hasBackground = () => typeof (globalThis as any).EdgeRuntime?.waitUntil ==
 // Today's running volume: regular session from Yahoo, pre-market / after-hours from Nasdaq; previous day's full volume from price_history.
 // STEP 257: the movers run asks for more symbols at once and measures them with more parallel requests (same run time as 60 symbols at 6); other callers keep 60 / 6.
 // 12/17: 30 parallel calls on top of ~100 stocks per run ended with Nasdaq refusing every connection (also from another network). Gentler: 12 at a time, 48 per run,
-// 12/18: the knocking rules (down = one test call per 30 minutes; up = 6 at a time, 60 per run, same stock once per 10 minutes) are the VOLUME_SOURCES gate above.
+// 12/18: the knocking rules (down = one test call per 30 minutes; up = 6 at a time, 60 per run, same stock once per 10 minutes) are the volumeSources() gate above.
 const MOVERS_PER_RUN = 48, MOVERS_PARALLEL = 12, MOVERS_BUDGET_MS = 45_000;
 // Every share counted once. Yahoo's day total (meta.regularMarketVolume) is the truth for the regular session; the 1-minute bars are used ONLY when that total is missing.
 // (12/17: LVWR's bars summed to 499.6M, exactly double the total of 255.7M. Taking the larger of the two stored the doubled number.)
@@ -217,7 +227,7 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
   const price: Record<string, { px: number | null; pct: number | null }> = {};   // taken from the same chart answer as the volume
   const out: Record<string, any> = {}, zero: any[] = [], unknown: string[] = [], touched: string[] = [];
   // Only a call made while ITS session is running counts for the feed monitor: a missing pre-market number asked for during the regular session is a catch-up and says nothing about whether the feed works now.
-  const gates = await loadGates(supa, syms, !!opt.dry);
+  const gates = await loadGates(supa, syms, !!opt.dry, volumeSources(supa));
   const ask = async (s: string, type: 'pre' | 'post', live: boolean): Promise<Ext> => {
     let last: Ext = { v: null, st: 'skip', ms: 0, why: 'no source' };
     for (const g of gates) {
@@ -227,7 +237,7 @@ async function volAccum(supa: any, symsIn: string[], cap = 60, parallel = 6, opt
       if (why) { last = { v: null, st: 'skip', ms: 0, why }; continue; }   // not asked: says nothing about the source, so the feed monitor does not hear of it
       const x = await gateCall(g, s, type, stat);
       if (x.st === 'skip') { last = x; continue; }
-      if (x.st === 'ok') stat.callOk++; else stat.callFail++;
+      if (x.st === 'ok') { stat.callOk++; stat.src[g.src.name] = (stat.src[g.src.name] || 0) + 1; } else stat.callFail++;
       if (live) {   // only a call made while ITS session is running counts for the feed monitor (a catch-up in another session says nothing about the feed now)
         stat.sess = type; stat.ms.push(x.ms);
         if (x.st === 'ok') stat.ok++; else { stat.fail++; stat.why[x.why || 'failed'] = (stat.why[x.why || 'failed'] || 0) + 1; }
@@ -322,7 +332,7 @@ async function feedReport(supa: any, stat: VolStat) {
   try {
     const sorted = [...stat.ms].sort((a, b) => a - b), median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
     const why = Object.entries(stat.why).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
-    const { data: verdict, error } = await supa.rpc('vol_feed_note', { p_ok: stat.ok, p_fail: stat.fail, p_why: why, p_ms: median });
+    const { data: verdict, error } = await supa.rpc('vol_feed_note', { p_ok: stat.ok, p_fail: stat.fail, p_why: why, p_ms: median, p_source: Object.entries(stat.src).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null });
     if (error) { console.error('[feed]', error.message); return; }
     if (verdict !== 'down' && verdict !== 'up') return;
     const et = etParts(), hhmm = `${String(Math.floor(et.mins / 60)).padStart(2, '0')}:${String(et.mins % 60).padStart(2, '0')} ET`;
@@ -330,7 +340,7 @@ async function feedReport(supa: any, stat: VolStat) {
     const what = stat.sess === 'pre' ? 'pre-market' : stat.sess === 'post' ? 'after-hours' : '';
     if (!what) return;
     const text = verdict === 'down'
-      ? `⚠️ Volume feed is down (${hhmm}). Nasdaq ${what} volume is not answering${why ? ` (${why})` : ''}. The Live scan shows "volume n/a" for movers until it is back. Prices, alerts and alarms are not affected.`
+      ? `⚠️ Volume feed is down (${hhmm}). Neither Schwab nor Nasdaq ${what} volume is answering${why ? ` (${why})` : ''}. The Live scan shows "volume n/a" for movers until it is back. Prices, alerts and alarms are not affected.`
       : `✅ Volume feed is back (${hhmm}). ${what[0].toUpperCase() + what.slice(1)} volume is being measured again.`;
     await supa.from('telegram_outbox').insert({ text: await addTier(supa, text) }); await flush();   // no ticker in it, so addTier adds nothing
   } catch (e) { console.error('[feed]', String(e).slice(0, 120)); }
@@ -477,7 +487,10 @@ Deno.serve(guard(async (req: Request) => {
           let pre = 0, bars = 0; if (tp) ts.forEach((t, k) => { if (t >= tp.pre.start && t < tp.pre.end) { bars++; pre += vol[k] || 0; } });
           return { status: r.status, bars_in_premarket: bars, premarket_volume: pre, regular_volume: res?.meta?.regularMarketVolume ?? null }; }),
         timed(async () => { const y = await yahooSession(); return { session: !!y }; })]);
-      return Response.json({ symbol: sym, nasdaq_pre: nasPre, nasdaq_post: nasPost, yahoo_chart: yahoo, yahoo_session: ys });
+      // STEP 326: what Schwab says (read-only; only when asked with schwab:true — one request answers both sessions)
+      let schwab: any = { asked: false };
+      if (body.schwab === true) { const src = schwabVolumeSource(supa); const pre = await src.ext(sym, 'pre'), post = await src.ext(sym, 'post'); schwab = { asked: true, pre: { st: pre.st, volume: pre.v, why: pre.why }, post: { st: post.st, volume: post.v, why: post.why } }; }
+      return Response.json({ symbol: sym, schwab, nasdaq_pre: nasPre, nasdaq_post: nasPost, yahoo_chart: yahoo, yahoo_session: ys });
     }
 
     if (body.mode === 'breakout_flags') {   // 8:01 PM ET: the red flag (share sale / offering / reverse split in 30 days) from SEC EDGAR for tonight's breakout candidates. Reads only; saves through breakout_flag_save.
