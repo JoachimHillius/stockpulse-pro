@@ -23086,83 +23086,94 @@ function cfCell(sym, flags) {
     `Calls ÷ puts: ${ratio}`, `Next day's high reached +2% above the open on ${past}`].join('&#10;');
   return `<td class="cf-yes" style="color:var(--green);" title="${tip}">YES</td>`;
 }
-// STEP 317 / 319: MAG 7+ "Open / Close score" — how often this stock went up in the 15-minute window in past sessions that looked like today
-// (mag_open_close_score, one row per stock, built from the nightly stats). Past behaviour, not advice. Refreshes with the tab's own refresh.
-// The function picks its window from the clock it is given, so it is called twice: once with a time inside the open window, once inside the close window.
-const OS = { open: new Map(), close: new Map(), at: 0, busy: false, sig: '' };
-function osAtNY(hour, minute) {   // today's New York date at hour:minute, as an ISO time (DST-safe: the offset is read back from the zone)
-  const [y, mo, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()).split('-').map(Number);
-  let t = Date.UTC(y, mo - 1, d, hour + 5, minute);
-  const seen = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date(t)));
-  return new Date(t + (hour - seen) * 3600000).toISOString();
-}
+// STEP 317 / 319 / 320: MAG 7+ "Today / Open / Close" — three scores per stock from mag_scores_v2 (ONE call, built from the nightly stats):
+// TODAY = how often it closes above yesterday's close; OPEN / CLOSE = how often the 9:30–10:30 / 3:45–4:00 window had a SPIKE UP (the peak above the start price, even if given back).
+// Past behaviour, not advice. Refreshes with the tab's own refresh.
+const OS = { map: new Map(), at: 0, busy: false, sig: '' };
 async function osLoad(force) {
   if (OS.busy || (!force && OS.at && Date.now() - OS.at < 55000)) return;
   OS.busy = true; let changed = false;
   try {
     const supa = await getSupabaseAsync();
-    const [o, c] = await Promise.all([supa.rpc('mag_open_close_score', { p_now: osAtNY(10, 0) }), supa.rpc('mag_open_close_score', { p_now: osAtNY(15, 40) })]);
-    if (o.error) throw o.error; if (c.error) throw c.error;
-    const lo = Array.isArray(o.data) ? o.data : [], lc = Array.isArray(c.data) ? c.data : [], sig = JSON.stringify([lo, lc]);
-    changed = sig !== OS.sig; OS.sig = sig; OS.open = new Map(lo.map(r => [r.symbol, r])); OS.close = new Map(lc.map(r => [r.symbol, r]));
-  } catch (e) { console.warn('Open / Close score not loaded:', e.message); }
+    const { data, error } = await supa.rpc('mag_scores_v2');
+    if (error) throw error;
+    const list = Array.isArray(data) ? data : [], sig = JSON.stringify(list);
+    changed = sig !== OS.sig; OS.sig = sig; OS.map = new Map(list.map(r => [r.symbol, r]));
+  } catch (e) { console.warn('Today / Open / Close scores not loaded:', e.message); }
   OS.busy = false; OS.at = Date.now();
   if (changed && JR.eod && JR.eod.tab === 'mag' && document.getElementById('jr-eod')) jrEodRender();
 }
 const OS_MIN_DAYS = 15;   // below this many past days the number is too thin to colour
-const osTone = r => {
-  if (!r || r.up_pct == null || !(Number(r.n_days) >= OS_MIN_DAYS)) return 'none';
-  return Number(r.up_pct) >= 60 ? 'green' : Number(r.up_pct) <= 40 ? 'red' : 'none';
+const osTone = (pct, n) => {
+  if (pct == null || !(Number(n) >= OS_MIN_DAYS)) return 'none';
+  return Number(pct) >= 60 ? 'green' : Number(pct) <= 40 ? 'red' : 'none';
 };
 // The colour is only the badge background; every text stays white (or the app's main text colour) so it is readable on any row.
 const OS_BG = { green: '#08602a', red: '#8f1d2c', none: '#1f2a3a' };
-const osSlot = r => (r && r.best_slot ? String(r.best_slot).replace('-', '–') : '');
-const osBadge = r => {
-  if (!r || r.up_pct == null) return '<span class="os-na">—</span>';
-  const tone = osTone(r), up = Number(r.up_pct);
-  return `<span class="os-badge os-${tone === 'none' ? 'neutral' : tone}" data-tone="${tone === 'none' ? 'neutral' : tone}" style="display:inline-block;padding:1px 6px;border-radius:4px;font-weight:700;color:#fff;background:${OS_BG[tone]};border:1px solid ${tone === 'none' ? '#c9d3e0' : OS_BG[tone]};">${Math.round(up)}% ${up >= 50 ? '↑' : '↓'}</span>`;
+const osSlot = v => v ? String(v).replace('-', '–') : '';
+const osMoney = v => v == null ? '—' : (Number(v) < 0 ? '−' : '+') + '$' + Math.abs(Number(v)).toFixed(2);
+const osAbs = v => v == null ? '—' : '$' + Math.abs(Number(v)).toFixed(2);
+const osBadge = (pct, n) => {
+  if (pct == null) return '<span class="os-na">—</span>';
+  const tone = osTone(pct, n);
+  return `<span class="os-badge os-${tone === 'none' ? 'neutral' : tone}" data-tone="${tone === 'none' ? 'neutral' : tone}" style="display:inline-block;padding:1px 6px;border-radius:4px;font-weight:700;color:#fff;background:${OS_BG[tone]};border:1px solid ${tone === 'none' ? '#c9d3e0' : OS_BG[tone]};">${Math.round(Number(pct))}%</span>`;
 };
 function osCell(sym) {
-  const o = OS.open.get(sym), c = OS.close.get(sym);
+  const r = OS.map.get(sym) || {};
   if (!OS.at) return `<td class="os-cell" data-os="${sym}" style="color:var(--text);">…</td>`;
-  return `<td class="os-cell" data-os="${sym}" style="white-space:nowrap;color:var(--text);"><span class="os-lbl" style="font-weight:700;">OPEN</span> ${osBadge(o)}${o && o.up_pct != null && osSlot(o) ? ` <span class="os-slot">${osSlot(o)}</span>` : ''}&nbsp;&nbsp; <span class="os-lbl" style="font-weight:700;">CLOSE</span> ${osBadge(c)} <button type="button" class="os-i" aria-label="Details for ${sym}" onclick="osOpen('${sym}')" onmouseenter="osHover(this,'${sym}')" onmouseleave="osHoverOff()" onfocus="osHover(this,'${sym}')" onblur="osHoverOff()" style="background:none;border:1px solid var(--text);border-radius:50%;color:var(--text);cursor:pointer;font:inherit;font-weight:700;width:20px;height:20px;line-height:16px;padding:0;">ⓘ</button></td>`;
+  const lbl = t => `<span class="os-lbl" style="font-weight:700;">${t}</span>`, gap = '&nbsp;&nbsp; ';
+  const open = r.open_pct == null ? '' : ` <span class="os-usd">${osMoney(r.open_avg_peak_usd)}</span>${r.open_slot ? ` <span class="os-slot">${osSlot(r.open_slot)}</span>` : ''}`;
+  const close = r.close_pct == null ? '' : ` <span class="os-usd">${osMoney(r.close_avg_peak_usd)}</span>`;
+  return `<td class="os-cell" data-os="${sym}" style="white-space:nowrap;color:var(--text);">${lbl('TODAY')} ${osBadge(r.today_pct, r.today_n)}${gap}${lbl('OPEN spike')} ${osBadge(r.open_pct, r.open_n)}${open}${gap}${lbl('CLOSE spike')} ${osBadge(r.close_pct, r.close_n)}${close} <button type="button" class="os-i" aria-label="Details for ${sym}" onclick="osOpen('${sym}')" onmouseenter="osHover(this,'${sym}')" onmouseleave="osHoverOff()" onfocus="osHover(this,'${sym}')" onblur="osHoverOff()" style="background:none;border:1px solid var(--text);border-radius:50%;color:var(--text);cursor:pointer;font:inherit;font-weight:700;width:20px;height:20px;line-height:16px;padding:0;">ⓘ</button></td>`;
 }
 const osLevel = l => l === 'stock' ? 'this stock' : l === 'stock-coarse' ? 'this stock (looser setup)' : l === 'all MAG 7+' ? 'all MAG 7+ stocks' : '—';
-const osUsd = v => v == null ? '—' : '$' + Math.abs(Number(v)).toFixed(2);
-const osShort = (name, r, win) => r && r.up_pct != null
-  ? `${name} ${Math.round(Number(r.up_pct))}% ${Number(r.up_pct) >= 50 ? '↑' : '↓'}${win && osSlot(r) ? ' · ' + osSlot(r) : ''} · ${r.n_days} days${osTone(r) === 'none' ? ' · no edge' : ''}${r.state_words ? ' · ' + r.state_words : ''}`
+const osShort = (name, pct, n, extra, words) => pct != null
+  ? `${name} ${Math.round(Number(pct))}%${extra ? ' · ' + extra : ''} · ${n} days${osTone(pct, n) === 'none' ? ' · no edge' : ''}${words ? ' · ' + words : ''}`
   : `${name} —`;
 function osHoverOff() { document.getElementById('os-hov')?.remove(); }
 function osHover(btn, sym) {   // a small box next to the button (fixed position, so the table's own scrolling cannot cut it)
   osHoverOff();
+  const r = OS.map.get(sym) || {};
   const box = document.createElement('div'); box.id = 'os-hov'; box.setAttribute('role', 'tooltip');
-  box.style.cssText = 'position:fixed;z-index:9500;max-width:min(360px,92vw);background:#0b1726;color:#fff;border:1px solid #fff;border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.4;pointer-events:none;';
-  box.innerHTML = [osShort('OPEN', OS.open.get(sym), true), osShort('CLOSE', OS.close.get(sym), false), 'Click ⓘ for the details'].map(t => `<div>${jrEsc(t)}</div>`).join('');
+  box.style.cssText = 'position:fixed;z-index:9500;max-width:min(380px,92vw);background:#0b1726;color:#fff;border:1px solid #fff;border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.4;pointer-events:none;';
+  box.innerHTML = [osShort('TODAY closes up', r.today_pct, r.today_n, '', r.today_words),
+    osShort('OPEN spike', r.open_pct, r.open_n, [r.open_avg_peak_usd != null ? 'avg peak ' + osMoney(r.open_avg_peak_usd) : '', osSlot(r.open_slot)].filter(Boolean).join(' · '), r.open_words),
+    osShort('CLOSE spike', r.close_pct, r.close_n, r.close_avg_peak_usd != null ? 'avg peak ' + osMoney(r.close_avg_peak_usd) : '', r.close_words),
+    'Click ⓘ for the details'].map(t => `<div>${jrEsc(t)}</div>`).join('');
   document.body.appendChild(box);
-  const r = btn.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
-  box.style.left = Math.max(6, Math.min(r.left, innerWidth - w - 6)) + 'px';
-  box.style.top = (r.bottom + h + 8 < innerHeight ? r.bottom + 6 : Math.max(6, r.top - h - 6)) + 'px';
+  const q = btn.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+  box.style.left = Math.max(6, Math.min(q.left, innerWidth - w - 6)) + 'px';
+  box.style.top = (q.bottom + h + 8 < innerHeight ? q.bottom + 6 : Math.max(6, q.top - h - 6)) + 'px';
 }
 function osOpen(sym) {
   osHoverOff(); osClose();
+  const r = OS.map.get(sym) || {};
   const et = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date()), mins = Number(et.find(x => x.type === 'hour').value) * 60 + Number(et.find(x => x.type === 'minute').value);
-  const built = r => r && r.stats_at ? new Date(r.stats_at).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET' : '—';
-  const block = (title, r, win, note) => {
-    const row = (k, v) => `<tr><td style="padding:2px 12px 2px 0;font-weight:700;vertical-align:top;white-space:nowrap;">${k}</td><td style="padding:2px 0;white-space:normal;">${jrEsc(v)}</td></tr>`;
-    if (!r || r.up_pct == null) return `<div style="margin-top:10px;"><b>${title}</b><div>No score yet — not enough matching past days${note ? ' (' + jrEsc(note) + ')' : ''}.</div></div>`;
-    return `<div class="os-block" data-win="${win}" style="margin-top:10px;"><div style="margin-bottom:3px;"><b>${title}</b> ${osBadge(r)}${note ? ` <span>${jrEsc(note)}</span>` : ''}</div><table style="border-collapse:collapse;font-size:13px;">
-      ${row('Score', `${Math.round(Number(r.up_pct))}% of past days went up${osTone(r) === 'none' ? ' — no edge' : ''}`)}${row('Days', String(r.n_days))}${row('Level used', osLevel(r.level_used))}${row('Situation', r.state_words || '—')}
-      ${row('Average', `up +${osUsd(r.avg_up_usd)} / down −${osUsd(r.avg_dn_usd)}`)}${win === 'open' ? row('Best window', osSlot(r) || '—') : row('Window', '3:45–4:00')}${row('Stats built', built(r))}</table></div>`;
-  };
-  const o = OS.open.get(sym), c = OS.close.get(sym), sec = (c && c.sector) || (o && o.sector), secPct = c && c.sector_pct != null ? c.sector_pct : o && o.sector_pct;
+  const built = r.stats_at ? new Date(r.stats_at).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET' : '—';
+  const row = (k, v) => `<tr><td style="padding:2px 12px 2px 0;font-weight:700;vertical-align:top;white-space:nowrap;">${k}</td><td style="padding:2px 0;white-space:normal;">${jrEsc(v)}</td></tr>`;
+  const block = (win, title, pct, n, level, words, rows, note) => pct == null
+    ? `<div class="os-block" data-win="${win}" style="margin-top:10px;"><b>${title}</b><div>No score yet — not enough matching past days${note ? ' (' + jrEsc(note) + ')' : ''}.</div></div>`
+    : `<div class="os-block" data-win="${win}" style="margin-top:10px;"><div style="margin-bottom:3px;"><b>${title}</b> ${osBadge(pct, n)}${note ? ` <span>${jrEsc(note)}</span>` : ''}</div><table style="border-collapse:collapse;font-size:13px;">
+      ${row('Score', `${Math.round(Number(pct))}%${osTone(pct, n) === 'none' ? ' — no edge' : ''}`)}${row('Days', String(n))}${row('Level used', osLevel(level))}${row('Situation', words || '—')}${rows}${row('Stats built', built)}</table></div>`;
+  const todayRows = row('Average', `up ${osMoney(r.today_avg_up_usd)} / down ${osMoney(r.today_avg_dn_usd)} vs yesterday's close`);
+  const openRows = row('Avg peak', `${osMoney(r.open_avg_peak_usd)} above the 9:30 price on spike days`) + row('Avg dip', `${osAbs(r.open_avg_dip_usd)} below it`) + row('Best slot', osSlot(r.open_slot) || '—') + row('Peak minute', r.open_minute ? osSlot(r.open_minute) : '—');
+  const closeRows = row('Avg peak', `${osMoney(r.close_avg_peak_usd)} above the 3:45 price on spike days`) + row('Avg dip', `${osAbs(r.close_avg_dip_usd)} below it`) + row('Window', '3:45–4:00') + row('Peak minute', r.close_minute ? osSlot(r.close_minute) : '—');
+  const yd = r.yday_date ? `${Number(String(r.yday_date).slice(5, 7))}/${Number(String(r.yday_date).slice(8, 10))}` : '';
+  const yRows = !r.yday_date ? '<div>No full session found.</div>' : `<table style="border-collapse:collapse;font-size:13px;">
+    ${row('TODAY', `closed ${osMoney(r.yday_chg_usd)} (${r.yday_chg_pct == null ? '—' : (Number(r.yday_chg_pct) > 0 ? '+' : Number(r.yday_chg_pct) < 0 ? '−' : '') + Math.abs(Number(r.yday_chg_pct)).toFixed(2) + '%'}) vs the day before`)}
+    ${row('OPEN', r.yday_open_peak_usd == null ? '—' : `peak ${osMoney(r.yday_open_peak_usd)} at ${osSlot(r.yday_open_peak_time)} · 10:30 close ${osMoney(r.yday_open_close_usd)}`)}
+    ${row('CLOSE', r.yday_close_peak_usd == null ? '—' : `peak ${osMoney(r.yday_close_peak_usd)} at ${osSlot(r.yday_close_peak_time)} · 4:00 close ${osMoney(r.yday_close_close_usd)}`)}</table>`;
   const m = document.createElement('div'); m.id = 'os-pop';
   m.style.cssText = 'position:fixed;inset:0;z-index:9400;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);padding:10px;';
   m.onclick = e => { if (e.target === m) osClose(); };
-  m.innerHTML = `<div role="dialog" aria-label="${jrEsc(sym)} Open / Close score" style="background:#0b1726;color:#fff;border:1px solid var(--green);border-radius:10px;padding:14px 16px;max-width:min(520px,100%);max-height:100%;overflow:auto;font-size:13px;line-height:1.4;">
-    <div style="display:flex;align-items:center;gap:12px;"><b style="font-size:15px;">${jrEsc(sym)} · Open / Close score</b><button type="button" class="jr-btn sm os-x" style="margin-left:auto;color:#fff;font-size:14px;" onclick="osClose()" aria-label="Close">✕</button></div>
-    ${block('OPEN (9:30–10:30)', o, 'open', mins < 570 ? 'live pre-market move' : '')}${block('CLOSE (3:45–4:00)', c, 'close', mins < 945 ? 'so far — today\'s range position right now' : '')}
-    ${sec && secPct != null ? `<div style="margin-top:10px;">${jrEsc(sec)} sector right now: ${Number(secPct) > 0 ? '+' : ''}${Number(secPct).toFixed(1)}% (shown only, not in the score)</div>` : ''}
-    <div style="margin-top:10px;border-top:1px solid #fff;padding-top:8px;">Past behaviour, not advice. Green 60%+ / red 40%− with 15+ days, else no edge.</div></div>`;
+  m.innerHTML = `<div role="dialog" aria-label="${jrEsc(sym)} Today / Open / Close" style="background:#0b1726;color:#fff;border:1px solid var(--green);border-radius:10px;padding:14px 16px;max-width:min(560px,100%);max-height:100%;overflow:auto;font-size:13px;line-height:1.4;">
+    <div style="display:flex;align-items:center;gap:12px;"><b style="font-size:15px;">${jrEsc(sym)} · Today / Open / Close</b><button type="button" class="jr-btn sm os-x" style="margin-left:auto;color:#fff;font-size:14px;" onclick="osClose()" aria-label="Close">✕</button></div>
+    ${block('today', 'TODAY — closes above yesterday\'s close', r.today_pct, r.today_n, r.today_level, r.today_words, todayRows, mins < 570 ? 'live pre-market move' : '')}
+    ${block('open', 'OPEN — spike up 9:30–10:30', r.open_pct, r.open_n, r.open_level, r.open_words, openRows, mins < 570 ? 'live pre-market move' : '')}
+    ${block('close', 'CLOSE — spike up 3:45–4:00', r.close_pct, r.close_n, r.close_level, r.close_words, closeRows, mins < 945 ? 'so far — today\'s range position right now' : '')}
+    <div class="os-yday" style="margin-top:12px;"><b>Yesterday${yd ? ' (' + yd + ')' : ''}</b>${yRows}</div>
+    ${r.sector && r.sector_pct != null ? `<div style="margin-top:10px;">${jrEsc(r.sector)} sector right now: ${Number(r.sector_pct) > 0 ? '+' : ''}${Number(r.sector_pct).toFixed(1)}% (shown only, not in the score)</div>` : ''}
+    <div style="margin-top:10px;border-top:1px solid #fff;padding-top:8px;">A spike = the highest price in the window is at least max $0.25 or 0.15% above its start price, even if the price gave it back. Past behaviour, not advice. Green 60%+ / red 40%− with 15+ days, else no edge.</div></div>`;
   document.body.appendChild(m);
   window.addEventListener('keydown', osEsc, true);
 }
@@ -23412,7 +23423,7 @@ function jrEodRender() {
   const etfHead = `<tr><th></th><th>#</th><th>Ticker</th><th>${live ? 'Price' : 'Close'}</th><th>Change</th><th title="The stock or index the fund follows, and its own change today">Underlying</th><th title="${live ? 'Volume today so far (incl. pre-market) ÷ the 20-day average at this time of day' : 'That day\'s volume ÷ the 20-day average'}">Rel. vol</th><th>$ traded</th><th>Why</th><th title="Higher = more signals lined up">Score</th><th></th></tr>`;
   const baseHead = tab !== 'mag' ? head : mag ? headMag : head.replace('<th></th></tr>', '<th title="The 30-minute window in which this stock usually moves the most">Best time</th><th></th></tr>');
   const indOn = tab === 'small' && jrIndOn();   // Supernova / PSD / SSE columns: the Small stocks scan, my admin account only
-  const mainHead = tab === 'etf' ? etfHead : tab === 'small' ? (indOn ? baseHead.replace('>Score</th>', '>Score</th>' + jrIndTh) : baseHead) : tab === 'mag' ? baseHead.replace('<th></th></tr>', '<th class="os-th" title="How often this stock went up in the morning (OPEN, 9:30–10:30) and into the close (CLOSE, 3:45–4:00) on past days that looked like today. Green 60%+ / red 40%− with 15+ days, else no edge. Click ⓘ for the details. Past behaviour, not advice.">Open / Close score</th><th></th></tr>') : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
+  const mainHead = tab === 'etf' ? etfHead : tab === 'small' ? (indOn ? baseHead.replace('>Score</th>', '>Score</th>' + jrIndTh) : baseHead) : tab === 'mag' ? baseHead.replace('<th></th></tr>', '<th class="os-th" title="TODAY: how often the stock closes above yesterday\'s close. OPEN (9:30–10:30) and CLOSE (3:45–4:00): how often the window had a spike up — the peak above the start price, even if given back — on past days that looked like today. Green 60%+ / red 40%− with 15+ days, else no edge. Click ⓘ for the details. Past behaviour, not advice.">Today / Open / Close</th><th></th></tr>') : baseHead.replace('<th></th></tr>', '<th title="Unusually heavy short-dated call buying late on the last upload day — for the next morning, until 10:00">High call flow</th><th></th></tr>');
   if (tab === 'mag') { mtLoad(); mrLoad(); osLoad(); }
   if (live && tab !== 'mag' && tab !== 'etf') jrEodSpPxEnsure(false);
   if (tab !== 'mag' && tab !== 'etf' && _spRows === null && !_spLoading) jrEodSpLoad();   // the box reads the Single Pattern data; load it once if nothing has yet
@@ -23424,7 +23435,7 @@ function jrEodRender() {
   // Large caps / Small stocks: YES stocks go on top; on Large caps a YES stock the scan did not list is added, so the tab shows what it counts
   const flags = tab === 'small' || tab === 'etf' || tab === 'mag' ? null : new Map(cfLive().map(r => [r.symbol, r]));
   let list = shown;
-  if (tab === 'mag') {   // MAG 7+: today's change, highest first (signed), no change last, ties A–Z; the Open / Close score column does not move rows
+  if (tab === 'mag') {   // MAG 7+: today's change, highest first (signed), no change last, ties A–Z; the Today / Open / Close column does not move rows
     const num = r => r.chg == null || !Number.isFinite(Number(r.chg)) ? null : Number(r.chg);
     list = [...shown].sort((a, b) => { const x = num(a), y = num(b); return x == null || y == null ? (x == null) - (y == null) || a.symbol.localeCompare(b.symbol) : y - x || a.symbol.localeCompare(b.symbol); });
   } else if (tab === 'etf') {   // STEP 270: ETFs — today's change, highest first (signed); no change last
@@ -24522,7 +24533,7 @@ const LG_ITEMS = {
   refchip: { s: '<span style="color:var(--cyan);">ref</span>', col: true, m: 'A small chip next to a ticker that is up 10% or more today (from 4:00 AM) and has at least one earlier run to compare with.', h: 'Shown when earlier runs of other stocks with a similar day number and float exist to compare with.', d: 'Click it to open the 2-candle pop-up with the run references.' },
   runspeed: { s: '⚡', col: true, m: '⚡ fast mover = float under 2M shares · steady climber = float 6M+ (in between: no label).', h: 'Float drives speed: low-float runs are faster and fade faster. The label sits under "Looks like" in the pop-up.', d: 'Compare with references of the same group.' },
   etflev: { s: '<span style="color:var(--green);">2x Bull</span> <span style="color:var(--red);">3x Bear</span>', col: true, m: 'The leverage chip of an ETF: 2x / 3x, Bull (green) or Bear (red). Underlying = the stock or index the fund follows and how it moves today.', h: 'From the ETF list the nightly sync keeps (leveraged and inverse funds).', d: 'A bear fund goes up when its underlying falls.' },
-  openclose: { s: 'OPEN 62% ↑', col: true, m: 'Open / Close score: two scores per stock — OPEN (9:30–10:30, with its best 15-minute window) and CLOSE (3:45–4:00) — how often the stock went up on past days that looked like today.', h: 'Green badge 60% or more, red 40% or less, with at least 15 past days; otherwise no edge. The ⓘ button shows the days, the setup and the average gain / loss.', d: 'Past behaviour, not advice.' },
+  openclose: { s: 'TODAY 50%', col: true, m: 'Today / Open / Close: three scores per stock — TODAY (closes above yesterday\'s close), OPEN spike (9:30–10:30, with its average peak and best 15-minute slot) and CLOSE spike (3:45–4:00, with its average peak) — from past days that looked like today.', h: 'A spike = the highest price in the window is at least max $0.25 or 0.15% above its start price, even if the price gave it back. Green badge 60% or more, red 40% or less, with at least 15 past days; otherwise no edge. The ⓘ button shows the days, the setup, the dip and yesterday\'s real numbers.', d: 'Past behaviour, not advice.' },
   callflow: { s: 'YES', col: true, m: 'High call flow: unusually heavy short-dated call buying late on the last upload day (Large caps).', h: 'From the options upload (admin). Each row is valid until 10:00 AM of the next trading day.', d: 'Interest in calls is not a forecast.' },
   besttime: { s: '9:30–10:00', col: true, m: 'Best time (MAG 7+): the 30-minute window of the day with the biggest typical (median) move.', h: 'Last 60 trading days; the arrow shows how often the window ended up (55%+ ↑, 45% or less ↓). The yellow box marks the window running now.', d: 'Click it for the top windows.' },
   c_live: { s: '<span style="color:#facc15;">● Live</span>', t: 'live candle', m: 'The last candle is built from the live quote (time shown).', h: 'Updated while the market is open; a settled day shows no label.', d: '—' },
@@ -26387,7 +26398,7 @@ const SPA_GUIDE = [
     {{lg:scan-large}}{{lg:g-large}}`],
   ['scan_mag', 'Scan · MAG 7+', 'journal', `
     <h4>What it does</h4>
-    <p>All 14 MAG 7+ stocks, ordered by today's change, highest first: the same strength <b>Meter</b> as on Telegram (from 9:30), the <b>Vol. pace</b> against the 20-day average, the <b>Odds</b> of one more square, the <b>RSI 4D</b> column with its <b>Dip / Bounce</b> badge, <b>Best time</b> and the <b>Open / Close score</b> (how often the stock went up in the morning or into the close on past days that looked like today: green 60%+, red 40%−, grey = no edge; past behaviour, not advice). Last close: the same stocks from the last session, without the Meter.</p>
+    <p>All 14 MAG 7+ stocks, ordered by today's change, highest first: the same strength <b>Meter</b> as on Telegram (from 9:30), the <b>Vol. pace</b> against the 20-day average, the <b>Odds</b> of one more square, the <b>RSI 4D</b> column with its <b>Dip / Bounce</b> badge, <b>Best time</b> and the <b>Today / Open / Close</b> scores (TODAY: how often it closes above yesterday's close; OPEN and CLOSE spike: how often the 9:30–10:30 and 3:45–4:00 windows peaked at least max $0.25 or 0.15% above their start, even if the price gave it back; green 60%+, red 40%−, grey = no edge; ⓘ shows the details and yesterday's real numbers; past behaviour, not advice). Last close: the same stocks from the last session, without the Meter.</p>
     <h4>How to use it</h4>
     <p>The search box and the alert chips (50-50, runner, meter …) filter the list. <b>Best time</b> opens the top windows of the day. A <b>Dip</b> or <b>Bounce</b> badge is a reference for the next session, not a forecast.</p>
     <h4>Colours and chips</h4>

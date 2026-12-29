@@ -149,9 +149,9 @@ for (const [type, name] of [[chromium, 'chromium'], [webkit, 'webkit']]) for (co
   let v = await view();
   ok(v.tabs.join('|') === 'Small stocks|Large caps · 2 YES|MAG 7+|ETFs' && v.flashing.length === 1 && v.at < 0, `${tag} only Large caps flashes with the count (STEP 317: MAG 7+ has no call-flow YES any more); Small stocks has no column (${v.tabs.join(' / ')})`);
   await page.evaluate(() => jrEodScan('mag', 'live'));
-  await page.waitForFunction(() => [...document.querySelectorAll('#jr-eod-tbl th')].some((t) => t.textContent === 'Open / Close score'));
+  await page.waitForFunction(() => [...document.querySelectorAll('#jr-eod-tbl th')].some((t) => t.textContent === 'Today / Open / Close'));
   v = await view();
-  ok(v.at < 0 && !v.heads.includes('High call flow') && !(await page.evaluate(() => !!document.querySelector('#jr-eod .cf-yes'))) && v.heads[v.heads.indexOf('Open / Close score') - 1] === 'Best time', `${tag} MAG 7+: the Open / Close score column replaced High call flow, next to Best time`);
+  ok(v.at < 0 && !v.heads.includes('High call flow') && !(await page.evaluate(() => !!document.querySelector('#jr-eod .cf-yes'))) && v.heads[v.heads.indexOf('Today / Open / Close') - 1] === 'Best time', `${tag} MAG 7+: the Today / Open / Close column replaced High call flow, next to Best time`);
   ok(v.flashing.join() === 'Large caps · 2 YES', `${tag} Large caps keeps flashing while MAG 7+ is open`);
   await page.evaluate(() => jrEodScan('large', 'live'));
   await page.waitForFunction(() => /NOTSCANNED/.test(document.getElementById('jr-eod-tbl')?.textContent || ''));
