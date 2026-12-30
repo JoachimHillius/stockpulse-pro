@@ -22485,6 +22485,7 @@ async function jrEodScan(tab, mode, run, auto) {
       if (E.kind === k && E.mode[t] === 'live' && !E.date) show({ at: Date.now(), rows: res.rows, d: res.d, auto: true });   // only if the window is still on the same list
       if (t !== 'mag' && t !== 'etf') jrEodSpPxEnsure(false);
       if (t === 'mag') { mrLoad(true); osLoad(true); }   // STEP 273 / 317: the RSI 4D numbers follow the same 60-second refresh
+      if (t === 'etf') meLoad(true);   // STEP 330: so does My leveraged ETFs (only while it is open)
     } catch (e) { console.warn('[scan] auto refresh failed:', e.message); }   // the list on screen stays as it was
     finally { E.autoBusy = false; }
     jrEodRender();
@@ -23342,6 +23343,66 @@ function jrFoldToggle(key) {
     if (btn) { btn.setAttribute('aria-expanded', String(!folded)); btn.title = (folded ? 'Open' : 'Fold') + ' this box'; }
     const arrow = box.querySelector('.jr-fold-arrow'); if (arrow) arrow.textContent = folded ? '▸' : '▾';
   });
+  if (key === 'myetf' && !folded) meLoad(false);   // STEP 330: opening the section loads it
+}
+// ---- STEP 330: "My leveraged ETFs" on the ETFs tab. The list is Joachim's own (stock, bull funds, bear funds, in this order); leverage and direction shown on a chip come from the database, not from this list. ----
+const MY_ETFS = [
+  ['NVDA', 'NVDL NVDU NVDX', 'NVD NVDQ NVDS NVDD'], ['MU', 'MUU MULL', 'MUD'], ['AAPL', 'AAPU AAPB AAPX AAPE', 'AAPD'], ['AMD', 'AMDL AMUU', 'AMDD'],
+  ['TSLA', 'TSLL TSLR TSLT', 'TSLQ TSLZ TSDD TSLS'], ['META', 'METU FBL METG', 'METD'], ['MSFT', 'MSFU MSFL MSFX', 'MSFD'], ['AMZN', 'AMZU AMZZ AMZG', 'AMZD'],
+  ['MSTR', 'MSTU MSTX MSTP', 'MSTZ SMST'], ['SNDK', 'SNXX SNDG SNDU', 'SNDQ'], ['GOOGL', 'GGLL GOU GOOL GOOX', 'GGLS'], ['PLTR', 'PLTU PTIR', 'PLTZ PLTD'],
+  ['INTC', 'LINT INTW', ''], ['MRVL', 'MRVU MVLL', ''], ['LITE', 'LITX LITU LITG', 'LITZ'], ['SPCX', 'SPCH SPCU SPCM SPAL SPAX LOFF', 'SSPC SPCQ SPCG SNK LOFD'],
+  ['IREN', 'IRE', ''], ['CRWV', 'CRWG', ''], ['ANT', 'AIL', 'ANS']].map(([stock, bull, bear]) => ({ stock, bull: bull.split(' '), bear: bear ? bear.split(' ') : [] }));
+const MY_ETF_FUTURES = [['BTX26', 'Bitcoin'], ['DXH26', 'US Dollar Index']];   // names only: StockPulse has no futures quotes
+const MY_ETF_ALL = MY_ETFS.flatMap(g => [...g.bull, ...g.bear]);
+const ME = { at: 0, ok: false, busy: false, err: '', live: new Map(), eod: new Map() };   // ok = loaded at least once
+const meNum = v => v == null || !Number.isFinite(Number(v)) ? null : Number(v);
+const mePx = v => meNum(v) == null ? '—' : '$' + (Number(v) < 1 ? Number(v).toFixed(4) : Number(v).toFixed(2));
+const mePct = v => meNum(v) == null ? '—' : (Number(v) > 0 ? '+' : '') + Number(v) + '%';
+function meHtml() {
+  const head = jrFoldHead('myetf', `My leveraged ETFs · ${MY_ETFS.length} stocks · ${MY_ETF_ALL.length} funds`, '');
+  const chipCss = c => `background:var(--bg3);color:var(--text);border:2px solid ${c};border-radius:6px;padding:2px 7px;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;`;
+  const tag = d => `<span class="me-tag" style="border:1px solid var(--text);border-radius:4px;padding:0 4px;font-size:11px;color:var(--text);">close ${jrShowMD(d)}</span>`;
+  const chip = (sym, groupDir) => {
+    const L = ME.live.get(sym), C = L ? null : ME.eod.get(sym), r = L || C;
+    const dir = r && (r.direction === 'bull' || r.direction === 'bear') ? r.direction : groupDir;
+    const lev = r && meNum(r.leverage) != null ? (dir === 'bear' ? '−' : '') + Math.abs(Number(r.leverage)) + 'x' : '';
+    const body = r ? `<b>${sym}</b> ${lev} ${mePx(r.close)} <b>${mePct(r.chg)}</b>${C ? ' ' + tag(C.d) : ''}` : `<b>${sym}</b> no data`;
+    return `<button type="button" class="me-chip" data-sym="${sym}" data-dir="${dir}" onclick="jcOpenFull('${sym}')" title="${jrEsc(r?.name || sym)} — open the chart" style="${chipCss(dir === 'bear' ? 'var(--red)' : 'var(--green)')}">${body}</button>`;
+  };
+  const rows = MY_ETFS.map(g => {
+    const funds = [...g.bull, ...g.bear], pick = m => funds.map(f => m.get(f)).find(r => r && meNum(r.und_px) != null);
+    const lu = pick(ME.live), eu = lu ? null : pick(ME.eod), u = lu || eu;
+    const stock = `<button type="button" class="me-stock" data-sym="${g.stock}" onclick="jcOpenFull('${g.stock}')" title="Open the chart of ${g.stock}" style="${chipCss('var(--text)').replace('2px', '1px')}min-width:120px;"><b>${g.stock}</b> ${u ? mePx(u.und_px) + ' <b>' + mePct(u.und_chg) + '</b>' + (eu ? ' ' + tag(eu.d) : '') : '—'}</button>`;
+    const grp = (label, list, dir) => `<span class="me-grp" data-grp="${dir}" style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px;"><b style="font-size:12px;color:var(--text);">${label}</b>${list.length ? list.map(f => chip(f, dir)).join('') : '<span class="me-none" style="font-size:12px;color:var(--text);">none</span>'}</span>`;
+    return `<div class="me-row" data-stock="${g.stock}" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:6px 0;border-top:1px solid var(--border);">${stock}${grp('BULL', g.bull, 'bull')}${grp('BEAR', g.bear, 'bear')}</div>`;
+  }).join('');
+  const futures = `<div class="me-fut" style="padding:6px 0;border-top:1px solid var(--border);font-size:12px;color:var(--text);"><b>Futures</b> (names only, no data): ${MY_ETF_FUTURES.map(([c, n]) => `${c} ${n}`).join(' · ')}</div>`;
+  const note = ME.err ? `<div class="me-err" style="font-size:12px;color:var(--text);margin-bottom:4px;">My ETFs not loaded: ${jrEsc(ME.err)}</div>` : !ME.at ? '<div class="me-wait" style="font-size:12px;color:var(--text);">Loading…</div>' : '';
+  return `<div id="jr-myetf" data-fold-box="myetf" style="border:1px solid var(--cyan);border-radius:8px;padding:8px 10px;margin-bottom:10px;color:var(--text);">
+    ${head.replace('font-size:11px;font-weight:700;color:var(--cyan)', 'font-size:13px;font-weight:700;color:var(--text)')}
+    <div class="jr-fold-body"${jrFolded('myetf') ? ' hidden' : ''}>${note}${ME.ok ? rows + futures : ''}</div></div>`;
+}
+const meRefresh = () => { const el = document.getElementById('jr-myetf'); if (el) el.outerHTML = meHtml(); };
+// ONE live call for all funds; ONE last-close call for the funds without a fresh live quote. Only while the ETFs tab shows the open section.
+async function meLoad(force) {
+  const E = JR.eod;
+  if (ME.busy || !E || E.tab !== 'etf' || jrFolded('myetf') || !document.getElementById('jr-myetf')) return;
+  if (!force && ME.at && Date.now() - ME.at < 55000) return;
+  ME.busy = true;
+  try {
+    const supa = await getSupabaseAsync();
+    const lv = await supa.rpc('etf_live_scan', { p_n: 100, p_syms: MY_ETF_ALL });
+    if (lv.error) throw lv.error;
+    const live = new Map((lv.data || []).map(r => [r.symbol, r])), missing = MY_ETF_ALL.filter(f => !live.has(f));
+    let eod = new Map();
+    if (missing.length) {
+      const ed = await supa.rpc('etf_eod_scan', { p_n: 100, p_syms: missing });
+      if (ed.error) throw ed.error;
+      eod = new Map((ed.data || []).map(r => [r.symbol, r]));
+    }
+    ME.live = live; ME.eod = eod; ME.err = ''; ME.ok = true;
+  } catch (e) { ME.err = e && e.message ? e.message : String(e); }
+  ME.at = Date.now(); ME.busy = false; meRefresh();
 }
 // PRICE column of the Single Pattern box: Live mode = the fresh price_live price the page already loads (pre-market / after-hours aware), else the last close;
 // Last close mode = the last close. Under it: % vs the entry. Red at or below the Stop, green at or above the Target.
@@ -23496,13 +23557,14 @@ function jrEodRender() {
     ${live && tab === 'small' ? jrFeedBanner() : ''}
     <div class="eod-info"${infoHide}>${live && tab !== 'mag' ? jrLiveFBar() : ''}
     ${jrEodSpBox(tab)}</div>
-    <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${one}${indOn ? jrIndNote(list.map(r => r.symbol)) : ''}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}
+    <div class="eod-scroll" style="overflow:auto;flex:1;min-height:120px;">${tab === 'etf' ? meHtml() : ''}${one}${indOn ? jrIndNote(list.map(r => r.symbol)) : ''}<table id="jr-eod-tbl" class="jr-tbl" style="width:100%;">${mainHead}
       ${list.length ? list.map((r, i) => jrEodRowHtml(r, i, { ind: indOn, live, mag, best: tab === 'mag', score: tab === 'mag', flow: flags, tiers: live && tab !== 'mag' && tab !== 'etf', etf: tab === 'etf' })).join('')
         : `<tr><td colspan="${tab === 'mag' ? 12 : tab === 'large' ? 11 : 10 + (indOn ? 3 : 0)}" style="color:var(--text3);padding:14px;">${D.err ? 'Scan failed: ' + jrEsc(D.err) : D.none ? 'No live scan saved for ' + jrShowMD(E.date) : tab === 'mag' && rows.length ? 'No MAG 7+ stock matches this search / alert filter.' : live && tab === 'small' ? 'No stocks match these filters yet — volume is measured for the biggest movers every 2 minutes from 4 AM; try a lower $ traded or Any.' : live && tab === 'etf' ? 'No ETFs match these filters right now — try a smaller % or a lower $ traded.' : live ? 'No stocks match these filters right now — try a smaller % or a lower $ traded.' : 'No stocks match.'}</td></tr>`}</table></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
       <button class="jr-btn" onclick="jrEodClose()">Close</button>
       <button class="jr-btn g" ${E.sel.size ? '' : 'disabled'} onclick="jrEodAdd()">Add ${E.sel.size || ''} to the ${lk} list for ${jrShowMD(next)}</button></div></div>${jrEodPhone() ? '' : '<div class="eod-rs" title="Drag to resize" style="position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 55%,var(--green) 55%,var(--green) 63%,transparent 63%,transparent 75%,var(--green) 75%,var(--green) 83%,transparent 83%);border-bottom-right-radius:10px;"></div>'}`;
   jrEodPlace(); { const sc = m.querySelector('.eod-scroll'); if (sc && E.scrollTop) sc.scrollTop = E.scrollTop; }
+  if (tab === 'etf') meLoad(false);   // STEP 330
   if (typingQ) { const el = document.getElementById('jr-eod-q'); if (el) { el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n); } catch (e) {} } }   // keep the cursor while typing in the MAG 7+ search
 }
 function jrEodTog(s) {
