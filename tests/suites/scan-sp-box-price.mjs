@@ -66,7 +66,7 @@ async function run(bt, bname, ctxOpts, label) {
   const { browser, page, errs, state } = await open(bt, ctxOpts);
   // -- Small stocks, Live --
   await scanner(page, 'small', 'live');
-  ok(await heads(page) === 'Ticker|Signal|Entry|Price|Stop|Target|Status', `${tag}: Small: the Price column sits between Entry and Stop (${await heads(page)})`);
+  ok(await heads(page) === '|Ticker|Signal|Entry|Price|Stop|Target|Status', `${tag}: Small: the Price column sits between Entry and Stop (${await heads(page)})`);
   let c = await cell(page, 'SA');
   ok(c && c.val === '$3.12' && c.pct === '+4.0% vs entry' && c.pcls === 'jr-pos' && c.vcls === '', `${tag}: Small live: SA $3.12, "+4.0% vs entry" green, price in the normal colour (${JSON.stringify(c)})`);
   ok(/Live price/.test(c?.tip || ''), `${tag}: the tooltip says it is the live price`);
@@ -106,7 +106,7 @@ async function run(bt, bname, ctxOpts, label) {
   ok(c && c.val === '$3.30' && c.vcls === '' && c.pcls === 'jr-pos', `${tag}: Last close mode ignores the live 2.75: SB shows $3.30, normal colour (${JSON.stringify(c)})`);
   // -- Large caps --
   await scanner(page, 'large', 'live');
-  ok(await heads(page) === 'Ticker|Signal|Entry|Price|Stop|Target|Status', `${tag}: Large: the Price column sits between Entry and Stop`);
+  ok(await heads(page) === '|Ticker|Signal|Entry|Price|Stop|Target|Status', `${tag}: Large: the Price column sits between Entry and Stop`);
   c = await cell(page, 'LA');
   ok(c && c.val === '$52.50' && c.pct === '+5.0% vs entry' && c.pcls === 'jr-pos', `${tag}: Large live: LA $52.50, +5.0% (${JSON.stringify(c)})`);
   c = await cell(page, 'LB');

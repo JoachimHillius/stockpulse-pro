@@ -23427,21 +23427,50 @@ function jrEodSpPxEnsure(force) {   // reuse the page's own price_live loader: o
   _jrSpPxTry = now;
   Promise.resolve(loadPriceLive()).then(jrEodSpPaint, () => {});
 }
+// STEP 332: rows hidden from THIS box only (the Single Pattern tabs, the table, stops / targets and alerts are not touched). Key = tier|symbol|signal date, so a NEW signal of the
+// same ticker shows again. Saved per browser in localStorage 'sp_box_hidden' (a JSON list); if storage fails, hiding lasts until the page is reloaded. Nothing is written to the database.
+const SPH = { keys: null, prunedFor: null };
+const spBoxKey = r => `${r.tier}|${r.symbol}|${String(r.signal_date).slice(0, 10)}`;
+function spBoxKeys() {
+  if (!SPH.keys) { try { const v = JSON.parse(localStorage.getItem('sp_box_hidden') || '[]'); SPH.keys = Array.isArray(v) ? v.filter(x => typeof x === 'string') : []; } catch (_) { SPH.keys = []; } }
+  return SPH.keys;
+}
+function spBoxSave() { try { localStorage.setItem('sp_box_hidden', JSON.stringify(SPH.keys || [])); } catch (_) { /* storage not available: hidden until reload */ } }
+const spBoxLive = r => r.signal_date && (r.status === 'working' || r.status === 'open');
+function spBoxPrune() {   // keys whose signal is no longer working / open are dropped, so the list never grows for ever (not on an empty / failed load)
+  if (!Array.isArray(_spRows) || !_spRows.length || SPH.prunedFor === _spRows) return;
+  SPH.prunedFor = _spRows;
+  const alive = new Set(_spRows.filter(spBoxLive).map(spBoxKey)), keys = spBoxKeys(), kept = keys.filter(k => alive.has(k));
+  if (kept.length !== keys.length) { SPH.keys = kept; spBoxSave(); }
+}
+const spBoxHiddenN = tier => { const h = new Set(spBoxKeys()); return (_spRows || []).filter(r => r.tier === tier && spBoxLive(r) && h.has(spBoxKey(r))).length; };
+function jrEodSpHide(btn) {
+  const k = `${btn.dataset.tier}|${btn.dataset.sym}|${btn.dataset.d}`;
+  if (!spBoxKeys().includes(k)) { SPH.keys.push(k); spBoxSave(); }
+  jrEodSpPaint();
+}
+function jrEodSpUnhide(tier) {
+  SPH.keys = spBoxKeys().filter(k => !k.startsWith(tier + '|')); spBoxSave();
+  jrEodSpPaint();
+}
 function jrEodSpTop(tier) {
-  return (_spRows || []).filter(r => r.tier === tier && r.signal_date && (r.status === 'working' || r.status === 'open'))
+  spBoxPrune();
+  const hidden = new Set(spBoxKeys());
+  return (_spRows || []).filter(r => r.tier === tier && spBoxLive(r) && !hidden.has(spBoxKey(r)))   // hidden rows go BEFORE the top 5, so the next signal moves up
     .sort((a, b) => _spCrtFirst(a, b) || tgCount(b.symbol) - tgCount(a.symbol) || _spMaxVol(b.symbol) - _spMaxVol(a.symbol) || String(a.symbol).localeCompare(b.symbol)).slice(0, 5);
 }
 function jrEodSpBox(tab) {
   const cfg = JR_SP_BOX[tab]; if (!cfg) return '';
   const live = !!JR.eod && JR.eod.mode[tab] === 'live';
   const title = `Single Pattern ${cfg.name}`, rows = _spRows ? jrEodSpTop(cfg.tier) : null;
-  const body = rows === null ? '<div style="color:var(--text3);font-size:11.5px;padding:4px 2px;">Loading…</div>'
-    : !rows.length ? '<div class="jr-sp-none" style="color:var(--text3);font-size:11.5px;padding:4px 2px;">no signal today</div>'
-    : `<table class="jr-tbl" style="width:100%;"><tr><th>Ticker</th><th>Signal</th><th>Entry</th><th title="Live: the live price (last close if there is none) · Last close: the last close — and how far it is from the entry">Price</th><th>Stop</th><th>Target</th><th>Status</th></tr>${rows.map(r => `<tr data-sp-sym="${jrEsc(r.symbol)}">
+  const body = rows === null ? '<div style="color:var(--text);font-size:12px;padding:4px 2px;">Loading…</div>'
+    : !rows.length ? '<div class="jr-sp-none" style="color:var(--text);font-size:12px;padding:4px 2px;">no signal today</div>'
+    : `<table class="jr-tbl" style="width:100%;"><tr><th></th><th>Ticker</th><th>Signal</th><th>Entry</th><th title="Live: the live price (last close if there is none) · Last close: the last close — and how far it is from the entry">Price</th><th>Stop</th><th>Target</th><th>Status</th></tr>${rows.map(r => `<tr data-sp-sym="${jrEsc(r.symbol)}">
+      <td style="white-space:nowrap;"><button type="button" class="jr-btn sm jr-sp-hide" data-tier="${jrEsc(r.tier)}" data-sym="${jrEsc(r.symbol)}" data-d="${jrEsc(String(r.signal_date).slice(0, 10))}" onclick="jrEodSpHide(this)" title="Hide from this box (stays on the Single Pattern tab)" aria-label="Hide ${jrEsc(r.symbol)} from this box" style="padding:0 6px;color:var(--text);">✕</button></td>
       <td style="white-space:nowrap;"><b>${jrEsc(r.symbol)}</b>${_spCrtChip(r)}${_wlSymBtns(r.symbol)}</td><td>${_spDate(r.signal_date)}</td><td>${_spMoney(r.close)}</td>${jrEodSpPxCell(r, live)}<td>${_spMoney(r.stop)}</td><td>${_spMoney(r.target)}${r.crt ? `<div class="sp-crt-target" style="font-size:9.5px;color:var(--green);" title="CRT target = yesterday's high">CRT ${_spMoney(r.crt_target)}</div>` : ''}</td><td>${_spStatus(r)}</td></tr>`).join('')}</table>`;
   const fk = 'sp_' + tab;
   return `<div id="jr-eod-sp" data-sp-box="${tab}" data-fold-box="${fk}" style="border:1px solid var(--border2);border-radius:8px;padding:8px 10px;margin-bottom:10px;">
-    ${jrFoldHead(fk, title.toUpperCase(), `<a href="#" class="jr-sp-all" onclick="event.preventDefault();jrEodSpAll('${cfg.group}')" style="font-weight:400;color:var(--cyan);">all → ${title}</a>`)}<div class="jr-fold-body"${jrFolded(fk) ? ' hidden' : ''}>${body}</div></div>`;
+    ${jrFoldHead(fk, title.toUpperCase(), `${_spRows && spBoxHiddenN(cfg.tier) ? `<a href="#" class="jr-sp-unhide" onclick="event.preventDefault();jrEodSpUnhide('${cfg.tier}')" title="Show the rows you hid from this box again" style="font-weight:700;color:var(--text);text-decoration:underline;">↺ show hidden (${spBoxHiddenN(cfg.tier)})</a>` : ''}<a href="#" class="jr-sp-all" onclick="event.preventDefault();jrEodSpAll('${cfg.group}')" style="font-weight:400;color:var(--cyan);">all → ${title}</a>`)}<div class="jr-fold-body"${jrFolded(fk) ? ' hidden' : ''}>${body}</div></div>`;
 }
 function jrEodSpAll(group) { spOpenGroup(group, null); }
 async function jrEodSpLoad() {   // same table, same volumes and alert counts as the Single Pattern tabs, without a second calculation
